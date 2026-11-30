@@ -1,0 +1,40 @@
+# Output / generated
+output/
+__pycache__/
+*.pyc
+*.mp3
+*.mp4
+*.wav
+
+# Secrets - NEVER push these
+.env
+.env.*
+!.env.example
+.api_keys.json
+.api_quotas.json
+.api_usage.json
+.video_jobs.json
+.admin_*.json
+.admin_backups/
+.admin_secret_key
+.admin_auth.json
+
+# User data / state
+job_state/
+research_reports/
+server.log
+.server.pid
+
+# Backups
+*.backup
+*.bak
+*.save
+app.py.before-*
+.backup-archive/
+backup_archive/
+.upgrade-backups/
+
+# Venvs - never push
+.venv/
+venv/
+services/vexyl-tts/venv/
