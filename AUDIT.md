@@ -370,3 +370,13 @@ on donal's server it resolves to the real public IP).
    there to prove it. Also note: goince.com cannot be fetched from this VM
    (DNS returns a sandbox CGNAT address, SSRF guard refuses it) — again
    a sandbox limit, not an app bug.
+
+## §12 — Manual scripts only (2026-11-30)
+Donal writes scripts himself separately — AI script writing removed entirely:
+`make_script()` + `ANGLES` + `_free_product_research_context_v1` deleted from app.py;
+`POST /api/ad-script` endpoint deleted; the "AI দিয়ে স্ক্রিপ্ট লেখান" button removed
+from the generator page; the plain form POST now requires all 5 manual scenes
+(HOOK/PRODUCT/DETAILS/PRICE/CTA) or it refuses with "আগে ৫টি ঘরে নিজের স্ক্রিপ্ট
+লিখুন।" The async `/api/ad-generate` path already required manual scenes.
+`_script_api_request` stays — admin API Test still uses it to check keys.
+No Gemini/script key is needed to make videos anymore; only the free Edge TTS voice.

@@ -47,14 +47,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chr
 
 
 
-ANGLES = [
-    "ব্যবহারের অভিজ্ঞতা ও প্রথম অনুভূতি",
-    "একই ধরনের পণ্যের সাথে তুলনা",
-    "কেন এটি আপনার জন্য উপযুক্ত (বা উপযুক্ত নয়)",
-    "এই পণ্য ব্যবহারের ৩টি টিপস",
-    "একটি নির্দিষ্ট সমস্যা এবং এর সমাধান",
-    "পণ্যটি ব্যবহারের সময় কী সতর্কতা অবলম্বন করবেন",
-]
+
 
 def _save_bangla_voice_natural(text, output_path, bn_voice=None):
     """Reliable Bangla/English mixed TTS with verification and fallback.
@@ -2446,164 +2439,6 @@ def _validate_script_scenes(raw):
 
 
 # FREE_PRODUCT_RESEARCH_CONTEXT_V1: free search results are leads, not verified product facts.
-def _free_product_research_context_v1(title, description=""):
-    """Return a few public search snippets; never treat them as verified product specifications."""
-    try:
-        import ipaddress
-        import socket
-        from bs4 import BeautifulSoup
-        from urllib.parse import urlparse
-
-        query = " ".join(str(x or "").strip() for x in (title, str(description or "")[:180]) if str(x or "").strip())
-        if not query:
-            return {"query": "", "sources": [], "note": "সার্চের জন্য পর্যাপ্ত তথ্য নেই।"}
-
-        headers = {
-            **HEADERS,
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        }
-        response = requests.get(
-            "https://html.duckduckgo.com/html/", params={"q": query[:350]},
-            headers=headers, timeout=8, allow_redirects=True,
-        )
-        response.raise_for_status()
-        soup = BeautifulSoup(response.text, "html.parser")
-        results, seen = [], set()
-
-        for item in soup.select(".result"):
-            link = item.select_one("a.result__a")
-            snippet_node = item.select_one(".result__snippet")
-            if not link:
-                continue
-            href = str(link.get("href") or "").strip()
-            label = clean(link.get_text(" ", strip=True))
-            snippet = clean(snippet_node.get_text(" ", strip=True)) if snippet_node else ""
-            parsed = urlparse(href)
-            if parsed.scheme not in ("http", "https") or not parsed.hostname or not label:
-                continue
-            host = parsed.hostname.lower().rstrip(".")
-            if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
-                continue
-            try:
-                addresses = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-                if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
-                    continue
-            except Exception:
-                continue
-            if href in seen:
-                continue
-            seen.add(href)
-            results.append({"title": label[:180], "url": href[:700], "snippet": snippet[:360], "kind": "unverified_web_search_lead"})
-            if len(results) >= 4:
-                break
-
-        return {
-            "query": query[:350], "sources": results,
-            "note": "এগুলো বাইরের সার্চের সম্ভাব্য সূত্র; পেজ খুলে তথ্য যাচাই করা হয়নি। এগুলো থেকে পণ্যের ফিচার, দাম, মান, স্টক, ওয়ারেন্টি বা ফলাফলের দাবি করা যাবে না।",
-        }
-    except Exception as exc:
-        return {"query": str(title or "")[:350], "sources": [], "note": "ফ্রি ওয়েব সার্চ পাওয়া যায়নি: " + str(exc)[:120]}
-
-
-def make_script(p, script_provider="auto"):
-    """Generate a fact-grounded, professional Bengali product-ad script."""
-    title = clean(p.get("title") or "এই প্রোডাক্ট")
-    title = re.sub(r"\s*[|–—-]\s*(?:goince.*|online shop.*|online store.*)$", "", title, flags=re.I).strip(" -|–—")
-    if not title:
-        title = "এই প্রোডাক্ট"
-    if len(title) > 100:
-        title = title[:97].rsplit(" ", 1)[0] + "…"
-    desc = _strip_storefront_ui_text_v1(p.get("description") or "")
-    price = clean(p.get("price") or "")
-    domain = clean(p.get("domain") or "")
-    facts = {
-        "title": title,
-        "price_as_seen_on_page": price or None,
-        "description_as_seen_on_page": desc[:5000] or None,
-        "source_domain": domain or None,
-        "external_research_leads": _free_product_research_context_v1(title, desc),
-    }
-    selected_angle = random.choice(ANGLES) if 'ANGLES' in globals() else "সাধারণ"
-    prompt = (
-        f"তুমি বাংলাদেশের ই-কমার্সের জন্য অভিজ্ঞ বাংলা ভিডিও অ্যাড কপিরাইটার। এই স্ক্রিপ্টের দৃষ্টিকোণ: {selected_angle}। PRODUCT_FACTS-এ থাকা তথ্যের "
-
-        "ভিত্তিতে একটি বিস্তারিত, প্রফেশনাল, স্বাভাবিক কথ্য-বাংলার বিজ্ঞাপন স্ক্রিপ্ট লেখো।"
-        "গুরুত্বপূর্ণ: স্ক্রিপ্টটি যেন কমপক্ষে ৪০-৪৫ সেকেন্ড পড়ার মতো লম্বা হয়। প্রতিটি সিনে ২-৩টি সম্পূর্ণ বাক্য ব্যবহার করো, যাতে গ্রাহক পণ্যটি সম্পর্কে বিস্তারিত বুঝতে পারে।\n"
-        "স্ক্রিপ্টে ঠিক ৫টি scene দেবে এবং label হুবহু নিচের মতো রাখবে।\\n"
-        "১) HOOK: পণ্যের সঙ্গে সম্পর্কিত আকর্ষণীয় শুরু।\\n"
-        "২) PRODUCT: পণ্যের নাম এবং উৎসে নিশ্চিতভাবে থাকা পরিচিতি।\\n"
-        "৩) DETAILS: বর্ণনায় নিশ্চিতভাবে থাকা বৈশিষ্ট্য বা ব্যবহার; তথ্য না থাকলে অনুমান করবে না।\\n"
-        "৪) PRICE: পেজে দাম থাকলে হুবহু সেই দাম বলবে; না থাকলে 'দাম পেজে উল্লেখ নেই' বলবে।\\n"
-        "৫) CTA: স্বাভাবিকভাবে পণ্যটি দেখতে বা অর্ডার করতে আহ্বান জানাবে। "
-        "CTA-তে স্পষ্টভাবে এখনই অর্ডার করতে বলবে; দাম শুনে দেরি না করার কথা বলবে। "
-        "ক্যাশ অন ডেলিভারি, ডেলিভারি সময়, ফোনে/WhatsApp-এ অর্ডার — এগুলো শুধু তখনই লিখবে "
-        "যখন PRODUCT_FACTS-এ বা পেজের বিবরণে সত্যিই লেখা থাকে; বানিয়ে লিখবে না। "
-        "দাম থাকলে PRICE scene-এ টাকায় স্পষ্ট করে বলবে, যেমন 'দাম মাত্র ১২৫০ টাকা'।\\n"
-        "প্রতিটি scene-এ ১-২টি সম্পূর্ণ, স্বাভাবিক কথ্য-বাংলার বাক্য লিখবে। "
-        "একই কথা পুনরাবৃত্তি করবে না। পণ্যের ফিচার, গুণমান, ছাড়, স্টক, ওয়ারেন্টি, "
-        "রেটিং, স্বাস্থ্য-উপকার বা ফলাফল বানিয়ে লিখবে না। "
-        "ওয়েবসাইটের menu, Cart, Login বা অন্য UI লেখা বিজ্ঞাপনের তথ্য নয়। "
-        "বাইরের সার্চ সূত্র যাচাই করা হয়নি, তাই সেগুলোকে পণ্যের নিশ্চিত তথ্য হিসেবে ব্যবহার করবে না। "
-        "তথ্য কম হলে সংক্ষিপ্ত ও সৎ স্ক্রিপ্ট দেবে; অযথা লম্বা করবে না।\\n"
-        "JSON ছাড়া কিছু দেবে না; label ও shape অপরিবর্তিত রাখবে: "
-        '{"scenes":[{"label":"HOOK","text":"..."},'
-        '{"label":"PRODUCT","text":"..."},'
-        '{"label":"DETAILS","text":"..."},'
-        '{"label":"PRICE","text":"..."},'
-        '{"label":"CTA","text":"..."}]}. '
-        "PRODUCT_FACTS=" + json.dumps(facts, ensure_ascii=False)
-    )
-    _load_script_api_env()
-    chosen = str(script_provider or "auto").strip().lower()
-    provider_map = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY",
-                    "openrouter": "OPENROUTER_API_KEY", "cerebras": "CEREBRAS_API_KEY"}
-    configured_order = [x.strip().lower() for x in os.getenv("SCRIPT_API_ORDER", "gemini,groq,openrouter,cerebras").split(",") if x.strip()]
-    configured_order = list(dict.fromkeys(x for x in configured_order if x in provider_map))
-    providers = [(name, provider_map[name]) for name in configured_order]
-    for name in provider_map:
-        if name not in configured_order:
-            providers.append((name, provider_map[name]))
-    custom_scripts = [
-        ("custom_script_" + cid, "")
-        for cid, item in _custom_api_registry().items()
-        if item.get("type") == "script"
-    ]
-    if chosen.startswith("custom_script_"):
-        _custom_api_by_provider(chosen, "script")
-        providers = custom_scripts
-    valid = {name for name, _ in providers}
-    valid.update(name for name, _ in custom_scripts)
-    if chosen != "auto" and chosen not in valid:
-        raise RuntimeError("সঠিক Script Provider নির্বাচন করুন।")
-    if chosen != "auto":
-        if chosen.startswith("custom_script_"):
-            providers = [(name, key) for name, key in custom_scripts if name == chosen]
-        else:
-            key_name = dict(providers)[chosen]
-            if not os.environ.get(key_name, "").strip():
-                raise RuntimeError(f"{chosen.upper()} বেছে নেওয়া হয়েছে, কিন্তু {key_name} সেট করা নেই।")
-            providers = [item for item in providers if item[0] == chosen]
-
-    for provider, key_name in providers:
-        if key_name and not os.environ.get(key_name, "").strip():
-            continue
-        started = time.monotonic()
-        try:
-            scenes = _validate_script_scenes(_script_api_request(provider, prompt))
-            _record_api_usage(provider, "script", len(prompt), True, time.monotonic() - started)
-            _AD_VIDEO_PROGRESS_LOCAL.script_provider = provider
-            print(f"Professional product script generated with {provider.upper()} API")
-            return scenes
-        except Exception as exc:
-            if not isinstance(exc, _APIQuotaBlocked):
-                _record_api_usage(provider, "script", len(prompt), False, time.monotonic() - started, str(exc))
-            print(f"WARNING: {provider.upper()} script API failed: {str(exc)[:220]}")
-            if chosen != "auto":
-                raise RuntimeError(f"{provider.upper()} script API failed: {str(exc)[:400]}") from exc
-
-    # AI failed to generate script. Do NOT use offline fallback (it writes generic text).
-    raise RuntimeError("❌ স্ক্রিপ্ট তৈরি করা যায়নি! AI (OpenRouter/Gemini) কোনো রেসপন্স দেয়নি বা রেসপন্স পার্স করা যায়নি। দয়া করে API Key এবং লিমিট চেক করুন।")
-
 def load_font(size, bold=False, lang="bn"):
     """Load a matching Bengali or Latin font; deliberately avoid italic font fallback."""
     from pathlib import Path
@@ -4257,7 +4092,14 @@ def admin_generate():
         try:
             product = fetch_product(url)
             product["preview_images"] = list(product.get("images") or [])[:10]
-            scenes = make_script(product)
+            # MANUAL_ONLY_V1: no AI script — the user writes all 5 scenes.
+            scenes = []
+            for _label in ("HOOK", "PRODUCT", "DETAILS", "PRICE", "CTA"):
+                _text = clean(request.form.get("manual-scene-" + _label) or "")
+                if not _text:
+                    flash("আগে ৫টি ঘরে নিজের স্ক্রিপ্ট লিখুন।")
+                    return redirect(url_for("admin_generate"), code=303)
+                scenes.append((_label, _text))
             if request.form.get("make_video") == "yes":
                 video = make_video(product, scenes)
             job_id = os.urandom(16).hex()
@@ -4675,39 +4517,6 @@ def _ad_video_generate_api():
     )
     worker.start()
     return _ad_video_json({"job_id": job_id}, 202)
-
-# AI_SCRIPT_BUTTON_V1: generate the 5-scene script with AI and let the user
-# edit it before making the video. make_script() used to be unreachable from
-# the UI (the page only accepted hand-written scenes), so automation stopped
-# at the script step. This endpoint fills the 5 manual boxes on the page.
-@app.route("/api/ad-script", methods=["POST"])
-def _ad_script_api():
-    payload = request.get_json(silent=True) or request.form
-    url = clean(payload.get("url") or "")
-    if not url:
-        return _ad_video_json({"error": "আগে প্রোডাক্ট URL দিন।"}, 400)
-    if not re.match(r"^https?://", url, re.I):
-        return _ad_video_json({"error": "http:// অথবা https:// দিয়ে শুরু হওয়া সঠিক URL দিন।"}, 400)
-    try:
-        _check_public_url(url)
-    except ValueError as exc:
-        return _ad_video_json({"error": str(exc)}, 400)
-    _load_script_api_env()
-    script_provider = str(payload.get("script_provider") or "auto").strip().lower()
-    if script_provider not in ("auto", "gemini", "groq", "openrouter", "cerebras") and not script_provider.startswith("custom_script_"):
-        return _ad_video_json({"error": "সঠিক Script Provider নির্বাচন করুন।"}, 400)
-    try:
-        product = fetch_product(url)
-        scenes = make_script(product, script_provider=script_provider)
-    except Exception as exc:
-        return _ad_video_json({"error": str(exc)[:400]}, 400)
-    return _ad_video_json({
-        "ok": True,
-        "title": product.get("title", ""),
-        "price": product.get("price", ""),
-        "image": product.get("image", ""),
-        "scenes": [{"label": label, "text": text} for label, text in scenes],
-    })
 
 @app.route("/api/ad-progress/<job_id>", methods=["GET"])
 def _ad_video_progress_api(job_id):

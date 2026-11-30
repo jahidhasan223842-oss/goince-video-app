@@ -18,7 +18,7 @@ source = APP.read_text(encoding="utf-8")
 tree = ast.parse(source)
 functions = {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 required_functions = {
-    "make_script", "make_video", "_record_api_usage", "_api_quota_guard", "_api_quota_dashboard_rows", "_api_quota_extract_metrics", "_api_quota_status_signature", "_api_quota_refresh_live", "_admin_usage_status_json", "_admin_voice_preview",
+    "make_video", "_record_api_usage", "_api_quota_guard", "_api_quota_dashboard_rows", "_api_quota_extract_metrics", "_api_quota_status_signature", "_api_quota_refresh_live", "_admin_usage_status_json", "_admin_voice_preview",
     "_admin_usage_page", "_admin_library_page", "_admin_image_manager_page",
     "_admin_batch_page", "_admin_api_test_page", "_admin_backup_page",
     "_admin_security_page", "_admin_control_center",
@@ -51,7 +51,7 @@ required_markers = [
     "ADMIN_BATCH_GENERATOR_V1", "SCRIPT_API_ORDER",
     "VIDEO_ASPECT_RATIO", "VIDEO_RESOLUTION", "VIDEO_FPS", "_admin_backup_local",
     "VIDEO_SIZE_PRESETS", "EDGE_BANGLA_VOICES", "_admin_image_manager_page",
-    "AI_SCRIPT_BUTTON_V1", "BUNDLED_FONTS_V1", "WORKDIR_CLEANUP_V1",
+    "BUNDLED_FONTS_V1", "WORKDIR_CLEANUP_V1", "MANUAL_ONLY_V1",
     "CANVAS_PROPORTIONAL_LAYOUT_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]

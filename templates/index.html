@@ -57,44 +57,17 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 <div id="manual-script-fields" style="margin:18px 0">
   <h3>নিজের বিজ্ঞাপনের স্ক্রিপ্ট লিখুন</h3>
   <p class="muted">প্রতিটি ঘরে নিজের লেখা দিন। ভিডিও তৈরির সময় AI স্বয়ংক্রিয়ভাবে স্ক্রিপ্ট তৈরি করবে না।</p>
-  <!-- AI_SCRIPT_BUTTON_V1: AI দিয়ে ৫টি scene লিখিয়ে ঘরগুলো ভরুন, তারপর দেখে ঠিক করে নিন -->
-  <button type="button" id="ai-script-button" class="secondary">✨ AI দিয়ে স্ক্রিপ্ট লেখান</button>
-  <span id="ai-script-status" class="muted" style="margin-left:8px"></span>
-  <script>
-  (function(){
-    var btn=document.getElementById('ai-script-button');
-    if(!btn) return;
-    btn.addEventListener('click', async function(){
-      var urlInput=document.querySelector('input[name="url"]');
-      var url=urlInput ? (urlInput.value||'').trim() : '';
-      var status=document.getElementById('ai-script-status');
-      if(!url){ if(status) status.textContent='আগে উপরে প্রোডাক্ট URL দিন।'; return; }
-      btn.disabled=true; var old=btn.textContent; btn.textContent='AI স্ক্রিপ্ট লিখছে…';
-      if(status) status.textContent='প্রোডাক্ট পড়ে স্ক্রিপ্ট লেখা হচ্ছে…';
-      try{
-        var r=await fetch('/api/ad-script',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,script_provider:'auto'}),cache:'no-store'});
-        var d=await r.json();
-        if(!r.ok||!d.ok) throw new Error(d.error||'স্ক্রিপ্ট তৈরি করা যায়নি।');
-        (d.scenes||[]).forEach(function(sc){
-          var ta=document.getElementById('manual-scene-'+sc.label);
-          if(ta) ta.value=sc.text||'';
-        });
-        if(status) status.textContent='AI স্ক্রিপ্ট বসানো হয়েছে — দেখে ঠিক করে নিন, তারপর ভিডিও তৈরি করুন।';
-      }catch(e){ if(status) status.textContent='স্ক্রিপ্ট তৈরি হয়নি: '+(e.message||e); }
-      finally{ btn.disabled=false; btn.textContent=old; }
-    });
-  })();
-  </script>
+  
   <label for="manual-scene-HOOK">HOOK — শুরুতে আকর্ষণীয় কথা</label>
-  <textarea id="manual-scene-HOOK" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
+  <textarea id="manual-scene-HOOK" name="manual-scene-HOOK" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
   <label for="manual-scene-PRODUCT">PRODUCT — পণ্যের পরিচয়</label>
-  <textarea id="manual-scene-PRODUCT" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
+  <textarea id="manual-scene-PRODUCT" name="manual-scene-PRODUCT" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
   <label for="manual-scene-DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label>
-  <textarea id="manual-scene-DETAILS" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
+  <textarea id="manual-scene-DETAILS" name="manual-scene-DETAILS" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
   <label for="manual-scene-PRICE">PRICE — দাম</label>
-  <textarea id="manual-scene-PRICE" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
+  <textarea id="manual-scene-PRICE" name="manual-scene-PRICE" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
   <label for="manual-scene-CTA">CTA — অর্ডারের আহ্বান</label>
-  <textarea id="manual-scene-CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
+  <textarea id="manual-scene-CTA" name="manual-scene-CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
 </div>
 
 <div id="tts-provider-choice" style="margin:14px 0">
