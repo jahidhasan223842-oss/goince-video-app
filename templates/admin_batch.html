@@ -18,44 +18,10 @@
 <label for="scene_CTA">CTA — অর্ডারের আহ্বান</label>
 <textarea id="scene_CTA" name="scene_CTA" rows="2" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
 </div>
-<div class="card" id="visual-prompt-fields">
-<h2>Visual Prompt — ভিডিওতে কী দেখা যাবে</h2>
-<p class="muted">এই নির্দেশনা শুধু দৃশ্য/মোশন তৈরির জন্য; ভয়েসওভারে পড়া হবে না। সর্বোচ্চ ১২০০ অক্ষর। সব পণ্যের জন্য একই নির্দেশনা ব্যবহার হবে।</p>
-<label for="visual_prompt">Visual direction</label>
-<textarea id="visual_prompt" name="visual_prompt" rows="4" maxlength="1200" placeholder="Example: Show a hand naturally using the product, close-up detail shots, realistic home setting, soft daylight, slow camera movement." style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
-</div>
-
-<!-- ADMIN_BATCH_SCENE_VISUAL_DIRECTIONS_V1 -->
-<div class="card" id="batch-scene-visual-directions">
-  <h2>Scene-wise Visual Direction (Optional)</h2>
-  <p class="muted">প্রতিটি Scene-এ কী দেখা যাবে আলাদাভাবে লিখুন। Global Visual Prompt-এর সঙ্গে এই নির্দেশনা যুক্ত হবে। ফাঁকা রাখলে Global নির্দেশনাই ব্যবহার হবে। প্রতিটি ঘরে সর্বোচ্চ ৮০০ অক্ষর।</p>
-
-  {% set visual_scene_labels = [
-    ('HOOK', 'Scene 1 — Hook'),
-    ('PRODUCT', 'Scene 2 — Product Introduction'),
-    ('DETAILS', 'Scene 3 — Features and Details'),
-    ('PRICE', 'Scene 4 — Price and Offer'),
-    ('CTA', 'Scene 5 — Call to Action')
-  ] %}
-  {% for key, label in visual_scene_labels %}
-  <div style="padding:12px;margin:12px 0;border:1px solid #354b69;border-radius:9px">
-    <label for="visual_scene_{{ key }}">{{ label }}</label>
-    <textarea
-      id="visual_scene_{{ key }}"
-      name="visual_scene_{{ key }}"
-      rows="3"
-      maxlength="800"
-      placeholder="এই Scene-এ কী দৃশ্য, product shot বা ব্যবহার দেখাতে চান…"
-      style="display:block;width:100%;box-sizing:border-box;padding:10px;margin-top:5px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"
-    ></textarea>
-  </div>
-  {% endfor %}
-</div>
-
 <!-- ADMIN_BATCH_SCENE_MOTION_UI_V1 -->
 <div class="card" id="batch-scene-motion">
   <h2>Scene 1–4 Motion Direction</h2>
-  <p class="muted">প্রতিটি Scene-এর জন্য আলাদা movement নির্বাচন করুন। একই সেটিংস এই Batch-এর সব Product Video-তে ব্যবহার হবে। Custom prompt ঐচ্ছিক; সর্বোচ্চ ৮০০ অক্ষর।</p>
+  <p class="muted">প্রতিটি Scene-এর জন্য আলাদা movement নির্বাচন করুন — প্রতিটি preset ভিডিওর ভেতরে আসল ক্যামেরা মুভমেন্ট (জুম / প্যান) বদলায়। একই সেটিংস এই Batch-এর সব Product Video-তে ব্যবহার হবে।</p>
 
   {% set motion_options = [
     ('default','Natural Product Movement'),
@@ -74,8 +40,6 @@
       <option value="{{ value }}">{{ label }}</option>
       {% endfor %}
     </select>
-    <label for="motion_custom_{{ n }}">Custom Motion Prompt</label>
-    <textarea id="motion_custom_{{ n }}" name="motion_custom_{{ n }}" rows="3" maxlength="800" placeholder="এই Scene-এ কীভাবে movement হবে লিখুন…" style="display:block;width:100%;box-sizing:border-box;padding:10px;margin-top:5px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
   </div>
   {% endfor %}
 
@@ -90,10 +54,8 @@ document.addEventListener("DOMContentLoaded", function(){
   if (!applyButton) return;
   applyButton.addEventListener("click", function(){
     var preset = document.getElementById("motion_preset_1").value;
-    var custom = document.getElementById("motion_custom_1").value;
     for (var n = 2; n <= 4; n++) {
       document.getElementById("motion_preset_" + n).value = preset;
-      document.getElementById("motion_custom_" + n).value = custom;
     }
   });
 });

@@ -15,5 +15,6 @@
 {% endfor %}
 <div class="actions"><button type="submit">Save Video Settings</button></div>
 </form></div>
+<div class="card"><h2>Motion clips (NiftyVid)</h2><p class="muted">বাইরের NiftyVid motion সার্ভিস ডিফল্টভাবে বন্ধ থাকে। চালু করলে প্রতিটি Scene-এর জন্য আলাদা motion clip বানানোর চেষ্টা করবে; ব্যর্থ হলে ভিডিওর ভেতরের জুম/প্যান ব্যবহার হবে। চালু করতে <code>.env</code> ফাইলে <code>NIFTYVID_ENABLED=1</code> লিখে অ্যাপ রিস্টার্ট করুন। Motion preset এমনিতেই ভিডিওর জুম/প্যান নিয়ন্ত্রণ করে, তাই NiftyVid ছাড়াও প্রতিটি preset-এর আলাদা মুভমেন্ট দেখা যাবে।</p></div>
 <div class="card"><h2>Output storage</h2><p class="muted">Rendered MP4 files are saved in the project output directory.</p><a class="btn secondary" href="/admin/library">Open Video Library</a></div>
 {% endblock %}

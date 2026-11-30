@@ -380,3 +380,109 @@ from the generator page; the plain form POST now requires all 5 manual scenes
 লিখুন।" The async `/api/ad-generate` path already required manual scenes.
 `_script_api_request` stays — admin API Test still uses it to check keys.
 No Gemini/script key is needed to make videos anymore; only the free Edge TTS voice.
+
+## §13 — Fix pass: render bugs, professional frame, removals (2026-11-30, third pass)
+Donal asked to fix the issues found in the audit, check whether the video
+frame is correct/professional, and remove anything unnecessary.
+
+### Bugs fixed
+1. **Plain form POST rendered 720x1280 instead of 1080x1920** (`admin_generate`,
+   app.py). It called `make_video(product, scenes)` with no size/voice, so the
+   user's Reels choice was ignored. Now the POST reads `video_size`,
+   `edge_voice`, `voice_provider` and the motion presets from the form and
+   passes them through. Verified live: plain POST with `feed_square` renders
+   exactly 1080x1080 (was 720x1280).
+2. **Caption overlay pasted unscaled — the frame was WRONG on 3 of 4 sizes**
+   (found while checking the frame). The caption overlay PNG is drawn at
+   canvas size (720x1280) but the video frame is target size (1080x1920);
+   the filter graph pasted it at (0,0) with no scale, so on Reels / square /
+   4:5 the black caption panel floated mid-frame with empty blurred
+   background below it (only 16:9 matched, because canvas == target there).
+   Fix (`OVERLAY_SCALE_FIX_V1`): overlay + shine inputs are scaled to the
+   target frame before compositing, in both the still and the NiftyVid-motion
+   branches. Verified visually in all 4 sizes: the panel now sits at the
+   bottom of the frame as designed.
+3. **NiftyVid motion could stall every render ~24 min** (app.py
+   `_niftyvid_generate_clip`, timeout=(20, 360), no off-switch, attempted on
+   every render). Now default OFF (`NIFTYVID_ENABLED_V1`: enable with
+   `NIFTYVID_ENABLED=1` in `.env` + restart); when enabled, timeouts are
+   (10, 60). A note was added to Admin → Video Profile. Verified: renders
+   with it off make zero NiftyVid attempts and finish in normal time.
+4. **Motion presets were decorative** — the code computed four Ken Burns
+   variants and never used them (fixed centre zoom always). Now each preset
+   drives real FFmpeg zoom/pan (`MOTION_PRESET_TO_KEN_BURNS_V1`): default =
+   gentle zoom-in + drift; camera_push = stronger centred push-in; orbit_360
+   = slow pan; product_rotate = zoom-out; hand_interaction = slow zoom-in,
+   low framing; sewing_demo = zoom-in drifting down. Verified
+   quantitatively: same timestamp, default vs camera_push photo-band mean
+   abs diff 18.85 (0 = identical); same video t=0.6s vs t=1.9s diff 15.05.
+5. **API accepted a blank scene** — `len(edited_scenes) != 5` was checked,
+   but `_validate_script_scenes` then dropped blanks and accepted >=1, so 5
+   objects with one blank rendered a 4-scene video. Now the API requires
+   exactly 5 non-empty scenes (`STRICT_SCENES_API_V1`, `require_all=True`);
+   batch keeps its lenient rule (blank scenes dropped, >=1 required) and its
+   "optional" copy is unchanged. Verified: API returns 400 naming the blank
+   scene; validator unit checks pass both ways.
+6. **Partial narration silently dropped** (`_save_bangla_voice_natural` WAV
+   concat loop `continue`d on a failed conversion). Now a failed chunk raises
+   a clear error instead (`NARRATION_FAIL_LOUD_V1`) — a partial narration is
+   worse than a clear error. Code-verified; the failure is hard to trigger
+   live without breaking ffmpeg on purpose.
+7. **Dead edge-tts guard** — `len(_tts_order()) <= 1` could never fire
+   (edge+vexyl are always listed). Now the guard checks what is actually
+   usable: if `edge_tts` is missing AND no fallback voice key/URL is set
+   (Gemini 1/2, Google Cloud, ElevenLabs, Vexyl URL), it raises a clear
+   error; with a fallback key set, rendering proceeds. Verified both ways
+   with a simulated missing `edge_tts` module.
+
+### Frame — now professional
+Rendered and visually inspected all 4 sizes (mocked BINBOND sewing-machine
+photo, Bangla title/caption, silent narration):
+- Caption panel at the bottom on every size (see fix 2 above).
+- Thin accent divider line between photo and caption panel (per-scene
+  palette colour: teal on scene 1, gold on the PRICE scene).
+- PRICE scene shows a gold pill badge with the real stored product price
+  (top-right, `PRO_FRAME_PRICE_BADGE_V1`) — only the product's own price,
+  nothing invented. Fits on all sizes incl. 864-wide 4:5.
+- Caption type now scales with the frame's short side
+  (`FRAME_TYPE_SCALE_V1`): square / 16:9 titles were 17px on a 1280-wide
+  frame; now 30px like Reels. Title (max 2 lines) + caption (max 3 lines)
+  stay inside the panel on every size.
+- Discreet `goince.com` brand line at the bottom of the caption panel
+  (from the product URL host; only drawn when the caption leaves room, so
+  it never overlaps text).
+- Photo itself is never cropped or stretched (contain-fit over a blurred
+  copy of itself, as before).
+
+### Removed (unnecessary under default settings)
+- **Global + scene-wise Visual Direction inputs** (single-video page: global
+  textarea + 5 per-scene textareas + apply-all button + `collectVisualDirections`
+  JS) and **batch Visual Prompt + 5 scene-visual fields**: they only fed
+  AI-image prompts (off by default: `CLOUDFLARE_AI_ENABLED` /
+  `AD_AI_SCENE_MODE=gemini`) and the NiftyVid prompt (off by default), so
+  filling them changed nothing in the video. The API still accepts
+  `visual_directions` and `make_video` still honours them when those
+  features are enabled; the API's dead `visual_prompt=""` is now wired to
+  the real global direction instead of removed.
+- **Custom Motion Prompt textareas** (single-video + batch): same reason —
+  custom text only entered the NiftyVid prompt. Preset selects stay (they
+  now drive real FFmpeg motion). The API still accepts `custom`.
+- **Dead inner helpers** `text()` / `pill()` / `card()` inside
+  `_render_premium_commercial_layers` (3,232 chars) — never called; the
+  caption is drawn with `_ad_text`.
+- Kept deliberately: batch/library/jobs/API-management/admin features,
+  `services/vexyl-tts/`, bundled fonts, tests, `_script_api_request`
+  (admin API Test uses it), the `visual_prompt` parameter plumbing.
+
+### Verification (this VM, /tmp copy — repo untouched by tests)
+- `py_compile` OK; `tests/smoke_test.py` PASS (new markers pinned);
+  `tests/test_api_quotas.py` PASS.
+- Real FFmpeg renders, mocked product image + silent TTS: Reels 1080x1920,
+  square 1080x1080, 4:5 864x1080, website 1280x720 — all exact dims, all
+  10.54s voice-locked; zero leftover `ad_render_*` dirs.
+- Route tests 6/6 PASS: validator strict/lenient, API blank scene -> 400,
+  plain POST -> 1080x1080.
+- Motion presets verified by pixel diff (see fix 4); NiftyVid-off verified
+  (zero attempts in logs); edge-tts guard verified both ways.
+- NOT live-verified (needs donal's PC): real Edge TTS voice, real
+  goince.com scrape, Playwright Chromium.

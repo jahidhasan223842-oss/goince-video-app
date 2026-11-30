@@ -75,13 +75,13 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
   <!-- SCENE_MOTION_UI_V1 -->
   <div style="margin:18px 0;padding:16px;border:1px solid #36516f;border-radius:12px;background:#101b2c;color:#f5f8fc">
     <h3 style="margin:0 0 6px">Scene Motion Direction</h3>
-    <p style="margin:0 0 14px;color:#b7c7da">প্রথম চারটি Scene-এর জন্য আলাদা movement বেছে নিন। Custom prompt ঐ Scene-এর preset-এর সঙ্গে যোগ হবে।</p>
+    <p style="margin:0 0 14px;color:#b7c7da">প্রথম চারটি Scene-এর জন্য আলাদা movement বেছে নিন — প্রতিটি preset ভিডিওর ভেতরে আসল ক্যামেরা মুভমেন্ট (জুম / প্যান) বদলায়।</p>
     <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px">
       {% for n in range(1, 5) %}
       <div style="flex:1 1 230px;min-width:0;padding:12px;border:1px solid #36516f;border-radius:10px">
         <strong>Scene {{n}} Motion</strong>
         <label for="motion-preset-{{n}}" style="display:block;margin-top:9px">Motion preset</label>
-        <select id="motion-preset-{{n}}" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
+        <select id="motion-preset-{{n}}" name="motion-preset-{{n}}" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
           <option value="default">Natural Product Movement</option>
           <option value="camera_push">Camera Push-in</option>
           <option value="orbit_360">360° Camera Orbit</option>
@@ -89,13 +89,11 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
           <option value="hand_interaction">Hand Interaction</option>
           <option value="sewing_demo">Sewing Demonstration</option>
         </select>
-        <label for="motion-custom-{{n}}">Custom Motion Prompt</label>
-        <textarea id="motion-custom-{{n}}" rows="3" maxlength="800" placeholder="এই Scene-এ কীভাবে movement হবে লিখুন…" style="display:block;width:100%;box-sizing:border-box;padding:9px;margin-top:5px;border-radius:7px"></textarea>
       </div>
       {% endfor %}
     </div>
     <button type="button" id="apply-motion-all" class="secondary">Scene 1-এর Motion সব Scene-এ প্রয়োগ করুন</button>
-    <small style="display:block;margin-top:8px;color:#b7c7da">Motion service ব্যর্থ হলে ওই Scene-এ আগের FFmpeg visual fallback ব্যবহার হবে।</small>
+    <small style="display:block;margin-top:8px;color:#b7c7da">Preset ভিডিওর জুম ও প্যান সরাসরি নিয়ন্ত্রণ করে।</small>
   </div>
   <script>
   window.collectMotionScenes = function(){
@@ -103,7 +101,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
       return {
         scene:n,
         preset:(document.getElementById('motion-preset-'+n)||{}).value||'default',
-        custom:(document.getElementById('motion-custom-'+n)||{}).value||''
+        custom:''
       };
     });
   };
@@ -112,54 +110,8 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     if(!button) return;
     button.addEventListener('click',function(){
       var preset=document.getElementById('motion-preset-1').value;
-      var custom=document.getElementById('motion-custom-1').value;
       [2,3,4].forEach(function(n){
         document.getElementById('motion-preset-'+n).value=preset;
-        document.getElementById('motion-custom-'+n).value=custom;
-      });
-    });
-  })();
-  </script>
-
-  <!-- GLOBAL_AND_SCENE_VISUAL_DIRECTIONS_UI_V1 -->
-  <div style="margin:18px 0;padding:16px;border:1px solid #36516f;border-radius:12px;background:#101b2c;color:#f5f8fc">
-    <h3 style="margin:0 0 6px">Global + Scene-wise Visual Direction</h3>
-    <p class="muted" style="margin:0 0 12px">এগুলো দৃশ্যের setting, lighting, composition ও visual style নিয়ন্ত্রণ করবে; voiceover script নয়।</p>
-    <label for="global-visual-direction">Global Visual Direction — সব Scene-এর জন্য</label>
-    <textarea id="global-visual-direction" rows="3" maxlength="1200"
-      placeholder="যেমন: premium ecommerce commercial, modern home setting, natural daylight, realistic photography…"
-      style="width:100%;box-sizing:border-box;padding:11px;border-radius:9px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:12px">
-      {% for n in range(1, 6) %}
-      <div style="padding:12px;border:1px solid #36516f;border-radius:10px">
-        <strong>Scene {{n}} Visual Direction</strong>
-        <textarea id="visual-direction-{{n}}" rows="3" maxlength="800"
-          placeholder="এই Scene-এর আলাদা visual setting, action বা composition…"
-          style="display:block;width:100%;box-sizing:border-box;padding:9px;margin-top:8px;border-radius:7px;background:#0b1423;color:white;border:1px solid #49627f;font:inherit"></textarea>
-      </div>
-      {% endfor %}
-    </div>
-    <button type="button" id="apply-visual-all" class="secondary">Scene 1-এর Visual Direction সব Scene-এ প্রয়োগ করুন</button>
-  </div>
-  <script>
-  window.collectVisualDirections = function(){
-    return {
-      global:(document.getElementById('global-visual-direction')||{}).value||'',
-      scenes:[1,2,3,4,5].map(function(n){
-        return {
-          scene:n,
-          prompt:(document.getElementById('visual-direction-'+n)||{}).value||''
-        };
-      })
-    };
-  };
-  (function(){
-    var button=document.getElementById('apply-visual-all');
-    if(!button) return;
-    button.addEventListener('click',function(){
-      var value=document.getElementById('visual-direction-1').value;
-      [2,3,4,5].forEach(function(n){
-        document.getElementById('visual-direction-'+n).value=value;
       });
     });
   })();
@@ -309,7 +261,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
         result.style.display='none';displayed=1;reported=1;stage='';ended=false;startedAt=Date.now();
         headingEl.textContent='সম্পাদিত স্ক্রিপ্ট দিয়ে ভিডিও তৈরি হচ্ছে';stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
         try{
-          const body={url:p.url,make_video:'yes',voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edge_voice:document.getElementById('edge-voice').value,edited_scenes:editedScenes,product_image_index:Number(result.dataset.productImageIndex||0),motion_scenes:window.collectMotionScenes?window.collectMotionScenes():[],visual_directions:window.collectVisualDirections?window.collectVisualDirections():{}};
+          const body={url:p.url,make_video:'yes',voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edge_voice:document.getElementById('edge-voice').value,edited_scenes:editedScenes,product_image_index:Number(result.dataset.productImageIndex||0),motion_scenes:window.collectMotionScenes?window.collectMotionScenes():[]};
           const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),cache:'no-store'});
           const out=await response.json();if(!response.ok)throw new Error(out.error||'ভিডিও তৈরি শুরু করা যায়নি।');poll(out.job_id);
         }catch(err){ended=true;hideProgress();restoreButtons();renderError(err.message||String(err));}
@@ -392,7 +344,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     headingEl.textContent=action==='no'?'প্রোডাক্ট রিসার্চ চলছে':'ভিডিও তৈরি হচ্ছে';
     stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
     try{
-      const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,make_video:action,voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edge_voice:document.getElementById('edge-voice').value,edited_scenes:action==='no'?undefined:['HOOK','PRODUCT','DETAILS','PRICE','CTA'].map(label=>({label:label,text:(document.getElementById('manual-scene-'+label).value||'').trim()})),motion_scenes:action==='no'?undefined:(window.collectMotionScenes?window.collectMotionScenes():[]),visual_directions:action==='no'?undefined:(window.collectVisualDirections?window.collectVisualDirections():{})}),cache:'no-store'});
+      const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,make_video:action,voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edge_voice:document.getElementById('edge-voice').value,edited_scenes:action==='no'?undefined:['HOOK','PRODUCT','DETAILS','PRICE','CTA'].map(label=>({label:label,text:(document.getElementById('manual-scene-'+label).value||'').trim()})),motion_scenes:action==='no'?undefined:(window.collectMotionScenes?window.collectMotionScenes():[])}),cache:'no-store'});
       const data=await response.json();
       if(!response.ok) throw new Error(data.error||'কাজ শুরু করা যায়নি।');
       poll(data.job_id);

@@ -249,17 +249,24 @@ def _save_bangla_voice_natural(text, output_path, bn_voice=None):
                     check=True, timeout=30
                 )
             except subprocess.CalledProcessError as e:
-                print(f"[CONCAT] WAV conversion failed for part_{i:03d}: {e}")
-                continue
+                # NARRATION_FAIL_LOUD_V1: a failed chunk used to be silently
+                # skipped, so the video rendered with missing sentences and
+                # no error. Raise instead — a partial narration is worse
+                # than a clear error the user can retry.
+                raise RuntimeError(
+                    f"[CONCAT] part_{i:03d} WAV তৈরি ব্যর্থ — narration অসম্পূর্ণ থাকবে, তাই ভিডিও বানানো হচ্ছে না: {e}"
+                ) from e
 
             if not wav.exists() or wav.stat().st_size < 1000:
-                print(f"[CONCAT] WAV too small for part_{i:03d}, skipping")
-                continue
+                raise RuntimeError(
+                    f"[CONCAT] part_{i:03d} WAV খুব ছোট — narration অসম্পূর্ণ থাকবে, তাই ভিডিও বানানো হচ্ছে না।"
+                )
 
             dur = _audio_duration(wav)
             if dur < 0.1:
-                print(f"[CONCAT] WAV duration too short for part_{i:03d} ({dur:.2f}s), skipping")
-                continue
+                raise RuntimeError(
+                    f"[CONCAT] part_{i:03d} WAV প্রায় নীরব ({dur:.2f}s) — narration অসম্পূর্ণ থাকবে, তাই ভিডিও বানানো হচ্ছে না।"
+                )
 
             wav_files.append(wav)
 
@@ -2398,7 +2405,15 @@ def _strip_storefront_ui_text_v1(value):
     return value.strip(" \t,;|:-")
 
 
-def _validate_script_scenes(raw):
+def _validate_script_scenes(raw, require_all=False):
+    """Validate the 5 manual scenes (HOOK/PRODUCT/DETAILS/PRICE/CTA).
+
+    require_all=True: every scene must be non-empty (single-video API and
+    plain POST rule — a blank scene used to be silently dropped, so 5 scene
+    objects with one blank text rendered a 4-scene video).
+    require_all=False (batch default): blank scenes are dropped, but at
+    least one scene must remain.
+    """
     data = json.loads(raw)
     if isinstance(data, dict):
         data = data.get("scenes", data.get("script", data))
@@ -2424,8 +2439,12 @@ def _validate_script_scenes(raw):
     result = []
     for label, value in scenes:
         value = _strip_storefront_ui_text_v1(value)
-        # Optional scene: ignore blank fields; keep only the user's supplied text.
+        # Blank scene: strict paths (API) reject it; batch drops it.
         if not value:
+            if require_all:
+                raise ValueError(
+                    f"{label} scene ফাঁকা — ভিডিওর জন্য পাঁচটি scene-ই পূরণ করুন।"
+                )
             continue
         # Never truncate narration text: doing so can leave the spoken sentence incomplete.
         if len(value) > 900:
@@ -2434,6 +2453,8 @@ def _validate_script_scenes(raw):
 
     if not result:
         raise ValueError("HOOK, PRODUCT, DETAILS, PRICE, CTA—সবগুলো ঘরই ফাঁকা। অন্তত একটি ঘরে স্ক্রিপ্ট লিখুন।")
+    if require_all and len(result) != 5:
+        raise ValueError("ভিডিওর জন্য পাঁচটি scene-ই পূরণ করুন।")
     return result
 
 
@@ -2587,70 +2608,8 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             from PIL import ImageFont
             return ImageFont.load_default()
 
-    def text(value, x, y, size=28, color=(245,248,252), width=600, lines=2, bold=False, lang='bn', align='left', gap=7):
-        value = str(value or '').strip()
-        if not value: return y
-        # PRODUCT_FOCUS_LAYOUT_V1: cap oversized copy; the product photo is the hero.
-        size = min(int(size), 30 if width >= 540 else 25)
-        f = font(size, bold, lang)
-        helper_fn = globals().get('_ad_text')
-        if callable(helper_fn):
-            try:
-                # Premium scene calls use x as an anchor; _ad_text expects the box's left edge.
-                helper_x = x
-                helper_align = align
-                if align == "center":
-                    helper_x = int(round(x - width / 2))
-                elif align == "right":
-                    helper_x = int(round(x - width))
-                    helper_align = "left"
-                return helper_fn(od, value, helper_x, y, f, color, width, max_lines=lines, gap=gap, align=helper_align)
-            except Exception:
-                pass
-        words = value.split()
-        packed, current = [], ''
-        for word in words:
-            attempt = (current + ' ' + word).strip()
-            try: measured = od.textlength(attempt, font=f)
-            except Exception: measured = len(attempt)*size*0.55
-            if current and measured > width:
-                packed.append(current); current = word
-            else: current = attempt
-        if current: packed.append(current)
-        packed = packed[:lines]
-        yy = y
-        for line in packed:
-            if align == 'center': od.text((x, yy), line, font=f, fill=color, anchor='mt')
-            else: od.text((x, yy), line, font=f, fill=color)
-            yy += size + gap
-        return yy
-
-    def pill(box, fill, outline=None, radius=22):
-        od.rounded_rectangle(box, radius=radius, fill=fill, outline=outline or fill, width=2 if outline else 1)
-
-    def card(box, img, photo_bg=(248,250,252), outline=None):
-        x1,y1,x2,y2 = box
-        # soft shadow lives on the photographic/background layer
-        shadow = Image.new('RGBA', (W,H), (0,0,0,0))
-        sd = ImageDraw.Draw(shadow)
-        sd.rounded_rectangle((x1+8,y1+12,x2+8,y2+12), radius=32, fill=(0,0,0,95))
-        shadow = shadow.filter(ImageFilter.GaussianBlur(12))
-        base_rgba = base.convert('RGBA')
-        base_rgba = Image.alpha_composite(base_rgba, shadow)
-        base.paste(base_rgba.convert('RGB'))
-        bd = ImageDraw.Draw(base)
-        bd.rounded_rectangle(box, radius=30, fill=photo_bg)
-        if img is not None:
-            try:
-                photo = ImageOps.exif_transpose(img).copy()
-                photo.thumbnail((max(1, x2-x1-12), max(1, y2-y1-12)), Image.Resampling.LANCZOS)  # PRODUCT_FOCUS_PHOTO_FILL_V2
-                px = x1 + (x2-x1-photo.width)//2
-                py = y1 + (y2-y1-photo.height)//2
-                if photo.mode == 'RGBA': base.paste(photo, (px,py), photo)
-                else: base.paste(photo.convert('RGB'), (px,py))
-            except Exception:
-                ImageDraw.Draw(base).text(((x1+x2)//2,(y1+y2)//2), 'Product photo', fill=(45,55,70), anchor='mm')
-        od.rounded_rectangle(box, radius=30, outline=outline or accent, width=3)
+    # PRO_FRAME_CLEANUP_V1: dead inner helpers text()/pill()/card() removed —
+    # the caption is drawn with _ad_text below; nothing called them.
 
     label, caption = scenes[idx]
     # AD_BACKGROUND_BLUR_V1: product photo full width over a blurred, darkened copy of itself.
@@ -2755,6 +2714,35 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
 
     # Bottom caption area: dark panel (nearly opaque with blur background, solid black otherwise).
     od.rectangle((0, _photo_bottom, W, H), fill=(0, 0, 0, 215 if _use_blur else 255))
+    # PRO_FRAME_ACCENT_V1: thin accent divider between the photo and the caption panel.
+    _divider_h = max(3, round(4 * H / 1280))
+    od.rectangle((0, _photo_bottom, W, _photo_bottom + _divider_h), fill=accent + (255,))
+    # PRO_FRAME_PRICE_BADGE_V1: on the PRICE scene show the real stored product
+    # price as a pill badge over the photo (top-right). Only the product's own
+    # price is ever shown — nothing is invented.
+    _price_text = str(p.get('price') or '').strip()
+    if idx == 3 and _price_text:
+        _badge_font = font(max(12, round(26 * min(W, H) / 720.0)), True, 'bn')
+        try:
+            _badge_tw = od.textlength(_price_text, font=_badge_font)
+        except Exception:
+            _badge_tw = len(_price_text) * 15
+        _badge_pad_x = max(10, round(18 * W / 720))
+        _badge_pad_y = max(6, round(10 * H / 1280))
+        _badge_w = int(_badge_tw + _badge_pad_x * 2)
+        _badge_h = int(_badge_font.size + _badge_pad_y * 2)
+        _badge_x2 = W - max(10, round(16 * W / 720))
+        _badge_x1 = _badge_x2 - _badge_w
+        _badge_y1 = _photo_top + max(6, round(10 * H / 1280))
+        _badge_y2 = _badge_y1 + _badge_h
+        od.rounded_rectangle(
+            (_badge_x1, _badge_y1, _badge_x2, _badge_y2),
+            radius=_badge_h // 2, fill=(255, 193, 84, 255),
+        )
+        od.text(
+            ((_badge_x1 + _badge_x2) // 2, (_badge_y1 + _badge_y2) // 2),
+            _price_text, font=_badge_font, fill=(20, 26, 42, 255), anchor='mm',
+        )
     _title = str(p.get('title') or '').strip()
     _caption = str(caption or 'বিস্তারিত জানতে মূল ওয়েবসাইট দেখুন।').strip()
     if len(_title) > 58:
@@ -2765,8 +2753,12 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     _caption_y = round(952 * H / 1280)
     _caption_x = round(36 * W / 720)
     _caption_w = round(648 * W / 720)
-    _title_font = font(max(12, round(30 * H / 1280)), True, 'bn')
-    _caption_font = font(max(11, round(25 * H / 1280)), False, 'bn')
+    # FRAME_TYPE_SCALE_V1: caption type scales with the frame's short side, so
+    # square / 16:9 frames get the same readable size as Reels instead of
+    # shrinking with height alone (title was 17px on a 1280-wide frame).
+    _type_scale = min(W, H) / 720.0
+    _title_font = font(max(12, round(30 * _type_scale)), True, 'bn')
+    _caption_font = font(max(11, round(25 * _type_scale)), False, 'bn')
     _safe_text = globals().get('_ad_text')
     if _title and callable(_safe_text):
         _caption_y = _safe_text(
@@ -2778,6 +2770,18 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             od, _caption, _caption_x, _caption_y, _caption_font,
             (255, 255, 255), _caption_w, max_lines=3, gap=5, align="center"
         ) + 8
+    # PRO_FRAME_BRAND_V1: discreet shop address at the bottom of the caption
+    # panel — only when the caption leaves room, so text never overlaps.
+    try:
+        _host = urlparse(str(p.get('url') or '')).hostname or ''
+    except Exception:
+        _host = ''
+    if _host and (H - _caption_y) >= round(30 * H / 1280):
+        _brand_font = font(max(10, round(15 * _type_scale)), False, 'en')
+        od.text(
+            (W // 2, H - round(24 * H / 1280)), _host,
+            font=_brand_font, fill=(170, 180, 195, 255), anchor='mt',
+        )
 
     filepath = _Path(filepath)
     base_path = filepath.with_name(filepath.stem + '_base.png')
@@ -3222,6 +3226,19 @@ def _bdt_speech_text_v1(text):
 
 
 # NIFTYVID_MOTION_INTEGRATION_V1
+# NIFTYVID_ENABLED_V1: the external NiftyVid worker is OFF by default.
+# It is an unknown third-party worker; a stalled worker used to block every
+# render for up to ~6 min per scene (~24 min per video) before the FFmpeg
+# fallback ran. Enable only if the worker is known-good:
+#   NIFTYVID_ENABLED=1  (plus optional NIFTYVID_WORKER_URL)
+# The built-in FFmpeg Ken Burns motion always runs, driven by the user's
+# Motion Direction preset (see MOTION_PRESET_TO_KEN_BURNS_V1 below).
+def _niftyvid_enabled():
+    return (os.getenv("NIFTYVID_ENABLED") or "0").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
 def _niftyvid_generate_clip(image_path, output_path, prompt, duration_seconds=3.5, steps=4):
     """Try the free NiftyVid Worker. Raise on failure so the caller can use FFmpeg fallback."""
     import json as _json
@@ -3243,11 +3260,13 @@ def _niftyvid_generate_clip(image_path, output_path, prompt, duration_seconds=3.
 
     print(f"[NIFTYVID] Requesting one motion clip from {worker}/generate")
     with image_path.open("rb") as image_file:
+        # NIFTYVID_TIMEOUT_V1: fail fast — a stalled worker must never hold a
+        # render hostage. 10s to connect, 60s to finish one short clip.
         response = _requests.post(
             worker + "/generate",
             files={"image": (image_path.name, image_file, "application/octet-stream")},
             data={"params": _json.dumps(params, ensure_ascii=False)},
-            timeout=(20, 360),
+            timeout=(10, 60),
         )
     response.raise_for_status()
 
@@ -3440,8 +3459,23 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
     try:
         import edge_tts  # noqa: F401
     except Exception:
-        if len(_tts_order()) <= 1:
-            raise RuntimeError("edge-tts পাওয়া যায়নি। সার্ভার বন্ধ করে ./run.sh চালিয়ে dependencies ইনস্টল করুন।")
+        # EDGE_TTS_GUARD_V1: the old check (len(_tts_order()) <= 1) could
+        # never fire — _tts_order() always lists edge+vexyl. Check what is
+        # actually usable instead: if edge-tts is missing AND no other voice
+        # provider has a key/URL configured, no voice can be made at all.
+        _other_voice_ready = any(
+            (os.getenv(_key) or "").strip()
+            for _key in (
+                "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2",
+                "GOOGLE_APPLICATION_CREDENTIALS", "ELEVENLABS_API_KEY",
+                "VEXYL_TTS_URL",
+            )
+        )
+        if not _other_voice_ready:
+            raise RuntimeError(
+                "edge-tts পাওয়া যায়নি এবং অন্য কোনো ভয়েস API key-ও বসানো নেই। "
+                "সার্ভার বন্ধ করে ./run.sh চালিয়ে dependencies ইনস্টল করুন।"
+            )
 
     job = str(time.time_ns())
     work = OUT / ("ad_render_" + job)
@@ -3801,9 +3835,12 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         if scene_preset not in motion_preset_prompts:
             scene_preset = "default"
 
-        # Only the first eligible visual for each of scenes 1-4 gets a clip.
+        # Only the first eligible visual for each of scenes 1-4 gets a clip,
+        # and only when NiftyVid is explicitly enabled (NIFTYVID_ENABLED=1).
+        # With it off (the default) the built-in FFmpeg motion below runs.
         if (
-            scene_index < NIFTYVID_MAX_MOTION_CLIPS
+            _niftyvid_enabled()
+            and scene_index < NIFTYVID_MAX_MOTION_CLIPS
             and scene_index not in niftyvid_motion_scenes_done
             and visual_kind in ("ai", "original")
         ):
@@ -3865,33 +3902,64 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             _render_ad_scene(p, scenes, scene_index, None, still, canvas=(W, H))
 
         frame_count = max(1, int(duration * fps))
-        motion_mode = visual_index % 4
-
-        if motion_mode == 0:
-            z_expr = "min(1+on*0.00070,1.075)"
-            x_expr = f"(iw-iw/zoom)*(0.20+0.50*on/{frame_count})"
-            y_expr = f"(ih-ih/zoom)*(0.65-0.30*on/{frame_count})"
-        elif motion_mode == 1:
-            z_expr = "min(1+on*0.00070,1.075)"
-            x_expr = f"(iw-iw/zoom)*(0.75-0.50*on/{frame_count})"
-            y_expr = f"(ih-ih/zoom)*(0.30+0.35*on/{frame_count})"
-        elif motion_mode == 2:
-            z_expr = "max(1.075-on*0.00070,1.0)"
-            x_expr = "(iw-iw/zoom)*0.50"
-            y_expr = f"(ih-ih/zoom)*(0.35+0.30*on/{frame_count})"
-        else:
-            z_expr = "min(1+on*0.00055,1.060)"
-            x_expr = f"(iw-iw/zoom)*(0.35+0.30*on/{frame_count})"
-            y_expr = "(ih-ih/zoom)*0.50"
+        # MOTION_PRESET_TO_KEN_BURNS_V1: the user's Motion Direction preset
+        # drives the built-in FFmpeg zoom/pan, so it has a REAL visible
+        # effect even with NiftyVid off (the default). The old code computed
+        # four motion variants and then never used them — the zoompan filter
+        # below was always the same fixed centre zoom.
+        # Each preset is (z, x, y) zoompan expressions; `on` is the output
+        # frame number, `frame_count` the frames in this scene's clip.
+        _ken_burns_by_preset = {
+            # Gentle zoom-in, drifting down-right.
+            "default": (
+                "min(1+on*0.00070,1.075)",
+                f"(iw-iw/zoom)*(0.20+0.50*on/{frame_count})",
+                f"(ih-ih/zoom)*(0.65-0.30*on/{frame_count})",
+            ),
+            # Stronger centred push-in toward the product.
+            "camera_push": (
+                "min(1+on*0.00120,1.140)",
+                "(iw-iw/zoom)*0.50",
+                "(ih-ih/zoom)*0.50",
+            ),
+            # Slow pan across, almost no zoom — reads as an orbit.
+            "orbit_360": (
+                "min(1+on*0.00030,1.030)",
+                f"(iw-iw/zoom)*(0.75-0.50*on/{frame_count})",
+                f"(ih-ih/zoom)*(0.30+0.35*on/{frame_count})",
+            ),
+            # Gentle zoom-out from a close framing, centred.
+            "product_rotate": (
+                "max(1.075-on*0.00070,1.0)",
+                "(iw-iw/zoom)*0.50",
+                f"(ih-ih/zoom)*(0.35+0.30*on/{frame_count})",
+            ),
+            # Slow zoom-in, low framing (hand/product interaction zone).
+            "hand_interaction": (
+                "min(1+on*0.00055,1.060)",
+                f"(iw-iw/zoom)*(0.35+0.30*on/{frame_count})",
+                "(ih-ih/zoom)*0.62",
+            ),
+            # Slow zoom-in drifting down (sewing / close-up work).
+            "sewing_demo": (
+                "min(1+on*0.00070,1.075)",
+                "(iw-iw/zoom)*0.50",
+                f"(ih-ih/zoom)*(0.30+0.35*on/{frame_count})",
+            ),
+        }
+        z_expr, x_expr, y_expr = _ken_burns_by_preset.get(
+            scene_preset, _ken_burns_by_preset["default"]
+        )
 
         fade_len = min(0.18, max(0.06, duration * 0.06))
         fade_out_start = max(0.0, duration - fade_len)
 
         # PHOTO_TO_MOTION_KEN_BURNS_V1:
         # Gentle continuous zoom on the real product photograph; no diagonal shine.
+        # z/x/y come from the scene's Motion Direction preset (see above).
         zoom_filter = (
-            f"zoompan=z='min(zoom+0.0005,1.045)':"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"zoompan=z='{z_expr}':"
+            f"x='{x_expr}':y='{y_expr}':"
             f"d=1:s={target_w}x{target_h}:fps={fps},"
             "eq=contrast=1.03:saturation=1.05"
         )
@@ -3902,6 +3970,14 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         # FIX_UNDEFINED_CLIP_PATH_V1
         clip = work / f"visual_{visual_index:03d}.mp4"
 
+        # OVERLAY_SCALE_FIX_V1: the caption overlay PNG is drawn at canvas
+        # size (e.g. 720x1280) but the video frame is target size (e.g.
+        # 1080x1920). It used to be pasted unscaled at (0,0), so on Reels /
+        # square / 4:5 the caption panel floated mid-frame with empty
+        # background below it (only 16:9 matched, because canvas == target
+        # there). Scale overlay + shine to the target frame first.
+        _overlay_slide = max(0, int(round(28 * target_h / max(1, H))))
+        _shine_speed = target_w + 430
         motion_clip = niftyvid_clips.get(visual_index)
         if (
             motion_clip is not None
@@ -3913,9 +3989,10 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             graph = (
                 f"[0:v]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
                 f"crop={target_w}:{target_h},fps={fps},setsar=1,format=yuv420p[base];"
-                "[base][1:v]overlay=x='-720+t*1150':y=0:eval=frame:format=auto[shine];"
-                "[2:v]format=rgba,fade=t=in:st=0:d=0.28:alpha=1[text];"
-                "[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,28*(1-t/0.28)\\,0)':eval=frame:format=auto,"
+                f"[1:v]scale={target_w}:{target_h},setsar=1[shine_in];"
+                f"[base][shine_in]overlay=x='-{target_w}+t*{_shine_speed}':y=0:eval=frame:format=auto[shine];"
+                f"[2:v]scale={target_w}:{target_h},setsar=1,format=rgba,fade=t=in:st=0:d=0.28:alpha=1[text];"
+                f"[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,{_overlay_slide}*(1-t/0.28)\\,0)':eval=frame:format=auto,"
                 f"fade=t=in:st=0:d={fade_len:.3f},"
                 f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f},format=yuv420p[v]"
             )
@@ -3930,9 +4007,10 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         elif base_layer.is_file() and overlay_layer.is_file() and shine_layer.is_file():
             graph = (
                 f"[0:v]{zoom_filter},format=yuv420p[base];"
-                "[base][1:v]overlay=x='-720+t*1150':y=0:eval=frame:format=auto[shine];"
-                "[2:v]format=rgba,fade=t=in:st=0:d=0.28:alpha=1[text];"
-                "[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,28*(1-t/0.28)\\,0)':eval=frame:format=auto,"
+                f"[1:v]scale={target_w}:{target_h},setsar=1[shine_in];"
+                f"[base][shine_in]overlay=x='-{target_w}+t*{_shine_speed}':y=0:eval=frame:format=auto[shine];"
+                f"[2:v]scale={target_w}:{target_h},setsar=1,format=rgba,fade=t=in:st=0:d=0.28:alpha=1[text];"
+                f"[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,{_overlay_slide}*(1-t/0.28)\\,0)':eval=frame:format=auto,"
                 f"fade=t=in:st=0:d={fade_len:.3f},"
                 f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f},format=yuv420p[v]"
             )
@@ -4101,7 +4179,43 @@ def admin_generate():
                     return redirect(url_for("admin_generate"), code=303)
                 scenes.append((_label, _text))
             if request.form.get("make_video") == "yes":
-                video = make_video(product, scenes)
+                # PLAIN_POST_SIZE_V1: the plain form POST used to ignore the
+                # size/voice/motion choices and always rendered 720x1280.
+                # Read them from the form, like the API path does.
+                _form_video_size = clean(request.form.get("video_size") or "reels")
+                if _form_video_size not in VIDEO_SIZE_PRESETS:
+                    _form_video_size = "reels"
+                _form_edge_voice = clean(request.form.get("edge_voice") or "female")
+                if _form_edge_voice not in EDGE_BANGLA_VOICES:
+                    _form_edge_voice = "female"
+                _form_voice_provider = clean(request.form.get("voice_provider") or "auto")
+                if (
+                    not _form_voice_provider.startswith("custom_voice_")
+                    and _form_voice_provider not in (
+                        "auto", "vexyl", "gemini", "gemini2",
+                        "googlecloud", "elevenlabs", "edge",
+                    )
+                ):
+                    _form_voice_provider = "auto"
+                _form_motion = []
+                _allowed_presets = {
+                    "default", "camera_push", "orbit_360",
+                    "product_rotate", "hand_interaction", "sewing_demo",
+                }
+                for _motion_n in range(1, 5):
+                    _preset = clean(
+                        request.form.get(f"motion-preset-{_motion_n}") or "default"
+                    )
+                    if _preset not in _allowed_presets:
+                        _preset = "default"
+                    _form_motion.append({"preset": _preset, "custom": ""})
+                video = make_video(
+                    product, scenes,
+                    voice_provider=_form_voice_provider,
+                    motion_scenes=_form_motion,
+                    video_size=_form_video_size,
+                    edge_voice=_form_edge_voice,
+                )
             job_id = os.urandom(16).hex()
             state_path = os.path.join(state_dir, job_id + ".json")
             with open(state_path, "w", encoding="utf-8") as state_file:
@@ -4480,7 +4594,8 @@ def _ad_video_generate_api():
         if not isinstance(edited_scenes, list) or len(edited_scenes) != 5:
             return _ad_video_json({"error": "ভিডিও তৈরির আগে পাঁচটি scene-এর নিজের লেখা পূরণ করুন।"}, 400)
         try:
-            edited_scenes = _validate_script_scenes(json.dumps({"scenes": edited_scenes}, ensure_ascii=False))
+            # STRICT_SCENES_API_V1: exactly 5 non-empty scenes, like the plain POST.
+            edited_scenes = _validate_script_scenes(json.dumps({"scenes": edited_scenes}, ensure_ascii=False), require_all=True)
         except Exception as exc:
             return _ad_video_json({"error": "নিজের স্ক্রিপ্ট যাচাই করা যায়নি: " + str(exc)[:250]}, 400)
     elif edited_scenes is not None:
@@ -4510,8 +4625,12 @@ def _ad_video_generate_api():
         _AD_VIDEO_JOBS[job_id] = {"status": "running", "progress": 1, "stage": "কাজ শুরু হচ্ছে…", "created_at": now, "updated_at": now, "want_video": want_video, "script_provider": "manual" if edited_scenes is not None else script_provider}
     worker = threading.Thread(
         target=_ad_video_worker,
+        # VISUAL_PROMPT_WIRED_V1: the API used to pass "" here even though the
+        # user-sent global visual direction lives in visual_directions.
+        # Pass it through so make_video's global-direction fallback is real.
         args=(job_id, url, want_video, voice_provider, script_provider,
-              edited_scenes, selected_image_index, "", motion_scenes),
+              edited_scenes, selected_image_index,
+              visual_directions.get("global", ""), motion_scenes),
         kwargs={"visual_directions": visual_directions, "video_size": video_size, "edge_voice": edge_voice},
         daemon=True,
     )
@@ -5704,24 +5823,13 @@ def _admin_batch_page():
         urls = [x.strip() for x in request.form.get("urls", "").splitlines() if x.strip()]
         script = "manual"
         voice = request.form.get("voice_provider", "auto").strip().lower()
-        visual_prompt = clean(str(request.form.get("visual_prompt") or ""))[:1200]
-
-        # ADMIN_BATCH_SCENE_VISUAL_DIRECTIONS_V1
-        # Five optional scene-specific visual prompts, shared by every product in this batch.
-        visual_directions = {
-            "global": visual_prompt,
-            "scenes": [
-                {
-                    "scene": scene_index,
-                    "prompt": clean(str(
-                        request.form.get(f"visual_scene_{scene_key}") or ""
-                    ))[:800],
-                }
-                for scene_index, scene_key in enumerate(
-                    ("HOOK", "PRODUCT", "DETAILS", "PRICE", "CTA"), start=1
-                )
-            ],
-        }
+        # BATCH_VISUAL_REMOVED_V1: the batch visual-prompt / scene-visual
+        # inputs were removed from the form — under default settings they
+        # only fed AI-image prompts and the (disabled) NiftyVid prompt, so
+        # they changed nothing in the video. The API still accepts
+        # visual_directions for when those features are enabled.
+        visual_prompt = ""
+        visual_directions = {"global": "", "scenes": []}
 
         # Four scene-specific motion instructions, shared by every product in this batch.
         allowed_motion_presets = {
@@ -5733,8 +5841,7 @@ def _admin_batch_page():
             preset = str(request.form.get(f"motion_preset_{motion_index}") or "default").strip().lower()
             if preset not in allowed_motion_presets:
                 preset = "default"
-            custom = clean(str(request.form.get(f"motion_custom_{motion_index}") or ""))[:800]
-            motion_scenes.append({"preset": preset, "custom": custom})
+            motion_scenes.append({"preset": preset, "custom": ""})
 
         labels = ["HOOK", "PRODUCT", "DETAILS", "PRICE", "CTA"]
         raw_scenes = [

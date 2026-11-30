@@ -53,6 +53,9 @@ required_markers = [
     "VIDEO_SIZE_PRESETS", "EDGE_BANGLA_VOICES", "_admin_image_manager_page",
     "BUNDLED_FONTS_V1", "WORKDIR_CLEANUP_V1", "MANUAL_ONLY_V1",
     "CANVAS_PROPORTIONAL_LAYOUT_V1",
+    "PLAIN_POST_SIZE_V1", "NIFTYVID_ENABLED_V1", "MOTION_PRESET_TO_KEN_BURNS_V1",
+    "OVERLAY_SCALE_FIX_V1", "STRICT_SCENES_API_V1", "NARRATION_FAIL_LOUD_V1",
+    "PRO_FRAME_PRICE_BADGE_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:
