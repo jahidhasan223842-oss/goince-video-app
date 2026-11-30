@@ -1,0 +1,81 @@
+{% extends "admin_base.html" %}
+{% block title %}Jobs & Logs{% endblock %}
+{% block heading %}Jobs &amp; Logs{% endblock %}
+{% block subtitle %}সাম্প্রতিক video jobs, script, ব্যবহৃত provider ও error message{% endblock %}
+{% block content %}
+<style>
+.job-script{background:var(--inner);border:1px solid var(--line);padding:12px;border-radius:9px;margin-top:10px}
+.job-script pre{white-space:pre-wrap;max-height:220px;overflow:auto;font-size:13px}
+</style>
+{% if message %}<div class="card">{{ message }}</div>{% endif %}
+<div class="card">
+<h2>Recent jobs</h2>
+<p class="muted">Job history .video_jobs.json-এ সংরক্ষিত হয়। তৈরি হওয়া Script আলাদা করে Script Library-তে Save করতে পারবে।</p>
+{% if jobs %}
+<div style="overflow-x:auto"><table>
+<thead><tr><th>Time / Status</th><th>Progress</th><th>Providers</th><th>Error</th></tr></thead>
+<tbody>
+{% for job in jobs %}
+<tr data-job-id="{{ job.id }}">
+<td>{{ job.updated }}<br><span class="j-status">{{ job.status }}</span><br><small>{{ job.id[:8] }}</small></td>
+<td class="j-progress"><span class="j-pct">{{ job.progress }}</span>%<br><span class="j-stage">{{ job.stage }}</span></td>
+<td>Script: {{ job.script_provider }}<br>Voice: {{ job.voice_provider }}</td>
+<td class="j-error">{{ job.error or '—' }}</td>
+</tr>
+{% if job.scenes %}
+<tr><td colspan="4">
+  <strong>{{ job.product_title }}</strong>
+  <details class="job-script">
+    <summary style="cursor:pointer">এই Job-এর Script দেখুন ({{ job.scenes|length }} scenes)</summary>
+    {% for scene in job.scenes %}
+      {% if scene is sequence and scene is not string and scene|length >= 2 %}
+        <p><strong>{{ scene[0] }}</strong></p><p>{{ scene[1] }}</p>
+      {% elif scene is mapping %}
+        <p><strong>{{ scene.label or scene.scene or 'Scene' }}</strong></p><p>{{ scene.text or scene.caption or '' }}</p>
+      {% endif %}
+    {% endfor %}
+    <form method="post" action="/admin/library/script/save" style="margin-top:12px">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="job_id" value="{{ job.id }}">
+      <button type="submit">Save to Script Library</button>
+    </form>
+  </details>
+</td></tr>
+{% endif %}
+{% endfor %}
+</tbody></table></div>
+{% else %}
+<p class="muted">বর্তমান session-এ job পাওয়া যায়নি।</p>
+{% endif %}
+</div>
+
+<div class="card"><h2>Server logs</h2><p class="muted">শেষের log lines দেখানো হয়। API secret mask করার চেষ্টা করা হয়।</p><pre>{{ log_text }}</pre></div>
+
+<script>
+(function(){
+  var TERMINAL=['done','complete','completed','success','error','failed','cancelled','canceled'];
+  function isTerminal(s){return TERMINAL.indexOf(String(s||'').toLowerCase())>=0;}
+  function poll(){
+    var rows=document.querySelectorAll('tr[data-job-id]');
+    var active=0;
+    rows.forEach(function(row){
+      var jid=row.getAttribute('data-job-id');
+      var statusCell=row.querySelector('.j-status');
+      if(!jid||!statusCell||isTerminal(statusCell.textContent))return;
+      active++;
+      fetch('/api/ad-progress/'+encodeURIComponent(jid),{cache:'no-store'})
+        .then(function(r){return r.ok?r.json():null;})
+        .then(function(d){
+          if(!d||d.error)return;
+          if(d.status)statusCell.textContent=d.status;
+          var pct=row.querySelector('.j-pct');if(pct&&d.progress!=null)pct.textContent=d.progress;
+          var stage=row.querySelector('.j-stage');if(stage&&d.stage)stage.textContent=d.stage;
+          var err=row.querySelector('.j-error');if(err)err.textContent=d.error||'—';
+        }).catch(function(){});
+    });
+    if(active>0)setTimeout(poll,2000);
+  }
+  if(document.querySelector('tr[data-job-id]'))poll();
+})();
+</script>
+{% endblock %}

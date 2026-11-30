@@ -1,0 +1,147 @@
+{% extends "admin_base.html" %}
+{% block title %}Batch Generator{% endblock %}{% block heading %}Batch Video Generator{% endblock %}
+{% block subtitle %}একসঙ্গে সর্বোচ্চ ১০টি product URL queue করো; ভিডিও ধারাবাহিকভাবে তৈরি হবে{% endblock %}
+{% block content %}
+<div class="card"><h2>Queue products</h2><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label for="urls">Product URLs (প্রতি লাইনে একটি; ১–১০টি)</label><textarea id="urls" name="urls" rows="8" maxlength="12000" required placeholder="https://example.com/product-1&#10;https://example.com/product-2" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
+<div class="card" id="manual-script-fields">
+<h2>নিজের বিজ্ঞাপনের স্ক্রিপ্ট</h2>
+<p class="muted">প্রতিটি অংশ Optional। অন্তত একটি ঘরে লিখুন; ফাঁকা অংশ বাদ যাবে। একই স্ক্রিপ্ট এই Batch-এর সব প্রোডাক্টে ব্যবহার হবে। প্রতিটি অংশ সর্বোচ্চ ৯০০ অক্ষর।</p>
+<label for="scene_HOOK">HOOK — শুরুতে আকর্ষণীয় কথা</label>
+<textarea id="scene_HOOK" name="scene_HOOK" rows="3" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
+<label for="scene_PRODUCT">PRODUCT — পণ্যের পরিচয়</label>
+<textarea id="scene_PRODUCT" name="scene_PRODUCT" rows="3" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
+<label for="scene_DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label>
+<textarea id="scene_DETAILS" name="scene_DETAILS" rows="3" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
+<label for="scene_PRICE">PRICE — দাম ও অফার</label>
+<textarea id="scene_PRICE" name="scene_PRICE" rows="2" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
+<label for="scene_CTA">CTA — অর্ডারের আহ্বান</label>
+<textarea id="scene_CTA" name="scene_CTA" rows="2" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
+</div>
+<div class="card" id="visual-prompt-fields">
+<h2>Visual Prompt — ভিডিওতে কী দেখা যাবে</h2>
+<p class="muted">এই নির্দেশনা শুধু দৃশ্য/মোশন তৈরির জন্য; ভয়েসওভারে পড়া হবে না। সর্বোচ্চ ১২০০ অক্ষর। সব পণ্যের জন্য একই নির্দেশনা ব্যবহার হবে।</p>
+<label for="visual_prompt">Visual direction</label>
+<textarea id="visual_prompt" name="visual_prompt" rows="4" maxlength="1200" placeholder="Example: Show a hand naturally using the product, close-up detail shots, realistic home setting, soft daylight, slow camera movement." style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
+</div>
+
+<!-- ADMIN_BATCH_SCENE_VISUAL_DIRECTIONS_V1 -->
+<div class="card" id="batch-scene-visual-directions">
+  <h2>Scene-wise Visual Direction (Optional)</h2>
+  <p class="muted">প্রতিটি Scene-এ কী দেখা যাবে আলাদাভাবে লিখুন। Global Visual Prompt-এর সঙ্গে এই নির্দেশনা যুক্ত হবে। ফাঁকা রাখলে Global নির্দেশনাই ব্যবহার হবে। প্রতিটি ঘরে সর্বোচ্চ ৮০০ অক্ষর।</p>
+
+  {% set visual_scene_labels = [
+    ('HOOK', 'Scene 1 — Hook'),
+    ('PRODUCT', 'Scene 2 — Product Introduction'),
+    ('DETAILS', 'Scene 3 — Features and Details'),
+    ('PRICE', 'Scene 4 — Price and Offer'),
+    ('CTA', 'Scene 5 — Call to Action')
+  ] %}
+  {% for key, label in visual_scene_labels %}
+  <div style="padding:12px;margin:12px 0;border:1px solid #354b69;border-radius:9px">
+    <label for="visual_scene_{{ key }}">{{ label }}</label>
+    <textarea
+      id="visual_scene_{{ key }}"
+      name="visual_scene_{{ key }}"
+      rows="3"
+      maxlength="800"
+      placeholder="এই Scene-এ কী দৃশ্য, product shot বা ব্যবহার দেখাতে চান…"
+      style="display:block;width:100%;box-sizing:border-box;padding:10px;margin-top:5px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"
+    ></textarea>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- ADMIN_BATCH_SCENE_MOTION_UI_V1 -->
+<div class="card" id="batch-scene-motion">
+  <h2>Scene 1–4 Motion Direction</h2>
+  <p class="muted">প্রতিটি Scene-এর জন্য আলাদা movement নির্বাচন করুন। একই সেটিংস এই Batch-এর সব Product Video-তে ব্যবহার হবে। Custom prompt ঐচ্ছিক; সর্বোচ্চ ৮০০ অক্ষর।</p>
+
+  {% set motion_options = [
+    ('default','Natural Product Movement'),
+    ('camera_push','Camera Push-in'),
+    ('orbit_360','360° Orbit'),
+    ('product_rotate','Product Rotation'),
+    ('hand_interaction','Hand Interaction'),
+    ('sewing_demo','Sewing Demonstration')
+  ] %}
+  {% for n in range(1,5) %}
+  <div style="padding:12px;margin:12px 0;border:1px solid #354b69;border-radius:9px">
+    <h3 style="margin:0 0 8px">Scene {{ n }}</h3>
+    <label for="motion_preset_{{ n }}">Motion Preset</label>
+    <select id="motion_preset_{{ n }}" name="motion_preset_{{ n }}" style="display:block;width:100%;padding:10px;margin:5px 0 10px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px">
+      {% for value,label in motion_options %}
+      <option value="{{ value }}">{{ label }}</option>
+      {% endfor %}
+    </select>
+    <label for="motion_custom_{{ n }}">Custom Motion Prompt</label>
+    <textarea id="motion_custom_{{ n }}" name="motion_custom_{{ n }}" rows="3" maxlength="800" placeholder="এই Scene-এ কীভাবে movement হবে লিখুন…" style="display:block;width:100%;box-sizing:border-box;padding:10px;margin-top:5px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
+  </div>
+  {% endfor %}
+
+  <button type="button" id="batch-apply-motion-all" class="secondary">
+    Scene 1-এর Motion সব Scene-এ প্রয়োগ করুন
+  </button>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function(){
+  var applyButton = document.getElementById("batch-apply-motion-all");
+  if (!applyButton) return;
+  applyButton.addEventListener("click", function(){
+    var preset = document.getElementById("motion_preset_1").value;
+    var custom = document.getElementById("motion_custom_1").value;
+    for (var n = 2; n <= 4; n++) {
+      document.getElementById("motion_preset_" + n).value = preset;
+      document.getElementById("motion_custom_" + n).value = custom;
+    }
+  });
+});
+</script>
+<div class="grid"><div style="display:none"><label>Script Provider</label><select name="script_provider" aria-hidden="true" tabindex="-1">{% for v,l in [('auto','Auto'),('gemini','Gemini'),('groq','Groq'),('openrouter','OpenRouter'),('cerebras','Cerebras')] %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div><div><label>Voice Provider</label><select name="voice_provider">{% for v,l in [('auto','Auto'),('gemini','Gemini TTS (Account 1)'),('gemini2','Gemini TTS (Account 2)'),('googlecloud','Google Cloud TTS'),('elevenlabs','ElevenLabs'),('edge','Edge TTS'),('vexyl','Vexyl (local server)')] %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
+<button type="submit">Queue Batch Jobs</button></form></div>
+<div class="card"><h2>Recent jobs</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Progress</th><th>URL</th><th>Providers</th><th>Error</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span></td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.script_provider }} / {{ j.voice_provider }}</td><td>{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">কোনো job নেই।</p>{% endif %}</div>
+<script>
+(function(){
+  var TERMINAL = ['done','complete','completed','success','error','failed','cancelled','canceled'];
+  function isTerminal(s){ return TERMINAL.indexOf(String(s||'').toLowerCase()) >= 0; }
+  function poll(){
+    var rows = document.querySelectorAll('tr[data-job-id]');
+    var active = 0;
+    rows.forEach(function(row){
+      var jid = row.getAttribute('data-job-id');
+      var statusCell = row.querySelector('.j-status');
+      if(!jid || !statusCell) return;
+      if(isTerminal(statusCell.textContent)) return;
+      active++;
+      fetch('/api/ad-progress/' + encodeURIComponent(jid), {cache:'no-store'})
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(d){
+          if(!d || d.error) return;
+          if(d.status) statusCell.textContent = d.status;
+          var pct = row.querySelector('.j-pct');
+          if(pct && d.progress != null) pct.textContent = d.progress;
+          var stage = row.querySelector('.j-stage');
+          if(stage && d.stage) stage.textContent = d.stage;
+          var err = row.querySelector('.j-error');
+          if(err) err.textContent = d.error || '—';
+        })
+        .catch(function(){});
+    });
+    if(active > 0) setTimeout(poll, 2000);
+  }
+  if(document.querySelector('tr[data-job-id]')) poll();
+})();
+</script>
+
+
+<script>
+document.addEventListener("DOMContentLoaded", function(){
+  if(window.performance && window.performance.navigation.type === 1){
+    // যদি ইউজার F5 বা রিফ্রেশ দেয়, তবে ফর্মটা ক্লিয়ার করে দেবে
+    var urls = document.getElementById("urls");
+    if(urls) { urls.value = ""; }
+  }
+});
+</script>
+{% endblock %}

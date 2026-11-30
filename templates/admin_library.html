@@ -1,0 +1,159 @@
+{% extends "admin_base.html" %}
+{% block title %}Media Library{% endblock %}
+{% block heading %}Media Library{% endblock %}
+{% block subtitle %}ভিডিও, ছবি, অডিও, narration ও সংরক্ষিত Script এক জায়গায়{% endblock %}
+{% block content %}
+<style>
+.library-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin-bottom:16px}
+.library-stat{background:var(--inner);border:1px solid var(--line);padding:15px;border-radius:12px}
+.library-stat strong{display:block;font-size:23px;margin-top:5px}
+.library-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.library-tools input,.library-tools select{background:var(--inner);color:var(--text);border:1px solid var(--line);padding:10px;border-radius:8px;min-height:40px}
+.library-tools input{flex:1;min-width:190px}
+.library-table{width:100%;border-collapse:collapse}
+.library-table th,.library-table td{padding:11px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.library-preview{width:180px;max-width:100%;max-height:110px;object-fit:contain;background:#050914;border-radius:8px}
+.library-preview-video{width:220px;max-width:100%;max-height:140px;background:#050914;border-radius:8px}
+.script-preview{white-space:pre-wrap;max-width:620px;max-height:220px;overflow:auto;background:var(--inner);padding:12px;border-radius:8px;font-size:13px}
+.library-muted{color:var(--muted);font-size:13px}
+@media(max-width:700px){.library-table th:nth-child(3),.library-table td:nth-child(3){display:none}}
+</style>
+
+{% if message %}<div class="card">{{ message }}</div>{% endif %}
+
+<div class="library-stats">
+  <div class="library-stat"><span class="library-muted">Total files</span><strong>{{ totals.files }}</strong></div>
+  <div class="library-stat"><span class="library-muted">Videos</span><strong>{{ totals.videos }}</strong></div>
+  <div class="library-stat"><span class="library-muted">Saved scripts</span><strong>{{ totals.scripts }}</strong></div>
+  <div class="library-stat"><span class="library-muted">Library storage</span><strong>{{ totals.size_mb }} MB</strong></div>
+</div>
+
+<div class="card">
+  <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+    <h2>All media files</h2>
+    <a class="btn secondary" href="/admin/images">Product Image Manager →</a>
+  </div>
+  <p class="library-muted">Product Image Manager-এর বাইরের ওয়েবসাইটের ছবিগুলো এখানে Delete করা হয় না। নিচের তালিকায় শুধু তোমার output folder এবং Script Library-র ফাইল আছে।</p>
+
+  <div class="library-tools">
+    <input id="librarySearch" type="search" placeholder="ফাইলের নাম দিয়ে খুঁজুন…">
+    <select id="libraryType">
+      <option value="">সব ধরনের ফাইল</option>
+      <option value="video">Video</option>
+      <option value="audio">Audio</option>
+      <option value="image">Image</option>
+      <option value="text">Text / Narration</option>
+      <option value="script">Saved Script</option>
+    </select>
+    <select id="librarySort">
+      <option value="new">নতুন আগে</option>
+      <option value="old">পুরোনো আগে</option>
+      <option value="large">বড় ফাইল আগে</option>
+      <option value="small">ছোট ফাইল আগে</option>
+    </select>
+  </div>
+
+  <form method="post" action="/admin/library/bulk-delete" id="libraryBulkForm"
+        onsubmit="return confirm('নির্বাচিত ফাইলগুলো স্থায়ীভাবে Delete করবে?')">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="library-tools">
+      <label><input type="checkbox" id="selectAll"> সব নির্বাচন</label>
+      <button class="danger" type="submit">নির্বাচিত ফাইল Delete</button>
+      <span class="library-muted" id="selectedCount">0টি নির্বাচিত</span>
+    </div>
+
+    {% if files %}
+    <div style="overflow-x:auto">
+      <table class="library-table" id="libraryTable">
+        <thead><tr><th></th><th>File</th><th>Preview</th><th>Size</th><th>Updated</th></tr></thead>
+        <tbody>
+        {% for f in files %}
+          <tr data-kind="{{ f.kind }}" data-name="{{ f.name|lower }}" data-size="{{ f.size }}" data-date="{{ f.updated }}">
+            <td><input type="checkbox" class="file-check" name="items" value="{{ f.kind }}|{{ f.name }}"></td>
+            <td>
+              <strong>{{ f.name }}</strong><br>
+              <span class="library-muted">{{ f.label }}</span>
+              {% if f.kind == 'script' %}
+                <details style="margin-top:8px">
+                  <summary style="cursor:pointer">Script পড়ুন / Reuse করুন</summary>
+                  <pre class="script-preview">{{ f.content }}</pre>
+                  <button type="button" class="btn secondary copy-script" data-copy="{{ f.content|e }}">Copy Script</button>
+                  <a class="btn secondary" href="{{ f.url }}">Download</a>
+                </details>
+              {% endif %}
+              {% if f.kind == 'text' %}
+                <a class="library-muted" href="{{ f.url }}" download>Download text</a>
+              {% endif %}
+            </td>
+            <td>
+              {% if f.kind == 'video' %}
+                <video class="library-preview-video" controls preload="metadata" src="{{ f.url }}"></video>
+                <br><a href="{{ f.url }}" download>Download video</a>
+              {% elif f.kind == 'audio' %}
+                <audio controls preload="none" style="max-width:190px" src="{{ f.url }}"></audio>
+                <br><a href="{{ f.url }}" download>Download audio</a>
+              {% elif f.kind == 'image' %}
+                <a href="{{ f.url }}" target="_blank" rel="noopener"><img class="library-preview" src="{{ f.url }}" loading="lazy" alt="{{ f.name }}"></a>
+              {% elif f.kind == 'script' %}
+                <span class="library-muted">Saved text script</span>
+              {% else %}
+                <span class="library-muted">Text file</span>
+              {% endif %}
+            </td>
+            <td>{{ f.size_mb }} MB</td>
+            <td>{{ f.updated }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="library-muted">এখনো কোনো Library file পাওয়া যায়নি।</p>
+    {% endif %}
+  </form>
+</div>
+
+<script>
+(function(){
+  const search=document.getElementById('librarySearch');
+  const type=document.getElementById('libraryType');
+  const sort=document.getElementById('librarySort');
+  const table=document.getElementById('libraryTable');
+  const all=document.getElementById('selectAll');
+  const count=document.getElementById('selectedCount');
+  if(!table)return;
+  const body=table.querySelector('tbody');
+  function update(){
+    const q=(search.value||'').toLowerCase();
+    const k=type.value;
+    Array.from(body.rows).forEach(row=>{
+      row.hidden=!(row.dataset.name.includes(q)&&(!k||row.dataset.kind===k));
+    });
+    const rows=Array.from(body.rows);
+    rows.sort((a,b)=>{
+      if(sort.value==='large')return Number(b.dataset.size)-Number(a.dataset.size);
+      if(sort.value==='small')return Number(a.dataset.size)-Number(b.dataset.size);
+      const d=a.dataset.date.localeCompare(b.dataset.date);
+      return sort.value==='old'?d:-d;
+    }).forEach(row=>body.appendChild(row));
+    updateCount();
+  }
+  function updateCount(){
+    const n=table.querySelectorAll('.file-check:checked').length;
+    count.textContent=n+'টি নির্বাচিত';
+  }
+  [search,type,sort].forEach(el=>el.addEventListener('input',update));
+  table.addEventListener('change',e=>{if(e.target.classList.contains('file-check'))updateCount();});
+  all.addEventListener('change',()=>{
+    table.querySelectorAll('tbody tr:not([hidden]) .file-check').forEach(c=>c.checked=all.checked);
+    updateCount();
+  });
+  document.querySelectorAll('.copy-script').forEach(btn=>btn.addEventListener('click',()=>{
+    const text=btn.dataset.copy||'';
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(()=>{btn.textContent='Copied!';}).catch(()=>{});
+    }
+  }));
+})();
+</script>
+{% endblock %}

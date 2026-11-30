@@ -1,0 +1,11 @@
+Flask>=3.0,<4
+requests>=2.31
+beautifulsoup4>=4.12
+Pillow>=10.0
+gTTS>=2.5,<3
+playwright>=1.48,<2
+# Free Bangla voice: Microsoft Edge TTS (no API key) — bn-BD-NabanitaNeural
+# (female) / bn-BD-PradeepNeural (male). It is the default voice provider.
+edge-tts>=6.1
+google-auth>=2.0,<3
+python-dotenv

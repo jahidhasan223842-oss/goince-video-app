@@ -1,0 +1,14 @@
+{% extends "admin_base.html" %}
+{% block title %}Script Settings{% endblock %}{% block heading %}Script Settings{% endblock %}
+{% block subtitle %}কোন AI বিজ্ঞাপনের স্ক্রিপ্ট লিখবে তা নির্ধারণ করো{% endblock %}
+{% block content %}
+<div class="card"><h2>Default Script Provider</h2>
+<form method="post" action="/admin/control"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_settings"><input type="hidden" name="return_to" value="/admin/script-settings">
+<label>Script Provider</label><select name="default_script_provider">
+{% for value,label in [('auto','Auto fallback'),('gemini','Gemini'),('groq','Groq'),('openrouter','OpenRouter'),('cerebras','Cerebras')] %}<option value="{{ value }}" {% if settings.get('default_script_provider','auto') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+</select><p class="muted">একটি নির্দিষ্ট provider বেছে নিলে সেটিই ব্যবহার হবে। Auto-তে fallback চলবে।</p>
+<h3>Models and timeout</h3>
+{% for item in model_rows %}<div class="formfield"><label for="model_{{ item.name }}">{{ item.label }}</label><input id="model_{{ item.name }}" name="model_{{ item.name }}" value="{{ item.value }}" maxlength="240"></div>{% endfor %}
+<div class="actions"><button type="submit">Save Script Settings</button></div>
+</form></div>
+{% endblock %}

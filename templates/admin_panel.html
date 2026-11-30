@@ -1,0 +1,49 @@
+{% extends "admin_base.html" %}
+{% block title %}API Management{% endblock %}{% block heading %}API Management{% endblock %}
+{% block subtitle %}API keys, Custom API ও Google Cloud credentials{% endblock %}
+{% block content %}
+<details class="section" open><summary><span class="num">01</span><span>Custom API <span class="sdesc">নাম, key ও Script/Voice type যোগ বা delete</span></span></summary>
+<div class="content"><p class="muted">নতুন Custom API-এর নাম ও key রাখা যাবে। তবে provider ব্যবহার করতে integration code প্রয়োজন হতে পারে।</p>
+<form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="add_custom_api">
+<label>API name</label><input name="custom_api_name" maxlength="80" required placeholder="API name">
+<label>Use for</label><select name="custom_api_type" required><option value="script">Script</option><option value="voice">Voice</option></select>
+<label>API key</label><input type="password" name="custom_api_key" required maxlength="4096" autocomplete="new-password">
+<label>Endpoint URL</label><input type="url" name="custom_api_endpoint" maxlength="1000" required placeholder="https://provider.example/v1/chat/completions">
+<label>Model</label><input name="custom_api_model" maxlength="200" required placeholder="model-name">
+<label>Voice (Voice API-এর জন্য)</label><input name="custom_api_voice" maxlength="100" placeholder="alloy">
+<button type="submit">Add Custom API</button></form>
+<hr><h3>Saved Custom APIs</h3>
+{% if custom_apis %}{% for item in custom_apis %}<div class="card"><strong>{{ item.name }}</strong><p class="muted">{{ item.type_label }} · {{ item.masked_key }}</p>
+<form method="post" onsubmit="return confirm('Delete this API?')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="delete_custom_api"><input type="hidden" name="custom_api_id" value="{{ item.id }}"><button class="danger" type="submit">Delete</button></form></div>{% endfor %}{% else %}<p class="muted">No custom APIs saved.</p>{% endif %}
+</div></details>
+
+<details class="section" open><summary><span class="num">02</span><span>Script API Keys <span class="sdesc">Gemini, Groq, OpenRouter, Cerebras</span></span></summary>
+<div class="content"><form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_keys">
+{% for item in keys if item.name in ['GEMINI_API_KEY','GROQ_API_KEY','OPENROUTER_API_KEY','CEREBRAS_API_KEY'] %}
+<div class="formfield"><label for="api_{{ item.name }}">{{ item.label }} <span class="status {{ 'off' if not item.configured else '' }}">{{ 'Configured' if item.configured else 'Not set' }}</span>{% if item.masked_key %} · {{ item.masked_key }}{% endif %}</label>
+<input type="password" id="api_{{ item.name }}" name="api_{{ item.name }}" autocomplete="new-password" placeholder="New key; leave blank to keep current"></div>
+{% endfor %}<button type="submit">Save Script API Keys</button></form></div></details>
+
+<details class="section"><summary><span class="num">03</span><span>Voice API Keys <span class="sdesc">Gemini TTS, ElevenLabs</span></span></summary>
+<div class="content"><form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_keys">
+{% for item in keys if item.name in ['GEMINI_TTS_API_KEY','GEMINI_TTS_API_KEY_2','ELEVENLABS_API_KEY'] %}
+<div class="formfield"><label for="api_{{ item.name }}">{{ item.label }} <span class="status {{ 'off' if not item.configured else '' }}">{{ 'Configured' if item.configured else 'Not set' }}</span>{% if item.masked_key %} · {{ item.masked_key }}{% endif %}</label>
+<input type="password" id="api_{{ item.name }}" name="api_{{ item.name }}" autocomplete="new-password" placeholder="New key; leave blank to keep current"></div>
+{% endfor %}<button type="submit">Save Voice API Keys</button></form></div></details>
+
+<details class="section"><summary><span class="num">04</span><span>Google Cloud TTS <span class="sdesc">Service-account JSON upload</span></span></summary>
+<div class="content"><p class="muted">Status: <strong>{{ 'Configured' if cloud_configured else 'Not set' }}</strong></p>
+<form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="upload_google_json">
+<label>Service-account JSON file</label><input type="file" name="google_json" accept=".json,application/json" required><button type="submit">Upload Credentials</button></form></div></details>
+<!-- CLOUDFLARE_ADMIN_PANEL_V1 -->
+<details class="section"><summary><span class="num">05</span><span>Cloudflare Workers AI <span class="sdesc">Product-reference image generation</span></span></summary>
+<div class="content">
+<p class="muted">Account ID ও Token server-side-এ সংরক্ষিত থাকবে। Test Connection শুধু model-list endpoint পরীক্ষা করে, ছবি তৈরি করে না। প্রতিটি scene-এ ছবি generate করলে Workers AI quota/usage লাগতে পারে।</p>
+<form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_cloudflare">
+{% for item in keys if item.name in ['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN'] %}<div class="formfield"><label for="api_{{ item.name }}">{{ item.label }} <span class="status {{ 'off' if not item.configured else '' }}">{{ 'Configured' if item.configured else 'Not set' }}</span>{% if item.masked_key %} · {{ item.masked_key }}{% endif %}</label><input type="password" id="api_{{ item.name }}" name="api_{{ item.name }}" autocomplete="new-password" placeholder="New value; blank keeps saved value" maxlength="4096"></div>{% endfor %}
+<label for="cloudflare_model">Image model</label><select id="cloudflare_model" name="cloudflare_model"><option value="@cf/black-forest-labs/flux-2-klein-4b" {% if settings_cloudflare_model == "@cf/black-forest-labs/flux-2-klein-4b" %}selected{% endif %}>FLUX.2 Klein 4B</option><option value="@cf/black-forest-labs/flux-2-klein-9b" {% if settings_cloudflare_model == "@cf/black-forest-labs/flux-2-klein-9b" %}selected{% endif %}>FLUX.2 Klein 9B</option></select>
+<label><input type="checkbox" name="cloudflare_enabled" value="yes" {% if settings_cloudflare_enabled %}checked{% endif %}> Enable AI image generation for every video scene (uses quota)</label><button type="submit">Save Cloudflare Settings</button></form>
+<hr><form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_cloudflare"><label>Account ID (optional if saved)</label><input type="password" name="api_CLOUDFLARE_ACCOUNT_ID" autocomplete="new-password" placeholder="Use saved Account ID if blank"><label>API Token (optional if saved)</label><input type="password" name="api_CLOUDFLARE_API_TOKEN" autocomplete="new-password" placeholder="Use saved Token if blank"><button type="submit">Test Connection (no image generation)</button></form>
+</div></details>
+
+{% endblock %}

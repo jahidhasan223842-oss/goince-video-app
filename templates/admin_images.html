@@ -1,0 +1,19 @@
+{% extends "admin_base.html" %}
+{% block title %}Product Image Manager{% endblock %}
+{% block heading %}Product Image Manager{% endblock %}
+{% block subtitle %}সাম্প্রতিক job-গুলোর product image দেখে পছন্দের ছবি দিয়ে নতুন ভিডিও তৈরি করো{% endblock %}
+{% block content %}
+<div class="card"><h2>How to use</h2><p class="muted">এখানে শুধু পূর্ববর্তী job history-তে সংরক্ষিত image candidate দেখানো হয়। কোনো product-এর image পাওয়া না গেলে নতুন করে সেই product URL দিয়ে ভিডিও/স্ক্রিপ্ট তৈরি করো। নির্বাচিত image index মূল পেজের gallery selection-এর মতো একই fetch order ধরে ব্যবহার করা হবে।</p>
+<div class="actions"><a class="btn secondary" href="/admin/jobs">Jobs &amp; Logs</a><a class="btn secondary" href="/">Product page</a></div></div>
+{% if images %}<div class="grid">
+{% for image in images %}
+<div class="card" style="margin:0;min-width:0">
+<img src="{{ image.image_url }}" alt="{{ image.title }}" loading="lazy" referrerpolicy="no-referrer" style="display:block;width:100%;height:210px;object-fit:contain;background:#0b1629;border-radius:9px" onerror="this.style.display='none'">
+<h3 style="margin-top:12px">{{ image.title }}</h3><p class="muted">ছবি #{{ image.index + 1 }} · {{ image.status }} · {{ image.updated }}</p>
+<form method="post" action="/admin/images/use"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="product_url" value="{{ image.product_url }}"><input type="hidden" name="image_index" value="{{ image.index }}">
+<label>Script provider</label><select name="script_provider"><option value="auto" {% if default_script_provider == 'auto' %}selected{% endif %}>Auto</option><option value="gemini">Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="cerebras">Cerebras</option></select>
+<label>Voice provider</label><select name="voice_provider"><option value="auto" {% if default_voice_provider == 'auto' %}selected{% endif %}>Auto</option><option value="gemini">Gemini TTS (Account 1)</option><option value="gemini2">Gemini TTS (Account 2)</option><option value="googlecloud">Google Cloud TTS</option><option value="elevenlabs">ElevenLabs</option><option value="edge">Edge TTS</option></select>
+<button type="submit" onclick="return confirm('এই ছবি দিয়ে নতুন ভিডিও তৈরি করবে?')">এই ছবি দিয়ে ভিডিও তৈরি</button></form>
+</div>
+{% endfor %}</div>{% else %}<div class="card"><p>Job history-তে এখনো product image candidate নেই। একটি product URL দিয়ে ভিডিও তৈরি করলে image candidate এখানে দেখা যাবে।</p></div>{% endif %}
+{% endblock %}

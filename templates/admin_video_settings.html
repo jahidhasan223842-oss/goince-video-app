@@ -1,0 +1,19 @@
+{% extends "admin_base.html" %}
+{% block title %}Video Profile{% endblock %}{% block heading %}Video Profile{% endblock %}
+{% block subtitle %}ভিডিওর format, resolution, frame rate ও appearance নিয়ন্ত্রণ{% endblock %}
+{% block content %}
+<div class="card"><h2>Video Designer</h2>
+<form method="post" action="/admin/control">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_settings"><input type="hidden" name="return_to" value="/admin/video-settings">
+{% for item in model_rows %}
+<label for="model_{{ item.name }}">{{ item.label }}</label>
+{% if item.name == 'VIDEO_ASPECT_RATIO' %}<select id="model_{{ item.name }}" name="model_{{ item.name }}"><option value="9:16" {% if item.value == '9:16' %}selected{% endif %}>9:16 — vertical/Reels</option><option value="1:1" {% if item.value == '1:1' %}selected{% endif %}>1:1 — square</option><option value="4:5" {% if item.value == '4:5' %}selected{% endif %}>4:5 — feed vertical</option><option value="16:9" {% if item.value == '16:9' %}selected{% endif %}>16:9 — landscape</option></select>
+{% elif item.name == 'VIDEO_RESOLUTION' %}<select id="model_{{ item.name }}" name="model_{{ item.name }}">{% for val in ['540','720','1080'] %}<option value="{{ val }}" {% if item.value == val %}selected{% endif %}>{{ val }}p</option>{% endfor %}</select>
+{% elif item.name == 'VIDEO_FPS' %}<select id="model_{{ item.name }}" name="model_{{ item.name }}">{% for val in ['24','30'] %}<option value="{{ val }}" {% if item.value == val %}selected{% endif %}>{{ val }} FPS</option>{% endfor %}</select>
+{% elif item.name == 'AD_BACKGROUND' %}<select id="model_{{ item.name }}" name="model_{{ item.name }}"><option value="blur" {% if item.value == 'blur' %}selected{% endif %}>Blurred product background</option><option value="black" {% if item.value == 'black' %}selected{% endif %}>Black background</option></select>
+{% else %}<input id="model_{{ item.name }}" name="model_{{ item.name }}" value="{{ item.value }}" maxlength="240">{% endif %}
+{% endfor %}
+<div class="actions"><button type="submit">Save Video Settings</button></div>
+</form></div>
+<div class="card"><h2>Output storage</h2><p class="muted">Rendered MP4 files are saved in the project output directory.</p><a class="btn secondary" href="/admin/library">Open Video Library</a></div>
+{% endblock %}

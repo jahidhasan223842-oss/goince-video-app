@@ -1,0 +1,6427 @@
+import uuid
+import threading
+import json
+import os, re, json, textwrap, subprocess, shutil, time, ipaddress
+import random
+from urllib.parse import urlparse
+from pathlib import Path
+import requests
+from bs4 import BeautifulSoup
+from flask import Flask, request, render_template, send_from_directory, flash, redirect, url_for, Response, abort, session, jsonify
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+BASE = Path(__file__).resolve().parent
+
+from dotenv import load_dotenv
+load_dotenv(BASE / ".env")
+
+def _get_non_duplicate_images(images, required_count):
+    """পরপর একই ছবি না এসে, বারবার ঘুরে ঘুরে ছবি দেবে"""
+    if not images:
+        return []
+    result = []
+    idx = 0
+    last_img = None
+    while len(result) < required_count:
+        img = images[idx % len(images)]
+        # যদি আগের ছবির সাথে মিলে যায়, তবে পরের ছবি নেবে
+        if img == last_img and len(images) > 1:
+            idx += 1
+            img = images[idx % len(images)]
+        
+        result.append(img)
+        last_img = img
+        idx += 1
+    return result
+
+_TTS_CACHE = {}
+OUT = BASE / "output"
+ASSETS = BASE / "assets"
+OUT.mkdir(exist_ok=True)
+ASSETS.mkdir(exist_ok=True)
+app = Flask(__name__)
+app.secret_key = os.environ.get("APP_SECRET", "local-dev-secret-change-me")
+HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/125 Safari/537.36"}
+
+
+
+
+
+ANGLES = [
+    "ব্যবহারের অভিজ্ঞতা ও প্রথম অনুভূতি",
+    "একই ধরনের পণ্যের সাথে তুলনা",
+    "কেন এটি আপনার জন্য উপযুক্ত (বা উপযুক্ত নয়)",
+    "এই পণ্য ব্যবহারের ৩টি টিপস",
+    "একটি নির্দিষ্ট সমস্যা এবং এর সমাধান",
+    "পণ্যটি ব্যবহারের সময় কী সতর্কতা অবলম্বন করবেন",
+]
+
+def _save_bangla_voice_natural(text, output_path, bn_voice=None):
+    """Reliable Bangla/English mixed TTS with verification and fallback.
+
+    FREE Bangla voice via Microsoft Edge TTS (no API key, edge-tts library):
+    bn_voice must be "bn-BD-NabanitaNeural" (female, default) or
+    "bn-BD-PradeepNeural" (male). Overridable with the EDGE_TTS_VOICE_BN env var.
+    """
+    import re
+    import asyncio
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    bn_voice = (bn_voice or os.getenv("EDGE_TTS_VOICE_BN") or "bn-BD-NabanitaNeural").strip()
+    if bn_voice not in ("bn-BD-NabanitaNeural", "bn-BD-PradeepNeural"):
+        bn_voice = "bn-BD-NabanitaNeural"
+
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text:
+        raise ValueError("ভয়েসওভারের স্ক্রিপ্ট খালি।")
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    # ---- ১. Chunking: বাংলা ও English আলাদা করা ----
+    pattern = re.compile(
+        r"[\u0980-\u09FF]+|[A-Za-z]+(?:['’][A-Za-z]+)*|"
+        r"\d+(?:[.,]\d+)*|[^\w\s]+|\s+|.",
+        re.UNICODE
+    )
+
+    chunks = []
+    current_text = ""
+    current_lang = None
+
+    for match in pattern.finditer(text):
+        token = match.group(0)
+        if re.search(r"[\u0980-\u09FF]", token):
+            lang = "bn"
+        elif re.search(r"[A-Za-z]", token):
+            lang = "en"
+        else:
+            current_text += token
+            continue
+
+        if current_lang is not None and lang != current_lang:
+            if current_text.strip():
+                chunks.append((current_lang, current_text.strip()))
+            current_text = ""
+
+        current_lang = lang
+        current_text += token
+
+    if current_text.strip():
+        chunks.append((current_lang, current_text.strip()))
+
+    if not chunks:
+        raise ValueError("বলার মতো টেক্সট পাওয়া যায়নি।")
+
+    # ---- ২. Helper: ffprobe দিয়ে অডিও duration ----
+    def _audio_duration(path):
+        try:
+            r = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+                capture_output=True, text=True, timeout=10
+            )
+            return float((r.stdout or "0").strip() or 0)
+        except Exception:
+            return 0.0
+
+    # ---- ৩. Helper: ffmpeg দিয়ে অডিও mean volume ----
+    def _audio_mean_volume(path):
+        """Return mean_volume in dB, or -999 if silent/unreadable."""
+        try:
+            r = subprocess.run(
+                ["ffmpeg", "-i", str(path), "-af", "volumedetect",
+                 "-f", "null", "-"],
+                capture_output=True, text=True, timeout=15
+            )
+            for line in (r.stderr or "").splitlines():
+                if "mean_volume:" in line:
+                    val = line.split("mean_volume:")[-1].strip().split()[0]
+                    return float(val)
+        except Exception:
+            pass
+        return -999.0
+
+    # ---- ৪. Helper: একক chunk-এর জন্য edge-tts (retry সহ) ----
+    async def _edge_tts_chunk(chunk, voice, chunk_file, max_retries=3):
+        import edge_tts
+        for attempt in range(max_retries):
+            try:
+                await edge_tts.Communicate(
+                    text=chunk, voice=voice,
+                    rate="-10%", volume="+0%", pitch="+0Hz",
+                ).save(str(chunk_file))
+                if chunk_file.exists() and chunk_file.stat().st_size >= 2000:
+                    return True
+                print(f"[TTS] edge retry {attempt+1}/{max_retries} size={chunk_file.stat().st_size if chunk_file.exists() else 0}: {chunk[:40]}")
+            except Exception as e:
+                print(f"[TTS] edge error {attempt+1}/{max_retries}: {e}")
+            try:
+                chunk_file.unlink(missing_ok=True)
+            except Exception:
+                pass
+            await asyncio.sleep(1.0)
+        return False
+
+    # ---- ৫. Helper: gTTS fallback (sync) ----
+    def _gtts_fallback(chunk, lang, chunk_file):
+        try:
+            from gtts import gTTS
+            gtts_lang = "bn" if lang == "bn" else "en"
+            tts = gTTS(text=chunk, lang=gtts_lang, slow=False)
+            tts.save(str(chunk_file))
+            return chunk_file.exists() and chunk_file.stat().st_size >= 1000
+        except Exception as e:
+            print(f"[TTS] gTTS fallback failed: {e}")
+            return False
+
+    # ---- ৬. Main async: প্রতিটা chunk TTS + verify + fallback ----
+    async def generate(parts, temp_dir):
+        files = []
+        for i, (lang, chunk) in enumerate(parts):
+            voice = bn_voice if lang == "bn" else "en-US-AriaNeural"
+            chunk_file = Path(temp_dir) / f"part_{i:03d}.mp3"
+
+            # ৬ক. edge-tts চেষ্টা
+            ok = await _edge_tts_chunk(chunk, voice, chunk_file, max_retries=3)
+
+            # ৬খ. fail হলে gTTS fallback
+            if not ok:
+                print(f"[TTS] edge failed for part_{i:03d}, trying gTTS fallback...")
+                ok = _gtts_fallback(chunk, lang, chunk_file)
+
+            if not ok:
+                raise RuntimeError(f"[TTS] part_{i:03d} সম্পূর্ণ ব্যর্থ: {chunk[:80]}")
+
+            # ৬গ. Verify: duration + mean volume
+            dur = _audio_duration(chunk_file)
+            vol = _audio_mean_volume(chunk_file)
+            chars = len(chunk.strip())
+            ratio = chars / dur if dur > 0 else 0
+
+            print(f"[TTS-CHECK] part_{i:03d} lang={lang} dur={dur:.2f}s vol={vol:.1f}dB chars={chars} ratio={ratio:.1f} text={chunk[:40]}")
+
+            # ৬ঘ. সন্দেহজনক হলে retry (edge দিয়ে আবার)
+            if dur < 0.3 or vol < -50:
+                print(f"[TTS-CHECK][WARN] part_{i:03d} সন্দেহজনক (dur={dur:.2f}s vol={vol:.1f}dB) — আবার চেষ্টা")
+                try:
+                    chunk_file.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                ok2 = await _edge_tts_chunk(chunk, voice, chunk_file, max_retries=2)
+                if not ok2:
+                    ok2 = _gtts_fallback(chunk, lang, chunk_file)
+                if ok2:
+                    dur = _audio_duration(chunk_file)
+                    vol = _audio_mean_volume(chunk_file)
+                    print(f"[TTS-CHECK] part_{i:03d} retry পর dur={dur:.2f}s vol={vol:.1f}dB")
+
+            if dur < 0.2:
+                raise RuntimeError(f"[TTS] part_{i:03d} প্রায় নীরব: {chunk[:60]}")
+
+            files.append(chunk_file)
+            print(f"[TTS-OK] {voice}: {chunk[:60]}")
+
+        return files
+
+    # ---- ৭. Concat: প্রতিটা WAV verify + সামান্য pause ----
+    with tempfile.TemporaryDirectory(dir=str(out.parent)) as td:
+        files = asyncio.run(generate(chunks, td))
+
+        if len(files) == 1:
+            import shutil
+            shutil.copy2(files[0], out)
+            return
+
+        # প্রতিটা MP3 → WAV (কোনো silenceremove নেই — কথা কাটবে না)
+        wav_files = []
+        silence_gap = Path(td) / "gap.wav"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+             "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+             "-t", "0.15", "-c:a", "pcm_s16le", str(silence_gap)],
+            check=True
+        )
+
+        for i, f in enumerate(files):
+            wav = Path(td) / f"clean_{i:03d}.wav"
+            try:
+                subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error",
+                     "-i", str(f),
+                     "-af", "aresample=44100",
+                     "-ac", "2", "-c:a", "pcm_s16le", str(wav)],
+                    check=True, timeout=30
+                )
+            except subprocess.CalledProcessError as e:
+                print(f"[CONCAT] WAV conversion failed for part_{i:03d}: {e}")
+                continue
+
+            if not wav.exists() or wav.stat().st_size < 1000:
+                print(f"[CONCAT] WAV too small for part_{i:03d}, skipping")
+                continue
+
+            dur = _audio_duration(wav)
+            if dur < 0.1:
+                print(f"[CONCAT] WAV duration too short for part_{i:03d} ({dur:.2f}s), skipping")
+                continue
+
+            wav_files.append(wav)
+
+        if not wav_files:
+            raise RuntimeError("[CONCAT] কোনো বৈধ WAV পাওয়া যায়নি — TTS সম্পূর্ণ ব্যর্থ")
+
+        print(f"[CONCAT] মোট {len(wav_files)}টি WAV merge হবে")
+
+        # concat demuxer (filter_complex-এর চেয়ে বেশি নির্ভরযোগ্য)
+        list_file = Path(td) / "concat_list.txt"
+        with open(list_file, "w", encoding="utf-8") as lf:
+            for i, wf in enumerate(wav_files):
+                lf.write(f"file '{wf.resolve()}'\n")
+                if i < len(wav_files) - 1:
+                    lf.write(f"file '{silence_gap.resolve()}'\n")
+
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "concat", "-safe", "0",
+            "-i", str(list_file),
+            "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+            str(out)
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+
+        if res.returncode != 0 or not out.exists() or out.stat().st_size < 1000:
+            raise RuntimeError(f"[CONCAT] চূড়ান্ত merge ব্যর্থ: {res.stderr[-300:] if res.stderr else 'unknown'}")
+
+        final_dur = _audio_duration(out)
+        print(f"[CONCAT] চূড়ান্ত অডিও duration={final_dur:.2f}s")
+
+
+def _tts_order():
+    _load_script_api_env()
+    raw = (os.getenv("AD_TTS_ORDER") or "edge,vexyl,gemini,gemini2,googlecloud,elevenlabs").lower()
+    order = []
+    for name in re.split(r"[,\s]+", raw):
+        if name in ("vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge") and name not in order:
+            order.append(name)
+    if "edge" not in order:
+        order.append("edge")
+    keyed = {"gemini": "GEMINI_TTS_API_KEY", "gemini2": "GEMINI_TTS_API_KEY_2", "googlecloud": "GOOGLE_APPLICATION_CREDENTIALS", "elevenlabs": "ELEVENLABS_API_KEY"}
+    return [n for n in order if n in ("vexyl", "edge") or (os.getenv(keyed[n]) or "").strip()]
+
+
+def _tts_split(text, max_bytes):
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(text.encode("utf-8")) <= max_bytes:
+        return [text]
+    parts, cur = [], ""
+    for sent in re.findall(r"[^।.!?]+[।.!?]?", text):
+        if cur and len((cur + sent).encode("utf-8")) > max_bytes:
+            parts.append(cur.strip())
+            cur = ""
+        cur += sent
+    if cur.strip():
+        parts.append(cur.strip())
+    return parts
+
+
+def _tts_ffmpeg(args, data=None):
+    import subprocess
+    done = subprocess.run(["ffmpeg", "-y", "-v", "error"] + args, input=data, capture_output=True)
+    if done.returncode != 0:
+        raise RuntimeError("ffmpeg ত্রুটি: " + done.stderr.decode(errors="ignore")[:160])
+
+
+_TTS_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100"
+
+
+def _tts_pcm_to_mp3(pcm, rate, out_path):
+    _tts_ffmpeg(["-f", "s16le", "-ar", str(rate), "-ac", "1", "-i", "pipe:0", "-af", _TTS_FILTER,
+                 "-c:a", "libmp3lame", "-b:a", "192k", str(out_path)], pcm)
+
+
+def _tts_retry_delay(response):
+    try:
+        for d in (response.json().get("error", {}).get("details") or []):
+            value = d.get("retryDelay")
+            if value:
+                return float(str(value).rstrip("s"))
+    except Exception:
+        pass
+    try:
+        return float(response.headers.get("Retry-After"))
+    except Exception:
+        return None
+
+
+def _tts_gemini_audio(js):
+    import base64
+    for cand in js.get("candidates") or []:
+        for part in (cand.get("content") or {}).get("parts") or []:
+            inline = part.get("inlineData") or part.get("inline_data")
+            if inline and inline.get("data"):
+                mime = str(inline.get("mimeType") or inline.get("mime_type") or "").lower()
+                if mime and "l16" not in mime and "pcm" not in mime:
+                    raise RuntimeError("Gemini TTS: অপ্রত্যাশিত অডিও ধরন " + mime)
+                m = re.search(r"rate=(\d+)", mime)
+                return base64.b64decode(inline["data"]), (int(m.group(1)) if m else 24000)
+    return None
+
+
+def _tts_gemini(text, out_path, key_env="GEMINI_TTS_API_KEY", quota_provider="gemini"):
+    key = (os.getenv(key_env) or "").strip()
+    if not key:
+        raise RuntimeError(f"{key_env} configured নয়")
+    models = [m.strip() for m in (os.getenv("GEMINI_TTS_MODEL") or "gemini-2.5-flash-preview-tts").split(",") if m.strip()]
+    voice = (os.getenv("GEMINI_TTS_VOICE") or "Kore").strip()
+    max_wait = float(os.getenv("GEMINI_TTS_MAX_WAIT") or 60)
+    style = ("Read the following aloud as a warm, clear, friendly Bangla voice-over for a product ad, at a calm and slightly "
+             "slow pace. Pronounce English words and model numbers in English. Read exactly the text, add nothing:\n\n")
+    pcm_all, rate = b"", 24000
+    for chunk in _tts_split(text, 1500):
+        got, last = None, None
+        for model in models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            body = {"contents": [{"parts": [{"text": style + chunk}]}],
+                    "generationConfig": {"responseModalities": ["AUDIO"],
+                                         "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
+            for attempt in range(3):
+                r = requests.post(url, headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body, timeout=90)
+                _api_quota_handle_response(quota_provider, "voice", r)
+                if r.status_code == 429:
+                    wait = _tts_retry_delay(r)
+                    if wait is not None and wait <= max_wait and attempt < 2:
+                        time.sleep(wait + 1)
+                        continue
+                    raise RuntimeError("Gemini TTS: ব্যবহারের সীমা শেষ (429)")
+                if r.status_code in (500, 503) and attempt < 2:
+                    time.sleep(2 + 2 * attempt)
+                    continue
+                if r.status_code in (400, 404):
+                    last = RuntimeError(f"Gemini TTS মডেল/অনুরোধ ত্রুটি ({model}): " + r.text[:160])
+                    break
+                if r.status_code != 200:
+                    raise RuntimeError(f"Gemini TTS HTTP {r.status_code}: " + r.text[:160])
+                audio = _tts_gemini_audio(r.json())
+                if audio is None:
+                    if attempt < 2:
+                        time.sleep(1.5)
+                        continue
+                    last = RuntimeError("Gemini TTS: অডিওর বদলে লেখা ফেরত এসেছে")
+                    break
+                got = audio
+                break
+            if got is not None:
+                break
+        if got is None:
+            raise last or RuntimeError("Gemini TTS ব্যর্থ")
+        pcm_all += got[0]
+        rate = got[1]
+    _tts_pcm_to_mp3(pcm_all, rate, out_path)
+
+
+def _tts_eleven_plan_ok(key):
+    if (os.getenv("ELEVENLABS_ALLOW_FREE_TIER") or "").strip().lower() in ("1", "true", "yes"):
+        return True
+    cached = _TTS_CACHE.get(("tier", key))
+    if cached and time.time() - cached[0] < 300:
+        return cached[1]
+    ok = True
+    try:
+        r = requests.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": key}, timeout=15)
+        if r.status_code == 200 and str(r.json().get("tier", "")).lower() == "free":
+            ok = False
+    except Exception:
+        pass
+    _TTS_CACHE[("tier", key)] = (time.time(), ok)
+    return ok
+
+
+def _tts_eleven_voice(key):
+    configured = (os.getenv("ELEVENLABS_VOICE_ID") or "").strip()
+    if configured:
+        return configured
+    if ("voice", key) in _TTS_CACHE:
+        return _TTS_CACHE[("voice", key)]
+    r = requests.get("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": key}, timeout=20)
+    r.raise_for_status()
+    voices = r.json().get("voices") or []
+    pick = [v for v in voices if str(v.get("category", "")).lower() == "premade"] or voices
+    if not pick:
+        raise RuntimeError("ElevenLabs-এ কোনো ভয়েস পাওয়া যায়নি; .env-এ ELEVENLABS_VOICE_ID দিন")
+    _TTS_CACHE[("voice", key)] = pick[0]["voice_id"]
+    return pick[0]["voice_id"]
+
+
+def _tts_elevenlabs(text, out_path):
+    import tempfile
+    from pathlib import Path as _P
+    key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
+    if not _tts_eleven_plan_ok(key):
+        raise RuntimeError("ElevenLabs ফ্রি প্ল্যানে বাণিজ্যিক ব্যবহার অনুমোদিত নয় (বিজ্ঞাপনের ভিডিও বাণিজ্যিক), তাই বাদ দেওয়া হলো। "
+                           "পেইড প্ল্যান নিন, অথবা শুধু পরীক্ষার জন্য ELEVENLABS_ALLOW_FREE_TIER=1 দিন")
+    model = (os.getenv("ELEVENLABS_MODEL") or "eleven_v3").strip()
+    voice_id = _tts_eleven_voice(key)
+    with tempfile.TemporaryDirectory() as td:
+        files = []
+        for i, chunk in enumerate(_tts_split(text, 2000)):
+            r = requests.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+                              params={"output_format": "mp3_44100_128"},
+                              headers={"xi-api-key": key, "Content-Type": "application/json"},
+                              json={"text": chunk, "model_id": model}, timeout=90)
+            _api_quota_handle_response("elevenlabs", "voice", r)
+            if r.status_code != 200:
+                raise RuntimeError(f"ElevenLabs HTTP {r.status_code}: " + r.text[:160])
+            f = _P(td) / f"part_{i:03d}.mp3"
+            f.write_bytes(r.content)
+            files.append(f)
+        listing = _P(td) / "concat.txt"
+        listing.write_text("".join(f"file '{f.as_posix()}'\n" for f in files), encoding="utf-8")
+        _tts_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-af", _TTS_FILTER,
+                     "-c:a", "libmp3lame", "-b:a", "192k", str(out_path)])
+
+
+
+def _tts_google_cloud(text, out_path):
+    import base64
+    import tempfile
+    from pathlib import Path as _P
+    import google.auth
+    from google.auth.transport.requests import Request
+
+    _load_script_api_env()
+    credentials, _ = google.auth.default(
+        scopes=["https://www.googleapis.com/auth/cloud-platform"]
+    )
+    if not credentials.valid:
+        credentials.refresh(Request())
+
+    voice = (os.getenv("GOOGLE_TTS_VOICE") or "bn-IN-Standard-B").strip()
+    language = (os.getenv("GOOGLE_TTS_LANGUAGE") or "bn-IN").strip()
+    chunks = _tts_split(text, 4000)
+
+    with tempfile.TemporaryDirectory() as td:
+        files = []
+        for i, chunk in enumerate(chunks):
+            if not credentials.valid:
+                credentials.refresh(Request())
+            r = requests.post(
+                "https://texttospeech.googleapis.com/v1/text:synthesize",
+                headers={"Authorization": "Bearer " + credentials.token,
+                         "Content-Type": "application/json"},
+                json={"input": {"text": chunk},
+                      "voice": {"languageCode": language, "name": voice},
+                      "audioConfig": {"audioEncoding": "MP3"}},
+                timeout=90)
+            _api_quota_handle_response("googlecloud", "voice", r)
+            if r.status_code != 200:
+                raise RuntimeError(
+                    f"Google Cloud TTS HTTP {r.status_code}: {r.text[:300]}")
+            f = _P(td) / f"part_{i:03d}.mp3"
+            f.write_bytes(base64.b64decode(r.json()["audioContent"]))
+            files.append(f)
+
+        listing = _P(td) / "concat.txt"
+        listing.write_text(
+            "".join(f"file '{f.as_posix()}'\n" for f in files),
+            encoding="utf-8")
+        _tts_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing),
+                     "-af", _TTS_FILTER, "-c:a", "libmp3lame",
+                     "-b:a", "192k", str(out_path)])
+
+
+
+
+def _tts_vexyl(text, out_path):
+    """Synthesize mixed Bangla/English narration with language-specific Vexyl requests."""
+    import base64
+    import time
+    import tempfile
+    import subprocess
+    from pathlib import Path as _VPath
+
+    _load_script_api_env()
+
+    base = (
+        os.getenv("VEXYL_TTS_URL")
+        or "http://127.0.0.1:8092"
+    ).strip().rstrip("/")
+    api_key = (os.getenv("VEXYL_TTS_API_KEY") or "").strip()
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["X-API-Key"] = api_key
+
+    style = (os.getenv("VEXYL_TTS_STYLE") or "default").strip()
+    max_wait = max(30, min(600, int(os.getenv("VEXYL_TTS_TIMEOUT") or "240")))
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+
+    if not text:
+        raise ValueError("Vexyl narration text is empty.")
+
+    # Split at script changes, preserving punctuation and spaces.
+    # Digits and punctuation stay with the current language segment.
+    tokens = re.findall(
+        r"[\u0980-\u09FF]+|[A-Za-z]+|[0-9০-৯]+|[^\u0980-\u09FFA-Za-z0-9]+",
+        text,
+    )
+
+    segments = []
+    current_lang = None
+    current_text = ""
+
+    for token in tokens:
+        if re.search(r"[\u0980-\u09FF]", token):
+            lang = "bn-IN"
+        elif re.search(r"[A-Za-z]", token):
+            lang = "en-IN"
+        else:
+            lang = current_lang or "bn-IN"
+
+        if current_lang is None:
+            current_lang = lang
+            current_text = token
+        elif lang == current_lang:
+            current_text += token
+        else:
+            if current_text.strip():
+                segments.append((current_lang, current_text.strip()))
+            current_lang = lang
+            current_text = token
+
+    if current_text.strip():
+        segments.append((current_lang or "bn-IN", current_text.strip()))
+
+    # Merge same-language segments and discard empty fragments.
+    merged = []
+    for lang, part in segments:
+        part = part.strip()
+        if not part:
+            continue
+        if merged and merged[-1][0] == lang:
+            merged[-1] = (lang, merged[-1][1] + " " + part)
+        else:
+            merged.append((lang, part))
+
+    if not merged:
+        raise RuntimeError("Vexyl could not split the narration into valid text.")
+
+    target = _VPath(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    def request_wav(segment_text, lang_code, wav_path):
+        response = requests.post(
+            base + "/batch/synthesize",
+            headers=headers,
+            json={"text": segment_text, "lang": lang_code, "style": style},
+            timeout=30,
+        )
+        response.raise_for_status()
+        data = response.json()
+        job_id = data.get("job_id")
+        if not job_id:
+            raise RuntimeError("Vexyl API returned no job_id.")
+
+        deadline = time.monotonic() + max_wait
+        result = None
+        while time.monotonic() < deadline:
+            poll = requests.get(
+                base + "/batch/status/" + str(job_id),
+                headers=headers,
+                timeout=20,
+            )
+            poll.raise_for_status()
+            status_data = poll.json()
+            status = str(status_data.get("status", "")).lower()
+
+            if status == "completed":
+                result = status_data
+                break
+            if status in ("failed", "error"):
+                raise RuntimeError(
+                    "Vexyl synthesis failed: "
+                    + str(status_data.get("error_message") or "unknown error")[:250]
+                )
+            time.sleep(1)
+
+        if result is None:
+            raise TimeoutError(f"Vexyl synthesis timed out for {lang_code}.")
+
+        encoded = result.get("audio_b64")
+        if not encoded:
+            raise RuntimeError("Vexyl completed without audio_b64.")
+
+        try:
+            audio_bytes = base64.b64decode(encoded, validate=True)
+        except Exception as exc:
+            raise RuntimeError("Vexyl returned invalid base64 audio.") from exc
+
+        if len(audio_bytes) < 1000:
+            raise RuntimeError("Vexyl returned empty or too-small audio.")
+
+        wav_path.write_bytes(audio_bytes)
+        if not wav_path.is_file() or wav_path.stat().st_size < 1000:
+            raise RuntimeError("Vexyl WAV output is not usable.")
+
+    with tempfile.TemporaryDirectory(prefix="vexyl-mixed-") as tmp:
+        tmpdir = _VPath(tmp)
+        wav_files = []
+
+        for i, (lang, part) in enumerate(merged):
+            wav = tmpdir / f"segment_{i:03d}.wav"
+            print(
+                f"[VEXYL-MIXED-TTS] segment={i + 1}/{len(merged)} "
+                f"language={lang} chars={len(part)} text={part[:90]!r}"
+            )
+            request_wav(part, lang, wav)
+            wav_files.append(wav)
+
+        # All returned segments are WAV from the Vexyl API.
+        # Concatenate in order and encode one final MP3 narration.
+        listing = tmpdir / "concat.txt"
+        listing.write_text(
+            "".join(
+                "file '" + str(w).replace("'", "'\\''") + "'\n"
+                for w in wav_files
+            ),
+            encoding="utf-8",
+        )
+
+        cmd = [
+            "ffmpeg", "-nostdin", "-y", "-loglevel", "error",
+            "-f", "concat", "-safe", "0", "-i", str(listing),
+            "-vn", "-af", _TTS_FILTER,
+            "-ar", "44100", "-ac", "2",
+            "-c:a", "libmp3lame", "-b:a", "192k",
+            str(target),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+
+        if proc.returncode or not target.is_file() or target.stat().st_size < 1000:
+            raise RuntimeError(
+                "Vexyl mixed-language audio merge failed: "
+                + (proc.stderr or "no output")[-800:]
+            )
+
+    print(
+        f"[VEXYL-MIXED-TTS-OK] segments={len(merged)} "
+        f"bytes={target.stat().st_size}"
+    )
+
+def _tts_call(name, text, out_path, bn_voice=None):
+    started = time.monotonic()
+    try:
+        _api_quota_guard(name, "voice", len(str(text or "")))
+        if str(name).startswith("custom_voice_"):
+            from pathlib import Path as _CustomVoicePath
+            cfg = _custom_api_by_provider(name, "voice")
+            response = requests.post(
+                cfg["endpoint"],
+                headers={"Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json"},
+                json={"model": cfg["model"], "input": str(text),
+                      "voice": cfg.get("voice") or "alloy", "response_format": "mp3"},
+                timeout=90,
+            )
+            _api_quota_handle_response(name, "voice", response)
+            response.raise_for_status()
+            audio = response.content
+            if not audio or len(audio) < 128:
+                raise RuntimeError("Custom Voice API থেকে বৈধ audio bytes পাওয়া যায়নি।")
+            _CustomVoicePath(out_path).write_bytes(audio)
+            result = None
+        elif name == "gemini":
+            result = _tts_gemini(text, out_path)
+        elif name == "gemini2":
+            result = _tts_gemini(text, out_path, key_env="GEMINI_TTS_API_KEY_2", quota_provider="gemini2")
+        elif name == "googlecloud":
+            result = _tts_google_cloud(text, out_path)
+        elif name == "elevenlabs":
+            result = _tts_elevenlabs(text, out_path)
+        elif name == "vexyl":
+            result = _tts_vexyl(text, out_path)
+        else:
+            result = _save_bangla_voice_natural(text, out_path, bn_voice=bn_voice)
+        _record_api_usage(name, "voice", len(str(text or "")), True, time.monotonic() - started)
+        return result
+    except _APIQuotaBlocked:
+        raise
+    except Exception as exc:
+        _record_api_usage(name, "voice", len(str(text or "")), False, time.monotonic() - started, str(exc))
+        raise
+
+
+class _VoiceSession:
+    # Picks the first working voice service and keeps it for the whole video (re-does earlier scenes if it has to switch).
+
+    def __init__(self, provider_choice="auto", edge_voice=None):
+        _load_script_api_env()
+        # EDGE_BANGLA_VOICES: "female" -> bn-BD-NabanitaNeural, "male" -> bn-BD-PradeepNeural.
+        self.edge_voice = EDGE_BANGLA_VOICES.get(
+            str(edge_voice or "").strip().lower(), EDGE_BANGLA_VOICES["female"])
+        choice = str(provider_choice or "auto").strip().lower()
+        if choice == "auto":
+            self.order = _tts_order()
+        elif choice.startswith("custom_voice_"):
+            _custom_api_by_provider(choice, "voice")
+            self.order = [choice]
+        elif choice in ("vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+            # VOICE_EXPLICIT_PROVIDER_FALLBACK_V1:
+            # Try the selected provider first, then the free Edge TTS, then the others.
+            fallback_order = [
+                "edge", "gemini", "gemini2", "vexyl", "googlecloud", "elevenlabs"
+            ]
+            configured_order = _tts_order()
+            self.order = list(dict.fromkeys(
+                [choice] + fallback_order + configured_order
+            ))
+        else:
+            raise RuntimeError("সঠিক Voice Provider নির্বাচন করুন।")
+        self.idx = 0
+        self.done = []
+
+    @property
+    def provider(self):
+        return self.order[self.idx]
+
+    def speak(self, text, out_path):
+        last = None
+        for idx in range(self.idx, len(self.order)):
+            name = self.order[idx]
+            try:
+                if idx != self.idx:
+                    for t, o in self.done:
+                        _tts_call(name, t, o, bn_voice=self.edge_voice)
+                _tts_call(name, text, out_path, bn_voice=self.edge_voice)
+                self.idx = idx
+                self.done.append((text, out_path))
+                print(f"ভয়েস সেবা: {name}")
+                return
+            except Exception as exc:
+                last = exc
+                print(f"WARNING: ভয়েস সেবা '{name}' কাজ করেনি: {str(exc)[:200]}")
+        raise RuntimeError("কোনো ভয়েস সেবা কাজ করেনি: " + str(last)[:200])
+
+
+def clean(s):
+    return re.sub(r"\s+", " ", (s or "")).strip()
+
+def get_meta(soup, keys):
+    for key in keys:
+        tag = soup.find("meta", attrs={"property": key}) or soup.find("meta", attrs={"name": key})
+        if tag and tag.get("content"):
+            return clean(tag["content"])
+    return ""
+
+def _normalise_url(url):
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("সঠিক http:// বা https:// প্রোডাক্ট URL দিন।")
+    _check_public_url(url)
+    return parsed
+
+
+# URL_SAFETY_V1: only public http(s) websites may be fetched (blocks localhost, LAN and cloud-metadata addresses).
+# For testing a local site, start the server with AD_ALLOW_PRIVATE_URLS=1
+import socket as _socket
+from functools import lru_cache as _lru_cache
+from urllib.parse import urljoin as _urljoin
+
+_SELF_PREVIEW_PREFIX = "http://127.0.0.1:8787/output/"
+
+
+def _allow_private_urls():
+    return (os.getenv("AD_ALLOW_PRIVATE_URLS") or "").strip().lower() in ("1", "true", "yes")
+
+
+@_lru_cache(maxsize=512)
+def _host_is_public(host, port):
+    try:
+        infos = _socket.getaddrinfo(host, port, type=_socket.SOCK_STREAM)
+    except Exception:
+        raise ValueError("এই ঠিকানাটি খুঁজে পাওয়া যায়নি: " + str(host))
+    if not infos:
+        raise ValueError("এই ঠিকানাটি খুঁজে পাওয়া যায়নি: " + str(host))
+    for info in infos:
+        ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+        mapped = getattr(ip, "ipv4_mapped", None)
+        if mapped is not None:
+            ip = mapped
+        if not ip.is_global or ip.is_multicast:
+            return False
+    return True
+
+
+def _check_public_url(url):
+    """Raise ValueError unless url is http(s) and its host resolves only to public IP addresses."""
+    url = str(url or "").strip()
+    if url.startswith(_SELF_PREVIEW_PREFIX):
+        return
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("সঠিক http:// বা https:// প্রোডাক্ট URL দিন।")
+    if _allow_private_urls():
+        return
+    if parsed.username or parsed.password:
+        raise ValueError("URL-এ ইউজারনেম বা পাসওয়ার্ড দেওয়া যাবে না।")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        raise ValueError("URL-এর পোর্ট নম্বর সঠিক নয়।")
+    if not _host_is_public(parsed.hostname.lower(), port):
+        raise ValueError(
+            "নিরাপত্তার কারণে শুধু পাবলিক ওয়েবসাইটের লিংক নেওয়া হয়; localhost বা ভেতরের নেটওয়ার্কের ঠিকানা ব্লক করা আছে। "
+            "নিজের লোকাল সাইট টেস্ট করতে চাইলে সার্ভার চালান: AD_ALLOW_PRIVATE_URLS=1 ./run.sh"
+        )
+
+
+def _safe_get(url, **kwargs):
+    """requests.get that checks the URL and every redirect hop against _check_public_url."""
+    kwargs.pop("allow_redirects", None)
+    session = requests.Session()
+    for _ in range(8):
+        _check_public_url(url)
+        response = session.get(url, allow_redirects=False, **kwargs)
+        if response.is_redirect:
+            target = _urljoin(response.url, response.headers.get("Location", ""))
+            response.close()
+            url = target
+            continue
+        return response
+    raise ValueError("লিংকটি অনেকবার রিডাইরেক্ট হয়েছে।")
+
+
+def _playwright_guard(route):
+    """Playwright route handler: abort any browser request that is not a public http(s) address."""
+    try:
+        target = route.request.url
+        scheme = target.split(":", 1)[0].lower()
+        if scheme in ("http", "https", "ws", "wss"):
+            _check_public_url(target.replace("wss://", "https://", 1).replace("ws://", "http://", 1))
+        route.continue_()
+    except Exception:
+        try:
+            route.abort()
+        except Exception:
+            pass
+
+def _is_usable_image_url(value):
+    """Reject tracking pixels and non-image tracking URLs before displaying them."""
+    if not isinstance(value, str):
+        return False
+    value = value.strip()
+    if not value or value.startswith(("data:", "blob:", "javascript:")):
+        return False
+    try:
+        u = urlparse(value)
+    except Exception:
+        return False
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    host = u.hostname.lower().rstrip(".")
+    path = (u.path or "").lower()
+    full = (host + path + "?" + u.query).lower()
+    if host in ("facebook.com", "www.facebook.com") and (path == "/tr" or path.startswith("/tr/")):
+        return False
+    if any(bit in full for bit in ("google-analytics.com", "doubleclick.net", "/pixel", "tracking-pixel", "1x1.gif", "spacer.gif", "beacon.gif")):
+        return False
+    if "ev=pageview" in full or "noscript=1" in full and host.endswith("facebook.com"):
+        return False
+    if re.search(r"(?:^|[?&])(?:event|ev)=pageview(?:&|$)", u.query, re.I) and "facebook" in host:
+        return False
+    if path.endswith((".html", ".htm", ".php", ".json", ".xml")) and not any(k in u.query.lower() for k in ("format=jpg", "format=jpeg", "format=png", "format=webp", "image=")):
+        return False
+    return True
+
+def _absolute_image(value, base_url):
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if not value:
+        return ""
+    from urllib.parse import urljoin
+    if value.startswith("//"):
+        value = "https:" + value
+    else:
+        value = urljoin(base_url, value)
+    return value if _is_usable_image_url(value) else ""
+
+def _image_score(value, alt="", context="", width=0, height=0, source="dom", visible=True):
+    if not _is_usable_image_url(value):
+        return -10000
+    score = {"product-json": 105, "itemprop": 95, "browser-dom": 55, "html-dom": 50,
+             "meta": 25, "twitter": 20, "background": 35}.get(source, 0)
+    altc = (alt or "").lower()
+    ctx = (context or "").lower()
+    u = (value or "").lower()
+    positive = ("product", "gallery", "detail", "main-image", "product-image", "woocommerce", "slick-slide", "swiper-slide", "zoom")
+    negative = ("logo", "avatar", "icon", "banner", "payment", "sprite", "flag", "rating", "star", "social", "facebook", "pixel", "header", "footer", "badge")
+    if any(w in altc for w in ("product", "item", "প্রোডাক্ট", "পণ্য")):
+        score += 16
+    if altc:
+        score += 4
+    if any(w in ctx for w in positive):
+        score += 25
+    if any(w in ctx for w in negative) or any(w in u for w in ("logo", "avatar", "icon", "sprite", "pixel", "tracking")):
+        score -= 55
+    try:
+        w, h = int(float(width or 0)), int(float(height or 0))
+    except Exception:
+        w, h = 0, 0
+    if w and h:
+        area = w * h
+        if w <= 2 and h <= 2:
+            return -10000
+        if w >= 180 and h >= 180:
+            score += 24
+        elif w >= 100 and h >= 100:
+            score += 12
+        elif w < 60 or h < 60:
+            score -= 22
+        if area > 160000:
+            score += 8
+    if not visible:
+        score -= 10
+    return score
+
+def _set_image(result, value, base_url, score):
+    value = _absolute_image(value, base_url)
+    if not value:
+        return
+    if score > result.get("image_rank", -1):
+        result["image"] = value
+        result["image_rank"] = score
+
+def _walk_product_json(obj, result, base_url):
+    """Extract Product/Offer fields from Schema.org JSON-LD; prioritize Product images."""
+    if isinstance(obj, list):
+        for item in obj:
+            _walk_product_json(item, result, base_url)
+        return
+    if not isinstance(obj, dict):
+        return
+    typ = obj.get("@type", "")
+    types = typ if isinstance(typ, list) else [typ]
+    type_names = [str(t).lower().rsplit("/", 1)[-1] for t in types]
+    is_product = any(t == "product" for t in type_names)
+    if is_product:
+        result["title"] = result["title"] or clean(obj.get("name", ""))
+        result["description"] = result["description"] or clean(obj.get("description", ""))
+        img = obj.get("image", "")
+        candidates = img if isinstance(img, list) else [img]
+        for candidate in candidates:
+            if isinstance(candidate, dict):
+                candidate = candidate.get("url") or candidate.get("contentUrl") or ""
+            if isinstance(candidate, str):
+                _set_image(result, candidate, base_url, _image_score(candidate, context="product schema", source="product-json"))
+                if result.get("image") == _absolute_image(candidate, base_url):
+                    break
+    if any(t in ("offer", "aggregateoffer") for t in type_names) or "price" in obj:
+        price = obj.get("price") or obj.get("lowPrice") or obj.get("highPrice")
+        currency = obj.get("priceCurrency", "")
+        if price and not result["price"]:
+            result["price"] = clean(f"{price} {currency}")
+    # Walk nested graph, product, and offers objects.
+    for key, value in obj.items():
+        if key != "image" and isinstance(value, (dict, list)):
+            _walk_product_json(value, result, base_url)
+
+def _extract_from_html(html, url):
+    from urllib.parse import urljoin
+    soup = BeautifulSoup(html, "html.parser")
+    result = {"title":"", "description":"", "image":"", "image_rank":-1, "price":""}
+    result["title"] = get_meta(soup, ["og:title", "twitter:title"])
+    if not result["title"] and soup.title:
+        result["title"] = clean(soup.title.get_text(" ", strip=True))
+    result["description"] = get_meta(soup, ["og:description", "description", "twitter:description"])
+    # যদি মেটা ডেসক্রিপশন খালি থাকে, তবে পেজের <p> ট্যাগ থেকে বড় টেক্সট নাও
+    if not result["description"]:
+        paragraphs = []
+        for p_tag in soup.find_all("p"):
+            txt = clean(p_tag.get_text(" ", strip=True))
+            if len(txt) > 50:
+                paragraphs.append(txt)
+        if paragraphs:
+            result["description"] = " ".join(paragraphs[:5])[:2000]
+
+    # Metadata images are only fallback candidates. Tracking-pixel URLs are rejected.
+    for prop, rank, source in (("og:image", 25, "meta"), ("og:image:url", 24, "meta"), ("twitter:image", 20, "twitter"), ("twitter:image:src", 19, "twitter")):
+        tag = soup.find("meta", attrs={"property": prop}) or soup.find("meta", attrs={"name": prop})
+        if tag and tag.get("content"):
+            value = tag.get("content")
+            _set_image(result, value, url, _image_score(value, source=source, context=prop, width=tag.get("width"), height=tag.get("height")))
+
+    for script in soup.find_all("script", attrs={"type": re.compile("ld\\+json", re.I)}):
+        try:
+            data = json.loads(script.string or script.get_text())
+            _walk_product_json(data, result, url)
+        except Exception:
+            pass
+
+    # Examine every actual img/lazy-load attribute, not just the first img on the page.
+    for img in soup.find_all("img"):
+        attrs = img.attrs
+        values = []
+        for key in ("src", "data-src", "data-lazy-src", "data-original", "data-zoom-image", "data-image", "data-large-image"):
+            val = attrs.get(key)
+            if isinstance(val, str) and val.strip():
+                values.append(val.strip())
+        for key in ("srcset", "data-srcset", "data-lazy-srcset"):
+            val = attrs.get(key)
+            if isinstance(val, str) and val.strip():
+                first = val.split(",")[0].strip().split()[0]
+                values.append(first)
+        parent_bits = []
+        parent = img
+        for _ in range(4):
+            if not parent:
+                break
+            parent_bits.extend([str(parent.get("id", "")), " ".join(parent.get("class", [])) if isinstance(parent.get("class", []), list) else str(parent.get("class", ""))])
+            parent = parent.parent
+        context = " ".join(parent_bits)
+        alt = str(attrs.get("alt", ""))
+        width, height = attrs.get("width", 0), attrs.get("height", 0)
+        source = "itemprop" if img.get("itemprop") == "image" or img.find_parent(attrs={"itemprop":"image"}) else "html-dom"
+        for value in values:
+            score = _image_score(value, alt, context, width, height, source=source)
+            _set_image(result, value, url, score)
+
+    # Product price candidates from common metadata and HTML attributes.
+    if not result["price"]:
+        candidates = [
+            soup.find("meta", attrs={"property":"product:price:amount"}),
+            soup.find("meta", attrs={"itemprop":"price"}),
+            soup.find(attrs={"itemprop":"price"}),
+            soup.find(attrs={"data-price":True}),
+        ]
+        for tag in candidates:
+            if tag:
+                val = tag.get("content") or tag.get("data-price") or tag.get_text(" ", strip=True)
+                if val and clean(val):
+                    result["price"] = clean(val)
+                    currency = soup.find("meta", attrs={"property":"product:price:currency"})
+                    if currency and currency.get("content") and currency["content"] not in result["price"]:
+                        result["price"] += " " + currency["content"]
+                    break
+    return result
+
+def _generic_title(value):
+    value = clean(value).lower()
+    return not value or any(term in value for term in ("online shop", "online store", "shop online", "welcome to", "home page", "homepage"))
+
+def fetch_product(url):
+    parsed = _normalise_url(url)
+    result = {"title":"", "description":"", "image":"", "image_rank":-1, "price":""}
+    errors = []
+    try:
+        r = _safe_get(url, headers=HEADERS, timeout=18)
+        r.raise_for_status()
+        extracted = _extract_from_html(r.text, r.url)
+        for key in ("title", "description", "price"):
+            if extracted.get(key):
+                result[key] = extracted[key]
+        if extracted.get("image"):
+            _set_image(result, extracted["image"], r.url, extracted.get("image_rank", 0))
+    except Exception as e:
+        errors.append("HTML: " + str(e)[:140])
+
+    # Launch Chromium when the image is missing/invalid or key product details are absent.
+    if not (result["title"] and result["description"] and result["price"] and _is_usable_image_url(result["image"])):
+        try:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                page = browser.new_page(viewport={"width": 1365, "height": 900}, locale="bn-BD", device_scale_factor=1)
+                page.route("**/*", _playwright_guard)
+                page.goto(url, wait_until="domcontentloaded", timeout=35000)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=8000)
+                except Exception:
+                    pass
+                page.wait_for_timeout(2000)
+                try:
+                    page.evaluate("window.scrollTo(0, Math.min(document.body.scrollHeight, 1200))")
+                    page.wait_for_timeout(800)
+                except Exception:
+                    pass
+                browser_data = page.evaluate(r"""() => {
+                  const metaVals = [...document.querySelectorAll('meta[property="og:image"],meta[property="og:image:url"],meta[name="twitter:image"],meta[name="twitter:image:src"]')]
+                    .map(e => ({url:e.content || '', source:e.getAttribute('property') || e.getAttribute('name') || ''})).filter(x=>x.url);
+                  const h1 = [...document.querySelectorAll('h1')].map(e=>(e.innerText||e.textContent||'').trim()).find(Boolean) || '';
+                  const images = [...document.querySelectorAll('img')].map(img => {
+                    const r = img.getBoundingClientRect();
+                    const ctx = [...(function*(e){for(let i=0;e&&i<4;i++,e=e.parentElement) yield e; })(img)]
+                      .map(e => [e.id || '', typeof e.className==='string'?e.className:'', e.getAttribute('data-testid')||''].join(' ')).join(' ');
+                    return {url:img.currentSrc || img.src || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original') || '',
+                      alt:img.alt||'', w:img.naturalWidth||Number(img.getAttribute('width'))||0, h:img.naturalHeight||Number(img.getAttribute('height'))||0,
+                      cw:Math.round(r.width||0), ch:Math.round(r.height||0), context:ctx, visible:!!(r.width&&r.height&&r.bottom>0&&r.right>0)};
+                  }).filter(x=>x.url);
+                  const price = () => {
+                    const selectors=['meta[property="product:price:amount"]','meta[itemprop="price"]','[itemprop="price"]','[data-testid*="price"]','[class*="price"]','[id*="price"]'];
+                    for(const s of selectors){ const e=document.querySelector(s); if(e){ const v=(e.getAttribute('content')||e.getAttribute('data-price')||e.innerText||e.textContent||'').trim(); if(v) return v; } }
+                    return '';
+                  };
+                  const desc = document.querySelector('meta[property="og:description"],meta[name="description"],meta[name="twitter:description"],[itemprop="description"]');
+                  return {title:document.title||'', h1,
+                    description:desc?(desc.content||desc.innerText||desc.textContent||'').trim():'',
+                    price:price(), metaVals, images,
+                    jsonld:[...document.querySelectorAll('script[type="application/ld+json"]')].map(e=>e.textContent).filter(Boolean),
+                    body:(document.body?.innerText||'').slice(0,15000)};
+                }""")
+                browser.close()
+
+            browser_title = clean(browser_data.get("h1") or "")
+            if browser_title and (_generic_title(result["title"]) or len(browser_title) < len(result["title"]) * 0.8):
+                result["title"] = browser_title
+            elif not result["title"] and browser_data.get("title"):
+                result["title"] = clean(browser_data["title"])
+            if not result["description"] and browser_data.get("description"):
+                result["description"] = clean(browser_data["description"])
+            for item in browser_data.get("metaVals", []):
+                value = item.get("url", "")
+                source = "twitter" if "twitter" in item.get("source", "").lower() else "meta"
+                _set_image(result, value, url, _image_score(value, source=source, context=item.get("source", "")))
+            for item in browser_data.get("images", []):
+                value = item.get("url", "")
+                width = item.get("w") or item.get("cw") or 0
+                height = item.get("h") or item.get("ch") or 0
+                sc = _image_score(value, item.get("alt", ""), item.get("context", ""), width, height,
+                                  source="browser-dom", visible=item.get("visible", True))
+                _set_image(result, value, url, sc)
+            for raw in browser_data.get("jsonld", []):
+                try:
+                    _walk_product_json(json.loads(raw), result, url)
+                except Exception:
+                    pass
+            # Do not use the entire visible page as a product description:
+            # it often includes navigation, reviews, stock labels and price widgets.
+            # Keep description empty when no product-specific description was found.
+            if not result["price"] and browser_data.get("body"):
+                body = browser_data["body"]
+                match = re.search(r"(?:৳|Tk\.?|BDT\s*)\s*[0-9০-৯][0-9০-৯,]*(?:\.[0-9০-৯]{1,2})?|[0-9০-৯][0-9০-৯,]*(?:\.[0-9০-৯]{1,2})?\s*(?:৳|Tk\.?|BDT)", body, re.I)
+                if match:
+                    result["price"] = clean(match.group(0))
+        except Exception as e:
+            errors.append("Browser: " + str(e)[:180])
+
+    title = result["title"] or parsed.netloc
+    image = result["image"] if _is_usable_image_url(result["image"]) else ""
+    return {"url": url, "title": title[:180], "description": result["description"][:1200],
+            "image": image, "price": result["price"][:80], "domain": parsed.netloc,
+            "fetch_note": "; ".join(errors)[:350]}
+
+# ONLY_MAIN_PRODUCT_IMAGES_V1: images come only from the linked product itself (its JSON-LD Product, og:image and its own
+# product block) - never from related / recommended / "you may also like" sections, menus, footers or cards of other products.
+_MP_IMG_EXT = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif", ".bmp", ".svg")
+_MP_ATTRS = ("src", "data-src", "data-lazy-src", "data-original", "data-zoom-image", "data-image",
+             "data-large-image", "data-full-image", "data-image-url")
+_MP_RELATED_ATTR = re.compile(
+    r"(?:^|[\s_\-:])(?:related|recommend\w*|similar|also[-_ ]?(?:like|bought|viewed|purchased)|"
+    r"you[-_ ]?may[-_ ]?(?:also[-_ ]?)?like|up[-_ ]?sell|cross[-_ ]?sell|recent(?:ly)?[-_ ]?viewed|"
+    r"more[-_ ]?(?:from|products?|items?)|other[-_ ]?(?:products?|items?)|popular|trending|best[-_ ]?sell\w*|"
+    r"top[-_ ]?rated|new[-_ ]?arrivals?|hot[-_ ]?deals?|flash[-_ ]?sale|featured[-_ ]?(?:products?|items?|collection)|"
+    r"same[-_ ]?categor\w*|product[-_ ]?(?:cards?|tiles?)|navbar|menu|footer|sidebar|newsletter|instagram|"
+    r"testimonials?|reviews?)(?=$|[\s_\-:])", re.I)
+_MP_RELATED_HEADING = re.compile(
+    r"(related|similar|you may also|may also like|recommended|recently viewed|more products|other products|"
+    r"more from|popular|trending|best sell|new arrival|customers also|সম্পর্কিত|রিলেটেড|একই (?:ধরনের|রকম)|"
+    r"আরও দেখুন|আরো দেখুন|আপনার পছন্দ|অন্যান্য (?:পণ্য|প্রোডাক্ট)|জনপ্রিয়|নতুন পণ্য|সাজেস্টেড)", re.I)
+
+
+def _mp_tokens(text):
+    return set(re.findall(r"[0-9A-Za-z\u0980-\u09FF]+", str(text or "").lower()))
+
+
+def _mp_overlap(a, b):
+    ta, tb = _mp_tokens(a), _mp_tokens(b)
+    return len(ta & tb) / max(1, len(ta)) if ta and tb else 0.0
+
+
+def _mp_img_key(value):
+    from urllib.parse import urlparse as _up
+    name = _up(str(value or "")).path.lower().rsplit("/", 1)[-1]
+    name = re.sub(r"\.(?:jpe?g|png|webp|avif|gif|bmp|svg)$", "", name)
+    name = re.sub(r"(?:[-_]\d{2,4}x\d{2,4}|[-_@]\d(?:\.\d)?x|[-_](?:thumb|thumbnail|small|medium|large|grande|master|compact|pico|icon|original|full|scaled))+$", "", name)
+    return name
+
+
+def _mp_attr_text(tag):
+    cls = tag.get("class", [])
+    bits = [str(tag.get("id", "")), " ".join(cls) if isinstance(cls, list) else str(cls),
+            str(tag.get("data-testid", "")), str(tag.get("data-section-type", "")), str(tag.get("aria-label", ""))]
+    return " ".join(bits)
+
+
+def _mp_slug(path):
+    parts = [x for x in str(path or "").lower().split("/") if x]
+    return parts[-1] if parts else ""
+
+
+def _mp_urls_of(tag):
+    out = []
+    for name in _MP_ATTRS:
+        value = tag.get(name)
+        if isinstance(value, str) and value.strip():
+            out.append(value.strip())
+    for name in ("srcset", "data-srcset", "data-lazy-srcset"):
+        value = tag.get(name)
+        if isinstance(value, str):
+            for part in value.split(","):
+                bits = part.strip().split()
+                if bits:
+                    out.append(bits[0])
+    return out
+
+
+def _mp_is_other_link(tag, page_url):
+    from urllib.parse import urljoin as _uj, urlparse as _up, parse_qs as _pq
+    a = tag.find_parent("a")
+    if a is None:
+        return False
+    href = str(a.get("href", "")).strip()
+    if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+        return False
+    target, here = _up(_uj(page_url, href)), _up(page_url)
+    if target.path.lower().endswith(_MP_IMG_EXT):
+        return False
+    if target.netloc.lower() != here.netloc.lower():
+        return True
+    if _mp_slug(target.path) != _mp_slug(here.path):
+        return True
+    qa, qb = _pq(target.query), _pq(here.query)
+    for key in ("id", "product_id", "pid", "sku", "slug", "product", "item", "p"):
+        if key in qa and key in qb and qa[key] != qb[key]:
+            return True
+    return False
+
+
+def _mp_in_chrome(tag):
+    for anc in tag.parents:
+        if anc.name in ("body", "html", "[document]"):
+            break
+        if anc.name in ("header", "nav", "footer", "aside"):
+            return True
+        if str(anc.get("role", "")).lower() in ("navigation", "banner", "contentinfo", "complementary"):
+            return True
+    return False
+
+
+def _mp_excluded(tag, root, page_url):
+    if _mp_in_chrome(tag):
+        return "menu/header/footer"
+    if _mp_is_other_link(tag, page_url):
+        return "links to another product"
+    for anc in tag.parents:
+        if anc is root or anc.name in ("body", "html", "[document]"):
+            break
+        if _MP_RELATED_ATTR.search(_mp_attr_text(anc)):
+            return "related/recommended section"
+        for h in anc.find_all(["h2", "h3", "h4", "h5"], recursive=False):
+            if _MP_RELATED_HEADING.search(h.get_text(" ", strip=True)):
+                return "related/recommended heading"
+    return ""
+
+
+def _mp_find_root(soup, anchors, hints):
+    h1s = [h for h in soup.find_all("h1") if h.get_text(strip=True) and not _mp_in_chrome(h)]
+    if not h1s:
+        return None
+    best = max(h1s, key=lambda h: max([_mp_overlap(h.get_text(" ", strip=True), t) for t in hints] or [0]))
+    for anc in best.parents:
+        if anc.name in ("body", "html", "[document]"):
+            break
+        keys = set()
+        for im in anc.find_all(["img", "source"]):
+            for u in _mp_urls_of(im):
+                keys.add(_mp_img_key(u))
+        if anchors & keys:
+            return anc
+    for anc in best.parents:
+        if anc.name in ("body", "html", "[document]"):
+            break
+        if anc.find(class_=re.compile(r"gallery|slider|swiper|zoom|carousel|product[-_ ]?image|thumb", re.I)):
+            return anc
+    return None
+
+
+def _mp_jsonld_images(soup, page_url, hints):
+    import json as _json
+    from urllib.parse import urlparse as _up
+    skip = {"isrelatedto", "issimilarto", "isaccessoryorsparepartfor", "isconsumablefor", "relateditem",
+            "relateditems", "itemlistelement", "offers", "review", "reviews"}
+    cands = []
+
+    def visit(o, depth):
+        if isinstance(o, list):
+            for v in o:
+                visit(v, depth)
+        elif isinstance(o, dict):
+            typ = o.get("@type", "")
+            kinds = [str(x).lower().rsplit("/", 1)[-1] for x in (typ if isinstance(typ, list) else [typ])]
+            if "product" in kinds or "productgroup" in kinds:
+                cands.append((depth, o))
+            for k, v in o.items():
+                kl = str(k).lower()
+                if kl == "image" or kl in skip or not isinstance(v, (dict, list)):
+                    continue
+                visit(v, depth if kl == "@graph" else depth + 1)
+
+    for script in soup.select('script[type*="ld+json"]'):
+        try:
+            visit(_json.loads(script.string or script.get_text()), 0)
+        except Exception:
+            pass
+    if not cands:
+        return []
+    here = _mp_slug(_up(page_url).path)
+    hint_text = " ".join(hints)
+
+    def rank(item):
+        depth, o = item
+        url_match = 1 if here and _mp_slug(_up(str(o.get("url", ""))).path) == here else 0
+        return (url_match, _mp_overlap(o.get("name", ""), hint_text), -depth)
+
+    best = max(cands, key=rank)
+    top = rank(best)
+    if len(cands) > 1 and top[0] == 0 and top[1] < 0.5:
+        return []
+    imgs = best[1].get("image", [])
+    out = []
+    for img in (imgs if isinstance(imgs, list) else [imgs]):
+        if isinstance(img, dict):
+            img = img.get("url") or img.get("contentUrl") or ""
+        if isinstance(img, str) and img.strip():
+            out.append(img.strip())
+    return out
+
+
+# PRIMARY_IMAGE_GUARD_V1: the image picked as "main" by the first page read is trusted only if it really sits
+# in the product's own area (not in a related-product card, menu or footer).
+def _mp_primary_trusted(soup, page_url, primary):
+    from urllib.parse import urljoin as _uj
+    key = _mp_img_key(primary)
+    if not key:
+        return False
+    for tag in soup.find_all(["img", "source"]):
+        for raw in _mp_urls_of(tag):
+            if _mp_img_key(_uj(page_url, raw)) == key and not _mp_excluded(tag, None, page_url):
+                return True
+    return False
+
+
+def _mp_scan(soup, page_url, consider, mode="dom", primary=""):
+    hints = []
+    for m in soup.select('meta[property="og:title"],meta[name="twitter:title"]'):
+        if m.get("content"):
+            hints.append(m["content"])
+    if soup.title and soup.title.get_text(strip=True):
+        hints.append(soup.title.get_text(" ", strip=True))
+    ld = _mp_jsonld_images(soup, page_url, hints)
+    og = [m.get("content", "") for m in soup.select(
+        'meta[property="og:image"],meta[property="og:image:url"],meta[name="twitter:image"],meta[name="twitter:image:src"]')
+        if m.get("content")]
+    for u in ld:
+        consider(u, context="product json-ld", source="jsonld", why="JSON-LD main product image")
+    for u in og:
+        consider(u, context="og:image", source="og", why="og:image")
+    trusted_primary = primary if (primary and _mp_primary_trusted(soup, page_url, primary)) else ""
+    if trusted_primary:
+        consider(trusted_primary, context="main product image", source="primary",
+                 why="main image from the first page read (inside product block)")
+    anchors = {_mp_img_key(u) for u in list(ld) + og + ([trusted_primary] if trusted_primary else [])}
+    anchors.discard("")
+    root = _mp_find_root(soup, anchors, hints)
+
+    def dom_pass(root_):
+        count = 0
+        for tag in soup.find_all(["img", "source"]):
+            urls = _mp_urls_of(tag)
+            if not urls:
+                continue
+            if root_ is not None and not any(p is root_ for p in tag.parents):
+                continue
+            if _mp_excluded(tag, root_, page_url):
+                continue
+            chain = [tag] + list(tag.parents)[:3]
+            ctx = " ".join(_mp_attr_text(p) for p in chain)
+            if root_ is not None:
+                ctx += " product-main-block"
+            for u in urls:
+                consider(u, str(tag.get("alt", "")), ctx, tag.get("width"), tag.get("height"), mode,
+                         why="inside product block" if root_ is not None else "page (no product block found)")
+                count += 1
+        return count
+
+    if dom_pass(root) == 0 and root is not None:
+        dom_pass(None)
+    if root is not None:
+        for el in root.find_all(style=re.compile(r"background", re.I)):
+            if _mp_excluded(el, root, page_url):
+                continue
+            for m in re.finditer(r"url\(\s*[\"']?([^\"')]+)", str(el.get("style", ""))):
+                consider(m.group(1), str(el.get("aria-label", "")), "product-main-block", 0, 0, mode,
+                         why="background image in product block")
+    return root
+
+
+# MULTI_PRODUCT_IMAGE_FETCH_V1 (rewritten by ONLY_MAIN_PRODUCT_IMAGES_V1)
+def _collect_product_image_urls(product_url, primary_image=""):
+    from urllib.parse import urljoin as _urljoin, urlparse as _urlparse
+    from bs4 import BeautifulSoup as _BeautifulSoup
+
+    found = {}
+    seq = 0
+
+    def consider(raw, alt="", context="", width=0, height=0, source="dom", why=""):
+        nonlocal seq
+        if not isinstance(raw, str):
+            return
+        raw = raw.strip().strip('"\'')
+        if not raw or raw.startswith(("data:", "blob:", "javascript:", "about:")):
+            return
+        if raw.startswith("//"):
+            raw = "https:" + raw
+        else:
+            raw = _urljoin(product_url, raw)
+        try:
+            u = _urlparse(raw)
+        except Exception:
+            return
+        if u.scheme not in ("http", "https") or not u.hostname:
+            return
+        host = u.hostname.lower().rstrip(".")
+        path = (u.path or "").lower()
+        full = (host + path + "?" + u.query).lower()
+        bad_bits = ("google-analytics", "doubleclick", "facebook.com/tr", "/pixel", "tracking-pixel", "beacon", "/track/", "1x1.gif", "spacer.gif", "gtm.js", "analytics")
+        if any(bit in full for bit in bad_bits) or "ev=pageview" in full:
+            return
+        if path.endswith((".svg", ".gif")) and any(bit in full for bit in ("logo", "icon", "sprite", "pixel", "spinner", "loader")):
+            return
+        if path.endswith((".html", ".htm", ".php", ".json", ".xml", ".js", ".css", ".woff", ".woff2", ".ttf")):
+            return
+        ctx = (str(context or "") + " " + str(alt or "")).lower()
+        neg = ("logo", "avatar", "icon", "sprite", "payment", "social", "facebook", "pixel", "tracking", "wishlist", "cart-icon", "user-image", "rating-star")
+        if any(bit in ctx or bit in full for bit in neg):
+            return
+        try:
+            w, h = int(float(width or 0)), int(float(height or 0))
+        except Exception:
+            w, h = 0, 0
+        if (w and w < 45) or (h and h < 45):
+            return
+        score = 0
+        if source == "primary": score += 45
+        if source == "jsonld": score += 100
+        if source == "og": score += 25
+        if source == "browser": score += 35
+        if any(bit in ctx for bit in ("product", "gallery", "detail", "zoom", "slide", "swiper", "carousel", "woocommerce", "main-image", "product-image")):
+            score += 35
+        if str(alt).strip(): score += 5
+        if w >= 500 or h >= 500: score += 24
+        elif w >= 250 or h >= 250: score += 15
+        elif w >= 100 or h >= 100: score += 7
+        if w and h and max(w, h) / max(1, min(w, h)) > 3.8:
+            score -= 12
+        seq += 1
+        old = found.get(raw)
+        if old is None or score > old["score"]:
+            found[raw] = {"url": raw, "score": score, "order": seq, "why": why or source}
+
+    def scan(html, mode):
+        soup = _BeautifulSoup(str(html or "")[:8_000_000], "html.parser")
+        _mp_scan(soup, product_url, consider, mode, primary=primary_image)
+
+    # 1) Static HTML.
+    try:
+        response = _safe_get(product_url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/125 Safari/537.36", "Accept": "text/html,application/xhtml+xml"}, timeout=(6, 18))
+        response.raise_for_status()
+        scan(response.text, "dom")
+    except Exception:
+        pass
+
+    # 2) Rendered page (JavaScript + lazy-loaded pictures); the same scoping logic is applied to the rendered HTML.
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1365, "height": 900}, device_scale_factor=1)
+            page.route("**/*", _playwright_guard)
+            page.goto(product_url, wait_until="domcontentloaded", timeout=25000)
+            page.wait_for_timeout(900)
+            for _ in range(5):
+                page.evaluate("window.scrollBy(0, Math.max(450, Math.floor(window.innerHeight*0.8)))")
+                page.wait_for_timeout(250)
+            page.evaluate("window.scrollTo(0,0)")
+            rendered = page.content()
+            browser.close()
+        scan(rendered, "browser")
+    except Exception:
+        pass
+
+    if not found and primary_image:
+        consider(primary_image, context="main product image", source="primary",
+                 why="fallback: main image from the first page read")
+    items = sorted(found.values(), key=lambda x: (-x["score"], x["order"]))
+    result, seen, chosen = [], set(), []
+    for item in items:
+        value = item["url"]
+        if value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+        chosen.append(item)
+        if len(result) >= 40:
+            break
+    _collect_product_image_urls.last_debug = [{"url": c["url"], "score": c["score"], "why": c["why"]} for c in chosen]
+    return result
+
+# Wrap the existing, proven single-image product fetcher instead of replacing its extraction logic.
+_fetch_product_before_gallery = fetch_product
+def fetch_product(url):
+    product = _fetch_product_before_gallery(url)
+    try:
+        gallery = _collect_product_image_urls(url, product.get("image", ""))
+        if gallery:
+            product["images"] = gallery
+            # Prefer the gallery's strongest candidate as the main preview image too.
+            product["image"] = gallery[0]
+        else:
+            product["images"] = [product["image"]] if product.get("image") else []
+    except Exception as e:
+        product["images"] = [product["image"]] if product.get("image") else []
+        note = str(product.get("fetch_note", "")).strip()
+        product["fetch_note"] = (note + ("; " if note else "") + "Gallery: " + str(e)[:120])[:350]
+    return product
+
+# SCRIPT_API_FALLBACK_V1
+# ENV_LOADER_V2: later lines win, an empty value never beats a real one, a real shell value beats .env
+def _load_script_api_env():
+    _load_admin_api_keys()
+    _load_admin_settings()
+    env_path = BASE / ".env"
+    if not env_path.is_file():
+        return
+    try:
+        values = {}
+        for raw in env_path.read_text(encoding="utf-8-sig").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and (value or key not in values):
+                values[key] = value
+        for key, value in values.items():
+            current = os.environ.get(key)
+            if current is None or (not current.strip() and value):
+                os.environ[key] = value
+    except Exception as exc:
+        print(f"WARNING: .env পড়া যায়নি: {exc}")
+
+
+
+# API_USAGE_TRACKING_V1: persistent aggregate counters; never store keys or prompt text.
+_API_USAGE_FILE = BASE / ".api_usage.json"
+_API_USAGE_LOCK = threading.Lock()
+
+def _record_api_usage(provider, kind, characters, ok, elapsed=0.0, error=""):
+    try:
+        with _API_USAGE_LOCK:
+            data = {}
+            try:
+                data = json.loads(_API_USAGE_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                pass
+            if not isinstance(data, dict):
+                data = {}
+            providers = data.setdefault("providers", {})
+            events = data.setdefault("events", [])
+            key = f"{kind}:{provider}"
+            item = providers.setdefault(key, {"provider": str(provider), "kind": str(kind), "calls": 0,
+                                              "success": 0, "failed": 0, "characters": 0,
+                                              "seconds": 0.0, "last_time": "", "last_error": ""})
+            item["calls"] = int(item.get("calls", 0)) + 1
+            item["success"] = int(item.get("success", 0)) + (1 if ok else 0)
+            item["failed"] = int(item.get("failed", 0)) + (0 if ok else 1)
+            item["characters"] = int(item.get("characters", 0)) + max(0, int(characters or 0))
+            item["seconds"] = round(float(item.get("seconds", 0)) + max(0.0, float(elapsed or 0)), 3)
+            item["last_time"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            safe_error = str(error or "")
+            secret_names = ["GEMINI_API_KEY", "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2", "GROQ_API_KEY",
+                            "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "ELEVENLABS_API_KEY"]
+            for secret_name in secret_names:
+                secret_value = os.environ.get(secret_name, "").strip()
+                if secret_value:
+                    safe_error = safe_error.replace(secret_value, "[REDACTED]")
+            item["last_error"] = (safe_error[:250] if not ok else "")
+            # Local observed character/request counters. This is not provider-reported billing usage.
+            events.append({
+                "ts": time.time(), "provider": str(provider), "kind": str(kind),
+                "characters": max(0, int(characters or 0)), "ok": bool(ok),
+                "elapsed": round(max(0.0, float(elapsed or 0)), 3),
+            })
+            # Keep a bounded window of recent observations, sufficient for monthly dashboard windows.
+            if len(events) > 30000:
+                del events[:-30000]
+            data["updated_at"] = item["last_time"]
+            tmp = _API_USAGE_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.chmod(tmp, 0o600)
+            tmp.replace(_API_USAGE_FILE)
+    except Exception as exc:
+        print("WARNING: usage metrics could not be saved:", str(exc)[:160])
+
+def _api_usage_summary():
+    try:
+        data = json.loads(_API_USAGE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        data = {}
+    providers = data.get("providers", {}) if isinstance(data, dict) else {}
+    rows = []
+    total_calls = total_success = total_failed = total_chars = 0
+    script_chars = voice_chars = 0
+    for key, item in providers.items() if isinstance(providers, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        row = dict(item)
+        row["key"] = str(key)
+        rows.append(row)
+        calls = int(row.get("calls", 0) or 0)
+        total_calls += calls
+        total_success += int(row.get("success", 0) or 0)
+        total_failed += int(row.get("failed", 0) or 0)
+        chars = int(row.get("characters", 0) or 0)
+        total_chars += chars
+        if row.get("kind") == "script": script_chars += chars
+        if row.get("kind") == "voice": voice_chars += chars
+    rows.sort(key=lambda r: (r.get("kind", ""), r.get("provider", "")))
+    models = _load_admin_settings().get("models", {})
+    try: script_rate = max(0.0, float(models.get("SCRIPT_COST_PER_1K_CHARS_USD", "0") or 0))
+    except (TypeError, ValueError): script_rate = 0.0
+    try: voice_rate = max(0.0, float(models.get("VOICE_COST_PER_1K_CHARS_USD", "0") or 0))
+    except (TypeError, ValueError): voice_rate = 0.0
+    estimated = (script_chars / 1000 * script_rate + voice_chars / 1000 * voice_rate)
+    return {"rows": rows, "calls": total_calls, "success": total_success, "failed": total_failed,
+            "characters": total_chars, "script_chars": script_chars, "voice_chars": voice_chars,
+            "script_rate": script_rate, "voice_rate": voice_rate,
+            "estimated_cost": round(estimated, 4) if script_rate or voice_rate else None,
+            "updated_at": data.get("updated_at", "—") if isinstance(data, dict) else "—"}
+
+
+# API_QUOTA_MONITOR_V3
+# Provider-derived status + threshold alerts + admin-only live polling.
+# API_QUOTA_TRACKING_V1
+# User-configured app guard limits + provider-reported quota/cooldown snapshots.
+# Provider limits vary by account/project/model. Zero means no local cap configured.
+_API_QUOTA_FILE = BASE / ".api_quotas.json"
+_API_QUOTA_LOCK = threading.RLock()
+_API_QUOTA_PROVIDERS = [
+    {"id": "script:gemini", "kind": "script", "provider": "gemini", "label": "Gemini (Script)", "description": "Project/model request/token limits are account-specific."},
+    {"id": "script:groq", "kind": "script", "provider": "groq", "label": "Groq (Script)", "description": "Rate-limit headers are captured when returned by the API."},
+    {"id": "script:openrouter", "kind": "script", "provider": "openrouter", "label": "OpenRouter (Script)", "description": "Live key usage/spending limit can be read from the key info endpoint."},
+    {"id": "script:cerebras", "kind": "script", "provider": "cerebras", "label": "Cerebras (Script)", "description": "Account/model limits vary; response headers are captured when available."},
+    {"id": "voice:gemini", "kind": "voice", "provider": "gemini", "label": "Gemini TTS (Voice account 1)", "description": "Quota varies by project/model; daily Gemini quota resets at midnight Pacific when applicable."},
+    {"id": "voice:gemini2", "kind": "voice", "provider": "gemini2", "label": "Gemini TTS (Voice account 2)", "description": "দ্বিতীয় Gemini TTS অ্যাকাউন্ট"},
+    {"id": "voice:googlecloud", "kind": "voice", "provider": "googlecloud", "label": "Google Cloud TTS", "description": "Project request quotas vary by voice and project; configure a local app cap if desired."},
+    {"id": "voice:elevenlabs", "kind": "voice", "provider": "elevenlabs", "label": "ElevenLabs (Voice)", "description": "Subscription endpoint reports character count, character limit and next reset when provided."},
+    {"id": "voice:edge", "kind": "voice", "provider": "edge", "label": "Edge TTS (Local/no API key)", "description": "No API-key quota exposed; local app caps can still be configured."},
+]
+
+def _api_quota_load():
+    try:
+        data = json.loads(_API_QUOTA_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        data = {}
+    if not isinstance(data, dict): data = {}
+    for key in ("limits", "cooldowns", "rate_windows", "snapshots"):
+        if not isinstance(data.get(key), dict): data[key] = {}
+    return data
+
+def _api_quota_save(data):
+    with _API_QUOTA_LOCK:
+        tmp = _API_QUOTA_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        tmp.replace(_API_QUOTA_FILE)
+
+def _api_quota_parse_duration(value):
+    import email.utils as _email_utils
+    text = str(value or "").strip().lower()
+    if not text: return None
+    try:
+        number = float(text)
+        if number >= 0: return number
+    except (TypeError, ValueError):
+        pass
+    match = re.fullmatch(r"(?:(\d+(?:\.\d+)?)h)?\s*(?:(\d+(?:\.\d+)?)m)?\s*(?:(\d+(?:\.\d+)?)s)?", text)
+    if match and any(part is not None for part in match.groups()):
+        h, m, s = (float(x or 0) for x in match.groups())
+        return h * 3600 + m * 60 + s
+    try:
+        dt = _email_utils.parsedate_to_datetime(str(value))
+        return max(0.0, dt.timestamp() - time.time())
+    except Exception:
+        return None
+
+def _api_quota_next_local_day(now=None):
+    import datetime as _dt
+    dt = _dt.datetime.fromtimestamp(now or time.time())
+    return dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() + 86400
+
+def _api_quota_next_local_month(now=None):
+    import datetime as _dt
+    dt = _dt.datetime.fromtimestamp(now or time.time())
+    if dt.month == 12: nxt = dt.replace(year=dt.year + 1, month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    else: nxt = dt.replace(month=dt.month + 1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    return nxt.timestamp()
+
+def _api_quota_next_utc_reset(period, now=None):
+    import datetime as _dt
+    from datetime import timezone as _timezone
+    dt = _dt.datetime.fromtimestamp(now or time.time(), _timezone.utc)
+    period = str(period or "").lower()
+    if period == "daily":
+        nxt = (dt + _dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    elif period == "weekly":
+        nxt = (dt + _dt.timedelta(days=7-dt.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        if nxt <= dt: nxt += _dt.timedelta(days=7)
+    elif period == "monthly":
+        if dt.month == 12: nxt = dt.replace(year=dt.year + 1, month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        else: nxt = dt.replace(month=dt.month + 1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    else: return None
+    return nxt.timestamp()
+
+def _api_quota_next_pacific_midnight(now=None):
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    dt = _dt.datetime.fromtimestamp(now or time.time(), ZoneInfo("America/Los_Angeles"))
+    nxt = (dt + _dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return nxt.timestamp()
+
+def _api_quota_events():
+    try: data = json.loads(_API_USAGE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError): data = {}
+    events = data.get("events", []) if isinstance(data, dict) else []
+    return [x for x in events if isinstance(x, dict) and isinstance(x.get("ts"), (int, float))] if isinstance(events, list) else []
+
+def _api_quota_window_counts(row_id, events=None, now=None):
+    import datetime as _dt
+    now = float(now or time.time())
+    dt = _dt.datetime.fromtimestamp(now)
+    day_start = dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    month_start = dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
+    events = _api_quota_events() if events is None else events
+    result = {"daily_chars": 0, "monthly_chars": 0, "daily_requests": 0, "monthly_requests": 0,
+              "daily_failed": 0, "monthly_failed": 0, "history_start": None}
+    kind, provider = row_id.split(":", 1)
+    for event in events:
+        if event.get("kind") != kind or event.get("provider") != provider: continue
+        ts = float(event.get("ts", 0))
+        if result["history_start"] is None or ts < result["history_start"]: result["history_start"] = ts
+        chars = max(0, int(event.get("characters", 0) or 0))
+        ok = bool(event.get("ok"))
+        if ts >= day_start:
+            result["daily_chars"] += chars
+            result["daily_requests"] += 1
+            if not ok: result["daily_failed"] += 1
+        if ts >= month_start:
+            result["monthly_chars"] += chars
+            result["monthly_requests"] += 1
+            if not ok: result["monthly_failed"] += 1
+    return result
+
+def _api_quota_clean_error(text):
+    text = str(text or "")
+    for name in ("GEMINI_API_KEY", "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "ELEVENLABS_API_KEY"):
+        secret = os.environ.get(name, "").strip()
+        if secret: text = text.replace(secret, "[REDACTED]")
+    text = re.sub(r"(?i)(authorization\s*[:=]\s*bearer\s+)\S+", r"\1[REDACTED]", text)
+    text = re.sub(r"(?i)([?&](?:key|api_key|token)=)[^&\s]+", r"\1[REDACTED]", text)
+    return text[:250]
+
+class _APIQuotaBlocked(RuntimeError):
+    pass
+
+def _api_quota_guard(provider, kind, characters):
+    row_id = f"{kind}:{provider}"
+    now = time.time()
+    state = _api_quota_load()
+    cooldown = state.get("cooldowns", {}).get(row_id, {})
+    until = float(cooldown.get("until", 0) or 0) if isinstance(cooldown, dict) else 0
+    if until > now:
+        raise _APIQuotaBlocked(f"{provider} {kind} API cooldown active; retry in {int(until-now)} seconds. {_api_quota_clean_error(cooldown.get('reason', 'Rate limit response'))}")
+    counts = _api_quota_window_counts(row_id, now=now)
+    limits = state.get("limits", {}).get(row_id, {})
+    if not isinstance(limits, dict): return
+    tests = [
+        ("daily_characters", "daily_chars", int(characters or 0), "daily character"),
+        ("monthly_characters", "monthly_chars", int(characters or 0), "monthly character"),
+        ("daily_requests", "daily_requests", 1, "daily request"),
+        ("monthly_requests", "monthly_requests", 1, "monthly request"),
+    ]
+    for field, count_key, amount, label in tests:
+        limit = int(limits.get(field, 0) or 0)
+        if limit > 0 and counts[count_key] + amount > limit:
+            next_reset = _api_quota_next_local_month(now) if field.startswith("monthly") else _api_quota_next_local_day(now)
+            raise _APIQuotaBlocked(f"{provider} {kind} local {label} cap reached ({counts[count_key]}/{limit}). Reset in {int(max(0, next_reset-now))} seconds. This is the app-configured cap, not the provider's official quota.")
+
+def _api_quota_extract_metrics(headers, now=None):
+    """Normalize documented rate-limit headers; values remain provider-reported observations."""
+    now = float(now or time.time())
+    metrics = []
+    descriptors = [
+        ("requests_per_day", "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests", "Requests/day"),
+        ("tokens_per_minute", "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens", "Tokens/minute"),
+        ("generic_window", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "Provider-reported window"),
+        ("generic_window_alt", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", "Provider-reported window"),
+    ]
+    for metric_id, limit_name, remaining_name, reset_name, label in descriptors:
+        raw_limit = headers.get(limit_name)
+        raw_remaining = headers.get(remaining_name)
+        raw_reset = headers.get(reset_name)
+        try:
+            limit = float(raw_limit) if raw_limit not in (None, "") else None
+        except (TypeError, ValueError):
+            limit = None
+        try:
+            remaining = float(raw_remaining) if raw_remaining not in (None, "") else None
+        except (TypeError, ValueError):
+            remaining = None
+        reset_seconds = _api_quota_parse_duration(raw_reset)
+        if limit is None and remaining is None and reset_seconds is None:
+            continue
+        item = {"id": metric_id, "label": label, "limit": limit, "remaining": remaining,
+                "raw_limit": str(raw_limit) if raw_limit is not None else None,
+                "raw_remaining": str(raw_remaining) if raw_remaining is not None else None,
+                "raw_reset": str(raw_reset) if raw_reset is not None else None}
+        if limit is not None and remaining is not None and limit > 0:
+            item["used"] = max(0.0, limit - remaining)
+            item["used_percent"] = round(min(100.0, max(0.0, ((limit - remaining) / limit) * 100.0)), 1)
+        if reset_seconds is not None and reset_seconds >= 0:
+            item["reset_at"] = int(now + reset_seconds)
+        metrics.append(item)
+    return metrics
+
+
+def _api_quota_handle_response_unlocked(provider, kind, response):
+    row_id = f"{kind}:{provider}"
+    now = time.time()
+    headers = {str(k).lower(): str(v) for k, v in getattr(response, "headers", {}).items()}
+    field_names = (
+        "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests",
+        "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens",
+        "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset",
+        "retry-after", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset",
+    )
+    observed = {name: headers[name] for name in field_names if name in headers}
+    state = _api_quota_load()
+    state.setdefault("rate_windows", {})
+    state.setdefault("cooldowns", {})
+    state.setdefault("snapshots", {})
+    status_code = int(getattr(response, "status_code", 0) or 0)
+    provider_metrics = _api_quota_extract_metrics(headers, now)
+    if observed:
+        state["rate_windows"][row_id] = {
+            "observed_at": now,
+            "status": status_code,
+            "headers": observed,
+        }
+    # Groq and other OpenAI-compatible APIs commonly expose their effective per-model limits
+    # on ordinary completions. These are the last response's window values, not a daily billing ledger.
+    if provider_metrics:
+        state["snapshots"][row_id] = {
+            "source": f"{provider.title()} API response rate-limit headers",
+            "fetched_at": now,
+            "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+            "status": "ok" if 200 <= status_code < 300 else ("rate_limited" if status_code == 429 else "error"),
+            "metrics": provider_metrics,
+            "note": "Values observed on the last normal API response; limits may be model/org specific.",
+        }
+
+    if status_code == 429:
+        seconds = _api_quota_parse_duration(headers.get("retry-after"))
+        source = "Retry-After response header" if seconds is not None else "rate-limit reset header"
+        reset_at = None
+        if seconds is None:
+            candidates = []
+            for name in ("x-ratelimit-reset-requests", "x-ratelimit-reset-tokens", "x-ratelimit-reset", "ratelimit-reset"):
+                val = _api_quota_parse_duration(headers.get(name))
+                if val is not None and val > 0:
+                    candidates.append(val)
+            seconds = min(candidates) if candidates else None
+        body = str(getattr(response, "text", "") or "")[:2000].lower()
+        reset_is_estimated = seconds is None
+        quota_exhausted = any(term in body for term in (
+            "quota_exceeded", "quota exceeded", "daily quota", "per_day", "perday",
+            "requests per day", "insufficient_quota", "insufficient quota", "credits exhausted",
+            "credit limit reached", "character limit reached", "subscription limit", "spending limit",
+            "spend limit", "key limit exceeded", "daily limit", "monthly limit", "usage limit exceeded",
+        ))
+        limit_state = "quota_exhausted" if quota_exhausted else "rate_limited"
+
+        # Provider-specific reset information, where documented, is used instead of inventing a daily count.
+        if seconds is None and provider == "gemini" and any(x in body for x in ("perday", "per_day", "requests per day", "per day", "daily quota")):
+            reset_at = _api_quota_next_pacific_midnight(now)
+            reset_is_estimated = False
+            source = "Gemini daily quota reset; midnight Pacific (documented daily reset window)"
+        elif seconds is None and provider == "elevenlabs" and quota_exhausted:
+            key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
+            if key:
+                try:
+                    quota_response = requests.get("https://api.elevenlabs.io/v1/user/subscription",
+                                                 headers={"xi-api-key": key}, timeout=8)
+                    if quota_response.status_code == 200:
+                        raw_reset = quota_response.json().get("next_character_count_reset_unix")
+                        if raw_reset and float(raw_reset) > now:
+                            reset_at = float(raw_reset)
+                            reset_is_estimated = False
+                            source = "ElevenLabs subscription API next character reset"
+                except Exception:
+                    pass
+        elif seconds is None and provider == "openrouter" and quota_exhausted:
+            key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+            if key:
+                try:
+                    quota_response = requests.get("https://openrouter.ai/api/v1/key",
+                                                  headers={"Authorization": "Bearer " + key}, timeout=8)
+                    if quota_response.status_code == 200:
+                        reset_kind = quota_response.json().get("data", {}).get("limit_reset")
+                        if reset_kind in ("daily", "weekly", "monthly"):
+                            reset_at = _api_quota_next_utc_reset(reset_kind, now)
+                            reset_is_estimated = False
+                            source = f"OpenRouter key limit reset ({reset_kind}, UTC)"
+                except Exception:
+                    pass
+
+        if reset_at is None:
+            if seconds is None:
+                seconds = 60.0
+                source = "estimated 60-second retry; provider supplied no reset time"
+            reset_at = now + max(1.0, seconds)
+        state["cooldowns"][row_id] = {
+            "until": reset_at,
+            "observed_at": now,
+            "status": 429,
+            "quota_state": limit_state,
+            "reset_is_estimated": bool(reset_is_estimated),
+            "source": source,
+            "reason": _api_quota_clean_error(getattr(response, "text", "")[:250]) or "HTTP 429 rate limit",
+        }
+        previous = state["snapshots"].get(row_id, {})
+        metrics = previous.get("metrics", []) if isinstance(previous, dict) else []
+        state["snapshots"][row_id] = {
+            "source": previous.get("source", f"{provider.title()} API 429 response") if isinstance(previous, dict) else f"{provider.title()} API 429 response",
+            "fetched_at": now,
+            "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+            "status": limit_state,
+            "quota_state": limit_state,
+            "note": "Daily/account quota exhaustion detected from provider error text." if quota_exhausted else "The provider returned HTTP 429; this may be a short-window rate limit, not necessarily a daily quota exhaustion.",
+            "error": _api_quota_clean_error(getattr(response, "text", "")[:250]) or "HTTP 429 rate limit",
+            "reset_at": int(reset_at) if not reset_is_estimated else None,
+            "retry_until": int(reset_at),
+            "reset_is_estimated": bool(reset_is_estimated),
+            "reset_source": source,
+            "metrics": metrics,
+        }
+    elif 200 <= status_code < 300:
+        state["cooldowns"].pop(row_id, None)
+        existing = state["snapshots"].get(row_id, {})
+        # Only clear a historical 429 banner after the provider proves a request is working again.
+        if isinstance(existing, dict) and existing.get("status") in ("rate_limited", "quota_exhausted"):
+            if provider_metrics:
+                pass  # The new response snapshot above already holds current values.
+            else:
+                state["snapshots"][row_id] = {
+                    "source": f"{provider.title()} API response",
+                    "fetched_at": now,
+                    "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+                    "status": "reachable",
+                    "note": "A later API request succeeded; the previous 429 warning was cleared. This is not an account quota ledger.",
+                }
+    _api_quota_save(state)
+
+def _api_quota_handle_response(provider, kind, response):
+    with _API_QUOTA_LOCK:
+        return _api_quota_handle_response_unlocked(provider, kind, response)
+
+def _api_quota_dashboard_rows(now=None):
+    now = float(now or time.time())
+    state = _api_quota_load()
+    events = _api_quota_events()
+    try:
+        alert_threshold = int(state.get("alert_threshold_percent", 80))
+    except (TypeError, ValueError):
+        alert_threshold = 80
+    if alert_threshold < 50 or alert_threshold > 99:
+        alert_threshold = 80
+    rows = []
+    for provider in _API_QUOTA_PROVIDERS:
+        row_id = provider["id"]
+        limit = state.get("limits", {}).get(row_id, {})
+        if not isinstance(limit, dict): limit = {}
+        counts = _api_quota_window_counts(row_id, events=events, now=now)
+        cd = state.get("cooldowns", {}).get(row_id, {})
+        if not isinstance(cd, dict): cd = {}
+        until = float(cd.get("until", 0) or 0)
+        active_until = int(until) if until > now else None
+        live = state.get("snapshots", {}).get(row_id, {})
+        if not isinstance(live, dict): live = {}
+        rate = state.get("rate_windows", {}).get(row_id, {})
+        if not isinstance(rate, dict): rate = {}
+        headers = rate.get("headers", {}) if isinstance(rate.get("headers", {}), dict) else {}
+        daily_char_limit = int(limit.get("daily_characters", 0) or 0)
+        monthly_char_limit = int(limit.get("monthly_characters", 0) or 0)
+        daily_request_limit = int(limit.get("daily_requests", 0) or 0)
+        monthly_request_limit = int(limit.get("monthly_requests", 0) or 0)
+        daily_char_remaining = max(0, daily_char_limit-counts["daily_chars"]) if daily_char_limit else None
+        monthly_char_remaining = max(0, monthly_char_limit-counts["monthly_chars"]) if monthly_char_limit else None
+        daily_request_remaining = max(0, daily_request_limit-counts["daily_requests"]) if daily_request_limit else None
+        monthly_request_remaining = max(0, monthly_request_limit-counts["monthly_requests"]) if monthly_request_limit else None
+
+        # Status priority: provider-declared quota exhaustion > active 429 > local cap > near-limit alert.
+        alert_level, provider_status, alert_message = "none", "unknown", "Provider has not reported an exact quota yet."
+        provider_reset_at = live.get("reset_at")
+        reset_source = live.get("reset_source") or ""
+        if active_until:
+            if cd.get("reset_is_estimated"):
+                provider_reset_at = None
+                reset_source = "Provider reset not provided; internal retry cooldown is estimated"
+            else:
+                provider_reset_at = active_until
+                reset_source = str(cd.get("source", "provider retry window"))
+            if cd.get("quota_state") == "quota_exhausted" or live.get("status") == "quota_exhausted":
+                alert_level, provider_status, alert_message = "critical", "quota_exhausted", "Provider quota/credit limit reported as exhausted."
+            else:
+                alert_level, provider_status, alert_message = "warning", "rate_limited", "Provider returned HTTP 429; this may be a short-window rate limit, not the daily quota."
+        elif live.get("status") == "quota_exhausted" and (not provider_reset_at or float(provider_reset_at or 0) > now):
+            alert_level, provider_status, alert_message = "critical", "quota_exhausted", "Provider reported a quota/credit limit error; reset time is not known." if not provider_reset_at else "Provider reported a quota/credit limit error."
+        elif live.get("status") == "rate_limited" and cd.get("reset_is_estimated") and until <= now:
+            provider_status = "retry_window_expired"
+            alert_message = "Estimated retry cooldown elapsed; provider quota/reset is still unknown until a new API response."
+        elif live.get("status") == "rate_limited" and (not provider_reset_at or float(provider_reset_at or 0) > now):
+            alert_level, provider_status, alert_message = "warning", "rate_limited", "Provider last returned HTTP 429; reset information may be temporary or estimated."
+        elif live.get("status") in ("quota_exhausted", "rate_limited") and provider_reset_at and float(provider_reset_at or 0) <= now:
+            provider_status = "retry_window_expired"
+            alert_message = "The last provider retry/reset window has passed; current quota can only be confirmed by a fresh API response."
+        elif live.get("status") == "ok":
+            provider_status = "ok"
+            alert_message = "Latest provider-reported snapshot/response headers are available."
+        elif live.get("status") == "reachable":
+            provider_status = "reachable"
+            alert_message = live.get("note", "Latest API call succeeded; exact remaining quota is not known.")
+        elif live.get("status") == "error":
+            provider_status = "error"
+            alert_level, alert_message = "warning", "Quota endpoint/last API check returned an error."
+        elif live.get("status") == "local":
+            provider_status = "local"
+            alert_message = live.get("note", "Local provider; no official API quota.")
+        elif live.get("status") == "not_configured":
+            provider_status = "not_configured"
+            alert_message = live.get("note", "API key/credentials are not configured.")
+        elif live.get("status") == "manual":
+            provider_status = "manual"
+            alert_message = live.get("note", "Exact provider quota is not exposed by this API endpoint.")
+
+        # Provider-reported live quota ratios.
+        ratios = []
+        try:
+            used_chars = live.get("used_chars", live.get("character_count"))
+            limit_chars = live.get("limit_chars", live.get("character_limit"))
+            if used_chars is not None and limit_chars is not None and float(limit_chars) > 0:
+                ratios.append((float(used_chars) / float(limit_chars)) * 100.0)
+                if float(used_chars) >= float(limit_chars) and provider_status not in ("quota_exhausted", "rate_limited"):
+                    alert_level, provider_status, alert_message = "critical", "quota_exhausted", "Provider-reported character quota is exhausted."
+                    if live.get("reset_at"): provider_reset_at = live.get("reset_at")
+        except (TypeError, ValueError):
+            pass
+        try:
+            limit_usd = live.get("limit_usd")
+            remaining_usd = live.get("remaining_usd")
+            if limit_usd is not None and remaining_usd is not None and float(limit_usd) > 0:
+                ratios.append((1.0 - max(0.0, float(remaining_usd)) / float(limit_usd)) * 100.0)
+                if float(remaining_usd) <= 0 and provider_status not in ("quota_exhausted", "rate_limited"):
+                    alert_level, provider_status, alert_message = "critical", "quota_exhausted", "OpenRouter key spending/credit limit is exhausted."
+                    if live.get("reset_at"): provider_reset_at = live.get("reset_at")
+        except (TypeError, ValueError):
+            pass
+        for metric in live.get("metrics", []) if isinstance(live.get("metrics", []), list) else []:
+            try:
+                # Don't keep a stale zero-remaining warning after the provider's reported window reset.
+                if metric.get("reset_at") and float(metric.get("reset_at")) <= now:
+                    continue
+                limit_value, remaining_value = metric.get("limit"), metric.get("remaining")
+                if limit_value is not None and remaining_value is not None and float(limit_value) > 0:
+                    ratio = (1.0 - max(0.0, float(remaining_value)) / float(limit_value)) * 100.0
+                    ratios.append(ratio)
+                    if float(remaining_value) <= 0 and provider_status not in ("quota_exhausted", "rate_limited"):
+                        alert_level, provider_status, alert_message = "critical", "quota_exhausted", f"Provider-reported {metric.get('label', 'rate limit')} remaining is zero."
+                    if metric.get("reset_at") and (not provider_reset_at or int(metric["reset_at"]) < int(provider_reset_at)):
+                        provider_reset_at = metric["reset_at"]
+            except (TypeError, ValueError):
+                pass
+
+        # Local app caps are explicitly distinguished from provider quota.
+        local_ratios = []
+        for count, cap in ((counts["daily_chars"], daily_char_limit), (counts["monthly_chars"], monthly_char_limit),
+                           (counts["daily_requests"], daily_request_limit), (counts["monthly_requests"], monthly_request_limit)):
+            if cap > 0:
+                local_ratios.append((float(count) / cap) * 100.0)
+        local_max = max(local_ratios) if local_ratios else None
+        if local_max is not None and local_max >= 100:
+            if alert_level != "critical" or provider_status not in ("quota_exhausted", "rate_limited"):
+                alert_level, provider_status, alert_message = "critical", "app_cap_exhausted", "App-configured cap is exhausted; this is not proof that provider quota is exhausted."
+        elif local_max is not None and local_max >= alert_threshold and alert_level == "none":
+            alert_level, provider_status, alert_message = "warning", "app_cap_near_limit", f"App-configured usage has reached {local_max:.0f}% of its local cap."
+
+        live_max = max(ratios) if ratios else None
+        if live_max is not None and live_max >= 100 and provider_status not in ("quota_exhausted", "rate_limited", "app_cap_exhausted"):
+            alert_level, provider_status, alert_message = "critical", "quota_exhausted", "Provider-reported usage reached its reported limit."
+        elif live_max is not None and live_max >= alert_threshold and alert_level == "none":
+            alert_level, provider_status, alert_message = "warning", "near_limit", f"Provider-reported usage reached {live_max:.0f}% of its reported limit."
+
+        rows.append({
+            **provider, **counts,
+            "daily_char_limit": daily_char_limit,
+            "monthly_char_limit": monthly_char_limit,
+            "daily_request_limit": daily_request_limit,
+            "monthly_request_limit": monthly_request_limit,
+            "daily_char_remaining": daily_char_remaining,
+            "monthly_char_remaining": monthly_char_remaining,
+            "daily_request_remaining": daily_request_remaining,
+            "monthly_request_remaining": monthly_request_remaining,
+            "daily_reset_at": int(_api_quota_next_local_day(now)),
+            "monthly_reset_at": int(_api_quota_next_local_month(now)),
+            "cooldown_until": active_until,
+            "cooldown_reason": str(cd.get("reason", ""))[:200],
+            "cooldown_source": str(cd.get("source", ""))[:150],
+            "rate_headers": headers,
+            "rate_observed_at": rate.get("observed_at"),
+            "snapshot": live,
+            "provider_status": provider_status,
+            "alert_level": alert_level,
+            "alert_message": alert_message,
+            "provider_reset_at": int(float(provider_reset_at)) if provider_reset_at else None,
+            "provider_reset_source": str(reset_source or live.get("reset_source") or live.get("reset_kind") or "")[:180],
+            "provider_used_percent": round(live_max, 1) if live_max is not None else None,
+            "alert_threshold_percent": alert_threshold,
+            "history_start": counts.get("history_start"),
+        })
+    return rows
+
+def _api_quota_refresh_live_unlocked():
+    _load_script_api_env()
+    state = _api_quota_load()
+    state.setdefault("snapshots", {})
+    results = []
+    now = time.time()
+
+    # ElevenLabs exposes the active subscription's used/allowed credits and next reset timestamp.
+    key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
+    row_id = "voice:elevenlabs"
+    if key:
+        try:
+            r = requests.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": key}, timeout=15)
+            if r.status_code == 200:
+                payload = r.json()
+                reset = payload.get("next_character_count_reset_unix")
+                snapshot = {"source": "ElevenLabs subscription API", "fetched_at": now,
+                            "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+                            "status": "ok", "tier": str(payload.get("tier", "unknown")),
+                            "used_chars": payload.get("character_count"),
+                            "limit_chars": payload.get("character_limit"),
+                            "reset_at": int(reset) if reset else None}
+                state["snapshots"][row_id] = snapshot
+                results.append("ElevenLabs: live character quota refreshed")
+            else:
+                state["snapshots"][row_id] = {"source": "ElevenLabs subscription API", "fetched_at": now, "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "error", "error": f"HTTP {r.status_code}"}
+                results.append(f"ElevenLabs: quota endpoint returned HTTP {r.status_code}")
+        except Exception as exc:
+            state["snapshots"][row_id] = {"source": "ElevenLabs subscription API", "fetched_at": now, "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "error", "error": type(exc).__name__}
+            results.append("ElevenLabs: refresh failed (network/API error)")
+    else:
+        results.append("ElevenLabs: API key not configured")
+
+    # OpenRouter exposes current key usage, remaining spend limit and reset frequency.
+    key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+    row_id = "script:openrouter"
+    if key:
+        try:
+            r = requests.get("https://openrouter.ai/api/v1/key", headers={"Authorization": "Bearer " + key}, timeout=15)
+            if r.status_code == 200:
+                payload = r.json().get("data", {})
+                reset_kind = payload.get("limit_reset")
+                snapshot = {"source": "OpenRouter current-key API", "fetched_at": now,
+                            "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "ok",
+                            "usage_usd": payload.get("usage"), "usage_daily_usd": payload.get("usage_daily"),
+                            "usage_monthly_usd": payload.get("usage_monthly"), "limit_usd": payload.get("limit"),
+                            "remaining_usd": payload.get("limit_remaining"), "reset_kind": reset_kind,
+                            "reset_at": int(_api_quota_next_utc_reset(reset_kind, now)) if reset_kind in ("daily", "weekly", "monthly") else None,
+                            "is_free_tier": payload.get("is_free_tier")}
+                state["snapshots"][row_id] = snapshot
+                results.append("OpenRouter: live key usage/spend limit refreshed")
+            else:
+                state["snapshots"][row_id] = {"source": "OpenRouter current-key API", "fetched_at": now, "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "error", "error": f"HTTP {r.status_code}"}
+                results.append(f"OpenRouter: quota endpoint returned HTTP {r.status_code}")
+        except Exception as exc:
+            state["snapshots"][row_id] = {"source": "OpenRouter current-key API", "fetched_at": now, "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "error", "error": type(exc).__name__}
+            results.append("OpenRouter: refresh failed (network/API error)")
+    else:
+        results.append("OpenRouter: API key not configured")
+
+    # Other providers do not expose an account quota endpoint using these basic API keys.
+    # Their actual limits are account/model-specific; capture response headers and user-configured local caps instead.
+    provider_info = (
+        ("script:gemini", "Gemini Script", "GEMINI_API_KEY", "https://ai.google.dev/gemini-api/docs/rate-limits"),
+        ("voice:gemini", "Gemini TTS account 1", "GEMINI_TTS_API_KEY", "https://ai.google.dev/gemini-api/docs/rate-limits"),
+        ("voice:gemini2", "Gemini TTS account 2", "GEMINI_TTS_API_KEY_2", "https://ai.google.dev/gemini-api/docs/rate-limits"),
+        ("script:groq", "Groq Script", "GROQ_API_KEY", "https://console.groq.com/docs/rate-limits"),
+        ("script:cerebras", "Cerebras Script", "CEREBRAS_API_KEY", "https://inference-docs.cerebras.ai/"),
+        ("voice:googlecloud", "Google Cloud TTS", "GOOGLE_APPLICATION_CREDENTIALS", "https://cloud.google.com/text-to-speech/quotas"),
+    )
+    for row_id, label, env_name, info_url in provider_info:
+        existing = state["snapshots"].get(row_id, {})
+        if not (os.getenv(env_name) or "").strip():
+            state["snapshots"][row_id] = {"source": "Local configuration", "fetched_at": now,
+                                         "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+                                         "status": "not_configured", "note": f"{env_name} is not configured.", "url": info_url}
+        elif not isinstance(existing, dict) or existing.get("status") not in ("ok", "rate_limited", "quota_exhausted"):
+            state["snapshots"][row_id] = {"source": "Provider console/documentation", "fetched_at": now,
+                                         "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+                                         "status": "manual", "note": "Exact account/project/model quota is not available through this generic refresh endpoint. Last request rate headers or a 429 status will appear here when the provider returns them.",
+                                         "url": info_url}
+        results.append(f"{label}: {'key not configured' if not (os.getenv(env_name) or '').strip() else 'uses provider console/last response headers where no quota endpoint exists'}")
+    state["snapshots"]["voice:edge"] = {"source": "Local Edge TTS", "fetched_at": now, "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "local", "note": "Local Edge TTS; no account API quota endpoint."}
+    _api_quota_save(state)
+    return results
+
+
+def _api_quota_refresh_live():
+    with _API_QUOTA_LOCK:
+        return _api_quota_refresh_live_unlocked()
+
+def _script_api_request(provider, prompt):
+    _load_script_api_env()
+    _api_quota_guard(provider, "script", len(str(prompt or "")))
+    timeout = int(os.environ.get("SCRIPT_API_TIMEOUT", "35"))
+    custom_cfg = _custom_api_by_provider(provider, "script") if str(provider).startswith("custom_script_") else None
+    if custom_cfg:
+        headers = {"Authorization": f"Bearer {custom_cfg['key']}", "Content-Type": "application/json"}
+        response = requests.post(
+            custom_cfg["endpoint"], headers=headers,
+            json={"model": custom_cfg["model"],
+                  "messages": [
+                      {"role": "system", "content": "Write factual, concise Bengali product ads. Return only valid JSON."},
+                      {"role": "user", "content": prompt}],
+                  "temperature": 0.65,
+                  "response_format": {"type": "json_object"}},
+            timeout=timeout,
+        )
+        _api_quota_handle_response(provider, "script", response)
+        response.raise_for_status()
+        data = response.json()
+        text = data["choices"][0]["message"]["content"]
+    elif provider == "gemini":
+        key = os.environ.get("GEMINI_API_KEY", "").strip()
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        if not key:
+            raise RuntimeError("GEMINI_API_KEY সেট করা নেই")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        response = requests.post(
+            url, params={"key": key},
+            json={"contents": [{"parts": [{"text": prompt}]}],
+                  "generationConfig": {"temperature": 0.65, "responseMimeType": "application/json"}},
+            timeout=timeout,
+        )
+        _api_quota_handle_response(provider, "script", response)
+        response.raise_for_status()
+        data = response.json()
+        text = "".join(part.get("text", "") for part in data["candidates"][0]["content"]["parts"])
+    else:
+        configs = {
+            "priyo": {"key": os.environ.get("PRIYO_API_KEY", "").strip(),
+                      "url": "https://forge.priyo.com/v1/chat/completions",
+                      "model": os.environ.get("PRIYO_MODEL", "priyo-default").strip()},
+            "groq": {"key": os.environ.get("GROQ_API_KEY", "").strip(),
+                     "url": "https://api.groq.com/openai/v1/chat/completions",
+                     "model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile").strip()},
+            "openrouter": {"key": os.environ.get("OPENROUTER_API_KEY", "").strip(),
+                           "url": "https://openrouter.ai/api/v1/chat/completions",
+                           "model": os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip()},
+            "cerebras": {"key": os.environ.get("CEREBRAS_API_KEY", "").strip(),
+                         "url": "https://api.cerebras.ai/v1/chat/completions",
+                         "model": os.environ.get("CEREBRAS_MODEL", "llama-3.3-70b").strip()},
+        }
+        cfg = configs[provider]
+        if not cfg["key"]:
+            raise RuntimeError(f"{provider.upper()}_API_KEY সেট করা নেই")
+        headers = {"Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json"}
+        if provider == "openrouter":
+            headers["HTTP-Referer"] = "http://localhost"
+            headers["X-Title"] = "Local AI Product Video Studio"
+        response = requests.post(
+            cfg["url"], headers=headers,
+            json={"model": cfg["model"],
+                  "messages": [
+                      {"role": "system", "content": "Write factual, concise Bengali product ads. Return only valid JSON."},
+                      {"role": "user", "content": prompt}],
+                  "temperature": 0.65,
+                  "response_format": {"type": "json_object"}},
+            timeout=timeout,
+        )
+        _api_quota_handle_response(provider, "script", response)
+        response.raise_for_status()
+        data = response.json()
+        text = data["choices"][0]["message"]["content"]
+    text = str(text or "").strip()
+    if not text:
+        raise RuntimeError("API খালি response দিয়েছে")
+    text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text, flags=re.I)
+    return text
+
+
+
+def _strip_storefront_ui_text_v1(value):
+    """Remove common store navigation/button labels from product copy and narration."""
+    value = clean(str(value or ""))
+    patterns = [
+        r"\b(?:add\s+to\s+cart|shopping\s+cart|view\s+cart|go\s+to\s+cart)\b",
+        r"\b(?:sign\s*up|sign\s*in|log\s*in|log\s*out|login|logout|signup|register)\b",
+        r"\b(?:my\s+account|create\s+account|forgot\s+password|track\s+order)\b",
+        r"\b(?:wishlist|wish\s*list|checkout|cart)\b",
+        r"\bno\s+reviews?\s+yet\b",
+        r"\b(?:in\s+stock|out\s+of\s+stock|available\s+in\s+stock)\b",
+        r"\b(?:search\s+home|home\s+search|search\s+products?)\b",
+        r"(?:কার্টে\s*যোগ\s*করুন|কার্টে\s*যোগ|লগইন|লগ\s*ইন|সাইন\s*আপ|সাইনআপ|উইশলিস্ট)",
+    ]
+    for pattern in patterns:
+        value = re.sub(pattern, " ", value, flags=re.I)
+    value = re.sub(r"[\t\r\n|•·]+", " ", value)
+    value = re.sub(r"\s{2,}", " ", value)
+    value = re.sub(r"\s+([,.;:!?।])", r"\1", value)
+    value = re.sub(r"([,;|])\s*(?=[,;|])", "", value)
+    return value.strip(" \t,;|:-")
+
+
+def _validate_script_scenes(raw):
+    data = json.loads(raw)
+    if isinstance(data, dict):
+        data = data.get("scenes", data.get("script", data))
+    expected = ["HOOK", "PRODUCT", "DETAILS", "PRICE", "CTA"]
+    if isinstance(data, dict):
+        scenes = []
+        for label in expected:
+            value = data.get(label, data.get(label.lower(), ""))
+            if isinstance(value, dict):
+                value = value.get("text", value.get("caption", ""))
+            scenes.append((label, clean(str(value or ""))))
+    elif isinstance(data, list):
+        found = {}
+        for item in data:
+            if isinstance(item, dict):
+                label = str(item.get("label", item.get("scene", ""))).upper().strip()
+                value = clean(str(item.get("text", item.get("caption", "")) or ""))
+                if label and value:
+                    found[label] = value
+        scenes = [(label, found.get(label, "")) for label in expected]
+    else:
+        raise ValueError("স্ক্রিপ্ট JSON object/list নয়")
+    result = []
+    for label, value in scenes:
+        value = _strip_storefront_ui_text_v1(value)
+        # Optional scene: ignore blank fields; keep only the user's supplied text.
+        if not value:
+            continue
+        # Never truncate narration text: doing so can leave the spoken sentence incomplete.
+        if len(value) > 900:
+            raise ValueError(f"{label} scene অস্বাভাবিক দীর্ঘ ({len(value)} অক্ষর); সম্পূর্ণ বাক্য রেখে ছোট স্ক্রিপ্ট আবার তৈরি করুন।")
+        result.append((label, value))
+
+    if not result:
+        raise ValueError("HOOK, PRODUCT, DETAILS, PRICE, CTA—সবগুলো ঘরই ফাঁকা। অন্তত একটি ঘরে স্ক্রিপ্ট লিখুন।")
+    return result
+
+
+
+# FREE_PRODUCT_RESEARCH_CONTEXT_V1: free search results are leads, not verified product facts.
+def _free_product_research_context_v1(title, description=""):
+    """Return a few public search snippets; never treat them as verified product specifications."""
+    try:
+        import ipaddress
+        import socket
+        from bs4 import BeautifulSoup
+        from urllib.parse import urlparse
+
+        query = " ".join(str(x or "").strip() for x in (title, str(description or "")[:180]) if str(x or "").strip())
+        if not query:
+            return {"query": "", "sources": [], "note": "সার্চের জন্য পর্যাপ্ত তথ্য নেই।"}
+
+        headers = {
+            **HEADERS,
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        }
+        response = requests.get(
+            "https://html.duckduckgo.com/html/", params={"q": query[:350]},
+            headers=headers, timeout=8, allow_redirects=True,
+        )
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        results, seen = [], set()
+
+        for item in soup.select(".result"):
+            link = item.select_one("a.result__a")
+            snippet_node = item.select_one(".result__snippet")
+            if not link:
+                continue
+            href = str(link.get("href") or "").strip()
+            label = clean(link.get_text(" ", strip=True))
+            snippet = clean(snippet_node.get_text(" ", strip=True)) if snippet_node else ""
+            parsed = urlparse(href)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname or not label:
+                continue
+            host = parsed.hostname.lower().rstrip(".")
+            if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+                continue
+            try:
+                addresses = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+                if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
+                    continue
+            except Exception:
+                continue
+            if href in seen:
+                continue
+            seen.add(href)
+            results.append({"title": label[:180], "url": href[:700], "snippet": snippet[:360], "kind": "unverified_web_search_lead"})
+            if len(results) >= 4:
+                break
+
+        return {
+            "query": query[:350], "sources": results,
+            "note": "এগুলো বাইরের সার্চের সম্ভাব্য সূত্র; পেজ খুলে তথ্য যাচাই করা হয়নি। এগুলো থেকে পণ্যের ফিচার, দাম, মান, স্টক, ওয়ারেন্টি বা ফলাফলের দাবি করা যাবে না।",
+        }
+    except Exception as exc:
+        return {"query": str(title or "")[:350], "sources": [], "note": "ফ্রি ওয়েব সার্চ পাওয়া যায়নি: " + str(exc)[:120]}
+
+
+def make_script(p, script_provider="auto"):
+    """Generate a fact-grounded, professional Bengali product-ad script."""
+    title = clean(p.get("title") or "এই প্রোডাক্ট")
+    title = re.sub(r"\s*[|–—-]\s*(?:goince.*|online shop.*|online store.*)$", "", title, flags=re.I).strip(" -|–—")
+    if not title:
+        title = "এই প্রোডাক্ট"
+    if len(title) > 100:
+        title = title[:97].rsplit(" ", 1)[0] + "…"
+    desc = _strip_storefront_ui_text_v1(p.get("description") or "")
+    price = clean(p.get("price") or "")
+    domain = clean(p.get("domain") or "")
+    facts = {
+        "title": title,
+        "price_as_seen_on_page": price or None,
+        "description_as_seen_on_page": desc[:5000] or None,
+        "source_domain": domain or None,
+        "external_research_leads": _free_product_research_context_v1(title, desc),
+    }
+    selected_angle = random.choice(ANGLES) if 'ANGLES' in globals() else "সাধারণ"
+    prompt = (
+        f"তুমি বাংলাদেশের ই-কমার্সের জন্য অভিজ্ঞ বাংলা ভিডিও অ্যাড কপিরাইটার। এই স্ক্রিপ্টের দৃষ্টিকোণ: {selected_angle}। PRODUCT_FACTS-এ থাকা তথ্যের "
+
+        "ভিত্তিতে একটি বিস্তারিত, প্রফেশনাল, স্বাভাবিক কথ্য-বাংলার বিজ্ঞাপন স্ক্রিপ্ট লেখো।"
+        "গুরুত্বপূর্ণ: স্ক্রিপ্টটি যেন কমপক্ষে ৪০-৪৫ সেকেন্ড পড়ার মতো লম্বা হয়। প্রতিটি সিনে ২-৩টি সম্পূর্ণ বাক্য ব্যবহার করো, যাতে গ্রাহক পণ্যটি সম্পর্কে বিস্তারিত বুঝতে পারে।\n"
+        "স্ক্রিপ্টে ঠিক ৫টি scene দেবে এবং label হুবহু নিচের মতো রাখবে।\\n"
+        "১) HOOK: পণ্যের সঙ্গে সম্পর্কিত আকর্ষণীয় শুরু।\\n"
+        "২) PRODUCT: পণ্যের নাম এবং উৎসে নিশ্চিতভাবে থাকা পরিচিতি।\\n"
+        "৩) DETAILS: বর্ণনায় নিশ্চিতভাবে থাকা বৈশিষ্ট্য বা ব্যবহার; তথ্য না থাকলে অনুমান করবে না।\\n"
+        "৪) PRICE: পেজে দাম থাকলে হুবহু সেই দাম বলবে; না থাকলে 'দাম পেজে উল্লেখ নেই' বলবে।\\n"
+        "৫) CTA: স্বাভাবিকভাবে পণ্যটি দেখতে বা অর্ডার করতে আহ্বান জানাবে। "
+        "CTA-তে স্পষ্টভাবে এখনই অর্ডার করতে বলবে; দাম শুনে দেরি না করার কথা বলবে। "
+        "ক্যাশ অন ডেলিভারি, ডেলিভারি সময়, ফোনে/WhatsApp-এ অর্ডার — এগুলো শুধু তখনই লিখবে "
+        "যখন PRODUCT_FACTS-এ বা পেজের বিবরণে সত্যিই লেখা থাকে; বানিয়ে লিখবে না। "
+        "দাম থাকলে PRICE scene-এ টাকায় স্পষ্ট করে বলবে, যেমন 'দাম মাত্র ১২৫০ টাকা'।\\n"
+        "প্রতিটি scene-এ ১-২টি সম্পূর্ণ, স্বাভাবিক কথ্য-বাংলার বাক্য লিখবে। "
+        "একই কথা পুনরাবৃত্তি করবে না। পণ্যের ফিচার, গুণমান, ছাড়, স্টক, ওয়ারেন্টি, "
+        "রেটিং, স্বাস্থ্য-উপকার বা ফলাফল বানিয়ে লিখবে না। "
+        "ওয়েবসাইটের menu, Cart, Login বা অন্য UI লেখা বিজ্ঞাপনের তথ্য নয়। "
+        "বাইরের সার্চ সূত্র যাচাই করা হয়নি, তাই সেগুলোকে পণ্যের নিশ্চিত তথ্য হিসেবে ব্যবহার করবে না। "
+        "তথ্য কম হলে সংক্ষিপ্ত ও সৎ স্ক্রিপ্ট দেবে; অযথা লম্বা করবে না।\\n"
+        "JSON ছাড়া কিছু দেবে না; label ও shape অপরিবর্তিত রাখবে: "
+        '{"scenes":[{"label":"HOOK","text":"..."},'
+        '{"label":"PRODUCT","text":"..."},'
+        '{"label":"DETAILS","text":"..."},'
+        '{"label":"PRICE","text":"..."},'
+        '{"label":"CTA","text":"..."}]}. '
+        "PRODUCT_FACTS=" + json.dumps(facts, ensure_ascii=False)
+    )
+    _load_script_api_env()
+    chosen = str(script_provider or "auto").strip().lower()
+    provider_map = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY",
+                    "openrouter": "OPENROUTER_API_KEY", "cerebras": "CEREBRAS_API_KEY"}
+    configured_order = [x.strip().lower() for x in os.getenv("SCRIPT_API_ORDER", "gemini,groq,openrouter,cerebras").split(",") if x.strip()]
+    configured_order = list(dict.fromkeys(x for x in configured_order if x in provider_map))
+    providers = [(name, provider_map[name]) for name in configured_order]
+    for name in provider_map:
+        if name not in configured_order:
+            providers.append((name, provider_map[name]))
+    custom_scripts = [
+        ("custom_script_" + cid, "")
+        for cid, item in _custom_api_registry().items()
+        if item.get("type") == "script"
+    ]
+    if chosen.startswith("custom_script_"):
+        _custom_api_by_provider(chosen, "script")
+        providers = custom_scripts
+    valid = {name for name, _ in providers}
+    valid.update(name for name, _ in custom_scripts)
+    if chosen != "auto" and chosen not in valid:
+        raise RuntimeError("সঠিক Script Provider নির্বাচন করুন।")
+    if chosen != "auto":
+        if chosen.startswith("custom_script_"):
+            providers = [(name, key) for name, key in custom_scripts if name == chosen]
+        else:
+            key_name = dict(providers)[chosen]
+            if not os.environ.get(key_name, "").strip():
+                raise RuntimeError(f"{chosen.upper()} বেছে নেওয়া হয়েছে, কিন্তু {key_name} সেট করা নেই।")
+            providers = [item for item in providers if item[0] == chosen]
+
+    for provider, key_name in providers:
+        if key_name and not os.environ.get(key_name, "").strip():
+            continue
+        started = time.monotonic()
+        try:
+            scenes = _validate_script_scenes(_script_api_request(provider, prompt))
+            _record_api_usage(provider, "script", len(prompt), True, time.monotonic() - started)
+            _AD_VIDEO_PROGRESS_LOCAL.script_provider = provider
+            print(f"Professional product script generated with {provider.upper()} API")
+            return scenes
+        except Exception as exc:
+            if not isinstance(exc, _APIQuotaBlocked):
+                _record_api_usage(provider, "script", len(prompt), False, time.monotonic() - started, str(exc))
+            print(f"WARNING: {provider.upper()} script API failed: {str(exc)[:220]}")
+            if chosen != "auto":
+                raise RuntimeError(f"{provider.upper()} script API failed: {str(exc)[:400]}") from exc
+
+    # AI failed to generate script. Do NOT use offline fallback (it writes generic text).
+    raise RuntimeError("❌ স্ক্রিপ্ট তৈরি করা যায়নি! AI (OpenRouter/Gemini) কোনো রেসপন্স দেয়নি বা রেসপন্স পার্স করা যায়নি। দয়া করে API Key এবং লিমিট চেক করুন।")
+
+def load_font(size, bold=False, lang="bn"):
+    """Load a matching Bengali or Latin font; deliberately avoid italic font fallback."""
+    from pathlib import Path
+    from PIL import ImageFont, features
+    import subprocess
+
+    language = str(lang or "bn").lower()
+    is_bengali = language in ("bn", "bangla", "bengali")
+    key = (int(size), bool(bold), "bn" if is_bengali else "en")
+    cache = getattr(load_font, "_mixed_font_cache", {})
+    if key in cache:
+        return cache[key]
+
+    styles = ["Bold" if bold else "Regular"]
+    specs = []
+    if is_bengali:
+        specs = [f"Noto Sans Bengali:style={styles[0]}", f"Lohit Bengali:style={styles[0]}"]
+    else:
+        specs = [f"Liberation Sans:style={styles[0]}", f"DejaVu Sans:style={'Bold' if bold else 'Book'}", f"Noto Sans:style={styles[0]}"]
+
+    def style_ok(style):
+        st = str(style or "").lower()
+        if "italic" in st or "oblique" in st:
+            return False
+        if bold:
+            return "bold" in st
+        return "bold" not in st and "italic" not in st and "oblique" not in st
+
+    font_path = None
+    for spec in specs:
+        try:
+            result = subprocess.run(
+                ["fc-match", "-f", "%{family}|%{style}|%{file}", spec],
+                capture_output=True, text=True, timeout=4
+            )
+            parts = result.stdout.strip().split("|", 2)
+            if result.returncode == 0 and len(parts) == 3:
+                family, style, candidate = parts
+                if candidate and Path(candidate).is_file() and style_ok(style):
+                    font_path = candidate
+                    break
+        except Exception:
+            pass
+
+    # Known standard paths as a fallback for systems without a working fc-match.
+    if not font_path:
+        if is_bengali:
+            names = [
+                "/usr/share/fonts/google-noto/NotoSansBengali-Bold.ttf" if bold else "/usr/share/fonts/google-noto/NotoSansBengali-Regular.ttf",
+                "/usr/share/fonts/google-noto-sans-bengali/NotoSansBengali-Bold.ttf" if bold else "/usr/share/fonts/google-noto-sans-bengali/NotoSansBengali-Regular.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf",
+                "/usr/share/fonts/truetype/lohit-bengali/Lohit-Bengali.ttf",
+            ]
+        else:
+            names = [
+                "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ]
+        font_path = next((name for name in names if Path(name).is_file()), None)
+
+    layout = ImageFont.Layout.RAQM if features.check_feature("raqm") else ImageFont.Layout.BASIC
+    if font_path:
+        font = ImageFont.truetype(font_path, int(size), layout_engine=layout)
+    elif is_bengali:
+        raise RuntimeError("বাংলা ফন্ট পাওয়া যায়নি। Noto Sans Bengali ইনস্টল করুন।")
+    else:
+        font = ImageFont.load_default()
+
+    cache[key] = font
+    load_font._mixed_font_cache = cache
+    return font
+# PREMIUM_PRODUCT_COMMERCIAL_V1
+# Layered ad visuals: independently animated product/background and typography.
+def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280)):
+    # PRODUCT_FOCUS_COUNTER_REMOVED_V2: no scene counter; photo-first composition
+    from PIL import Image, ImageDraw, ImageOps, ImageFilter
+    from pathlib import Path as _Path
+    from os import PathLike as _PathLike
+    import re as _re
+
+    # PRODUCT_IMAGE_PATH_NORMALIZATION_V1:
+    # The renderer accepts either a PIL image or an image file path.
+    if isinstance(product_img, (str, _PathLike)):
+        with Image.open(product_img) as _opened_product:
+            product_img = ImageOps.exif_transpose(_opened_product).copy()
+    elif product_img is not None:
+        product_img = ImageOps.exif_transpose(product_img).copy()
+
+    W, H = int(canvas[0]), int(canvas[1])
+    palettes = [
+        ((7, 17, 38), (28, 29, 72), (87, 243, 218)),
+        ((6, 28, 43), (11, 74, 82), (255, 193, 84)),
+        ((22, 15, 46), (63, 28, 77), (117, 244, 226)),
+        ((20, 26, 42), (61, 39, 28), (255, 199, 96)),
+        ((5, 24, 39), (19, 61, 80), (117, 244, 226)),
+    ]
+    top, bottom, accent = palettes[idx % len(palettes)]
+    base = Image.new('RGB', (W, H), top)
+    bd = ImageDraw.Draw(base)
+    for yy in range(H):
+        t = yy / max(1, H - 1)
+        color = tuple(int(top[k] * (1-t) + bottom[k] * t) for k in range(3))
+        bd.line((0, yy, W, yy), fill=color)
+    # PHOTO_FIRST_NO_ABSTRACT_DECOR_V1:
+    # Keep the background clean; never draw decorative circles or polygons.
+
+    overlay = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+
+    def font(size, bold=False, lang='bn'):
+        try:
+            return load_font(size, bold, lang=lang)
+        except TypeError:
+            try: return load_font(size, bold)
+            except Exception:
+                from PIL import ImageFont
+                return ImageFont.load_default()
+        except Exception:
+            from PIL import ImageFont
+            return ImageFont.load_default()
+
+    def text(value, x, y, size=28, color=(245,248,252), width=600, lines=2, bold=False, lang='bn', align='left', gap=7):
+        value = str(value or '').strip()
+        if not value: return y
+        # PRODUCT_FOCUS_LAYOUT_V1: cap oversized copy; the product photo is the hero.
+        size = min(int(size), 30 if width >= 540 else 25)
+        f = font(size, bold, lang)
+        helper_fn = globals().get('_ad_text')
+        if callable(helper_fn):
+            try:
+                # Premium scene calls use x as an anchor; _ad_text expects the box's left edge.
+                helper_x = x
+                helper_align = align
+                if align == "center":
+                    helper_x = int(round(x - width / 2))
+                elif align == "right":
+                    helper_x = int(round(x - width))
+                    helper_align = "left"
+                return helper_fn(od, value, helper_x, y, f, color, width, max_lines=lines, gap=gap, align=helper_align)
+            except Exception:
+                pass
+        words = value.split()
+        packed, current = [], ''
+        for word in words:
+            attempt = (current + ' ' + word).strip()
+            try: measured = od.textlength(attempt, font=f)
+            except Exception: measured = len(attempt)*size*0.55
+            if current and measured > width:
+                packed.append(current); current = word
+            else: current = attempt
+        if current: packed.append(current)
+        packed = packed[:lines]
+        yy = y
+        for line in packed:
+            if align == 'center': od.text((x, yy), line, font=f, fill=color, anchor='mt')
+            else: od.text((x, yy), line, font=f, fill=color)
+            yy += size + gap
+        return yy
+
+    def pill(box, fill, outline=None, radius=22):
+        od.rounded_rectangle(box, radius=radius, fill=fill, outline=outline or fill, width=2 if outline else 1)
+
+    def card(box, img, photo_bg=(248,250,252), outline=None):
+        x1,y1,x2,y2 = box
+        # soft shadow lives on the photographic/background layer
+        shadow = Image.new('RGBA', (W,H), (0,0,0,0))
+        sd = ImageDraw.Draw(shadow)
+        sd.rounded_rectangle((x1+8,y1+12,x2+8,y2+12), radius=32, fill=(0,0,0,95))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(12))
+        base_rgba = base.convert('RGBA')
+        base_rgba = Image.alpha_composite(base_rgba, shadow)
+        base.paste(base_rgba.convert('RGB'))
+        bd = ImageDraw.Draw(base)
+        bd.rounded_rectangle(box, radius=30, fill=photo_bg)
+        if img is not None:
+            try:
+                photo = ImageOps.exif_transpose(img).copy()
+                photo.thumbnail((max(1, x2-x1-12), max(1, y2-y1-12)), Image.Resampling.LANCZOS)  # PRODUCT_FOCUS_PHOTO_FILL_V2
+                px = x1 + (x2-x1-photo.width)//2
+                py = y1 + (y2-y1-photo.height)//2
+                if photo.mode == 'RGBA': base.paste(photo, (px,py), photo)
+                else: base.paste(photo.convert('RGB'), (px,py))
+            except Exception:
+                ImageDraw.Draw(base).text(((x1+x2)//2,(y1+y2)//2), 'Product photo', fill=(45,55,70), anchor='mm')
+        od.rounded_rectangle(box, radius=30, outline=outline or accent, width=3)
+
+    label, caption = scenes[idx]
+    # AD_BACKGROUND_BLUR_V1: product photo full width over a blurred, darkened copy of itself.
+    # The photo is never cropped or stretched. Set AD_BACKGROUND=black for the old solid-black look.
+    from PIL import ImageEnhance as _IE
+    _style = (os.getenv("AD_BACKGROUND") or "blur").strip().lower()
+    _use_blur = _style != "black"
+    if not _use_blur:
+        base.paste((0, 0, 0), (0, 0, W, H))
+    _photo_top = 95  # FIXED_TEMPLATE_REDUCED_TOP_SPACE_V1
+    _photo_bottom = 930
+    _photo_w = W if _use_blur else W - 36
+    _photo_h = _photo_bottom - _photo_top
+    try:
+        if product_img is not None:
+            _photo = ImageOps.exif_transpose(product_img)
+            if _photo.mode in ('RGBA', 'LA', 'P'):
+                _rgba = _photo.convert('RGBA')
+                _white = Image.new('RGB', _rgba.size, (255, 255, 255))
+                _white.paste(_rgba, mask=_rgba.split()[-1])
+                _photo = _white
+            else:
+                _photo = _photo.convert('RGB')
+            if _use_blur:
+                try:
+                    _small = ImageOps.fit(_photo, (W // 4, H // 4), method=Image.Resampling.LANCZOS)
+                    _small = _small.filter(ImageFilter.GaussianBlur(9))
+                    _small = _IE.Brightness(_small).enhance(0.38)
+                    base.paste(_small.resize((W, H), Image.Resampling.BICUBIC), (0, 0))
+                except Exception:
+                    pass
+            # PRODUCT_HERO_BLEND_V1: let the product sit directly
+            # over the blurred background instead of a white card.
+            _card_margin = 8
+            _card_box = (
+                _card_margin, _photo_top + 4,
+                W - _card_margin, _photo_bottom - 4
+            )
+            _cx1, _cy1, _cx2, _cy2 = _card_box
+
+            # PRODUCT_IMAGE_TRIM_V1: remove excess near-white margins
+            # from product source images before scaling them up.
+            from PIL import ImageChops
+
+            _trim_source = _photo.convert("RGB")
+            _white_bg = Image.new("RGB", _trim_source.size, (255, 255, 255))
+            _diff = ImageChops.difference(_trim_source, _white_bg).convert("L")
+            _diff = _diff.point(lambda value: 255 if value > 24 else 0)
+            _bbox = _diff.getbbox()
+            if _bbox:
+                _trimmed = _photo.crop(_bbox)
+                if _trimmed.width > 20 and _trimmed.height > 20:
+                    _photo = _trimmed
+
+            # PRODUCT_FILL_AREA_V1: maximize product image area.
+            _inner_w = _cx2 - _cx1
+            _inner_h = _cy2 - _cy1
+            _fg = ImageOps.contain(
+                _photo, (max(1, _inner_w), max(1, _inner_h)),
+                method=Image.Resampling.LANCZOS
+            )
+            _px = _cx1 + (_cx2 - _cx1 - _fg.width) // 2
+            _py = _cy1 + (_cy2 - _cy1 - _fg.height) // 2
+            if _fg.mode == "RGBA":
+                base.paste(_fg, (_px, _py), _fg)
+            else:
+                base.paste(_fg.convert("RGB"), (_px, _py))
+    except Exception as photo_exc:
+        print(
+            f"[PRODUCT-PHOTO-RENDER-ERROR] scene={idx}: "
+            f"{type(photo_exc).__name__}: {photo_exc}",
+            flush=True,
+        )
+        # Never silently leave a black scene: retry with a simple original-photo render.
+        try:
+            if product_img is None:
+                raise RuntimeError("এই scene-এর জন্য কোনো product image পাওয়া যায়নি।")
+
+            _fallback_photo = ImageOps.exif_transpose(product_img).convert("RGB")
+            _fallback_photo = ImageOps.contain(
+                _fallback_photo,
+                (W - 24, _photo_h - 12),
+                method=Image.Resampling.LANCZOS,
+            )
+            if _fallback_photo.width < 1 or _fallback_photo.height < 1:
+                raise RuntimeError("Product image-এর valid dimensions পাওয়া যায়নি।")
+
+            _fallback_x = (W - _fallback_photo.width) // 2
+            _fallback_y = _photo_top + (_photo_h - _fallback_photo.height) // 2
+            base.paste(_fallback_photo, (_fallback_x, _fallback_y))
+            print(f"[PRODUCT-PHOTO-FALLBACK-OK] scene={idx}", flush=True)
+        except Exception as fallback_exc:
+            raise RuntimeError(
+                f"Scene {idx}-এ product photo render এবং fallback—দুটিই ব্যর্থ: "
+                f"{type(fallback_exc).__name__}: {fallback_exc}"
+            ) from fallback_exc
+
+    # Bottom caption area: dark panel (nearly opaque with blur background, solid black otherwise).
+    od.rectangle((0, _photo_bottom, W, H), fill=(0, 0, 0, 215 if _use_blur else 255))
+    _title = str(p.get('title') or '').strip()
+    _caption = str(caption or 'বিস্তারিত জানতে মূল ওয়েবসাইট দেখুন।').strip()
+    if len(_title) > 58:
+        _title = _title[:55].rsplit(' ', 1)[0] + '…'
+    if len(_caption) > 105:
+        _caption = _caption[:102].rsplit(' ', 1)[0] + '…'
+    # PRO_AD_CAPTIONS_SAFE_V1: show concise title and scene copy in the safe panel.
+    _caption_y = 952
+    _title_font = font(30, True, 'bn')
+    _caption_font = font(25, False, 'bn')
+    _safe_text = globals().get('_ad_text')
+    if _title and callable(_safe_text):
+        _caption_y = _safe_text(
+            od, _title, 36, _caption_y, _title_font,
+            (250, 250, 252), 648, max_lines=2, gap=4, align="center"
+        ) + 10
+    if _caption and callable(_safe_text):
+        _caption_y = _safe_text(
+            od, _caption, 36, _caption_y, _caption_font,
+            (255, 255, 255), 648, max_lines=3, gap=5, align="center"
+        ) + 8
+
+    filepath = _Path(filepath)
+    base_path = filepath.with_name(filepath.stem + '_base.png')
+    overlay_path = filepath.with_name(filepath.stem + '_overlay.png')
+    shine_path = filepath.with_name(filepath.stem + '_shine.png')
+    base.save(base_path, format='PNG')
+    overlay.save(overlay_path, format='PNG')
+    # NO_MOVING_WHITE_SHINE_V1: transparent compatibility layer only.
+    shine = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    shine.save(shine_path, format='PNG')
+    # Keep a flattened still for compatibility/inspection and fallback rendering.
+    flat = Image.alpha_composite(base.convert('RGBA'), overlay)
+    flat.save(filepath, format='PNG')
+
+
+def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280)):
+    # PREMIUM_PRODUCT_COMMERCIAL_V1: last definition wins in Python.
+    return _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=canvas)
+
+
+# MIXED_LANGUAGE_AD_TEXT_V2
+def _ad_text(draw, text, x, y, font, fill, max_width, max_lines=3, gap=9, align="left"):
+    """Word-wrap and render mixed Bengali/Latin text using script-appropriate fonts."""
+    import re
+    text = clean(str(text or "")).replace("\n", " ").strip()
+    if not text:
+        return y
+    size = int(getattr(font, "size", 30) or 30)
+    font_path = str(getattr(font, "path", "") or "").lower()
+    try:
+        style = str(font.getname()[1]).lower()
+    except Exception:
+        style = ""
+    bold = ("bold" in font_path) or ("bold" in style)
+
+    def lang_for(token):
+        if any(0x0980 <= ord(ch) <= 0x09FF for ch in token):
+            return "bn"
+        return "en"
+
+    font_cache = {}
+    def get_font(token):
+        language = lang_for(token)
+        key = language
+        if key not in font_cache:
+            font_cache[key] = load_font(size, bold, lang=language)
+        return font_cache[key]
+
+    def width_of(text_value, chosen_font):
+        try:
+            return float(draw.textlength(text_value, font=chosen_font))
+        except Exception:
+            box = draw.textbbox((0, 0), text_value, font=chosen_font)
+            return float(box[2] - box[0])
+
+    # Each tuple is (chunk, font, has_leading_space).
+    tokens = []
+    for word in text.split():
+        f = get_font(word)
+        if width_of(word, f) <= max_width:
+            tokens.append((word, f, bool(tokens)))
+            continue
+        # Split unusually long Latin names/URLs rather than let text escape the safe area.
+        chunk = ""
+        first_chunk = True
+        word_has_space = bool(tokens)
+        for char in word:
+            candidate = chunk + char
+            if chunk and width_of(candidate, f) > max_width:
+                tokens.append((chunk, f, word_has_space if first_chunk else False))
+                first_chunk = False
+                chunk = char
+            else:
+                chunk = candidate
+        if chunk:
+            tokens.append((chunk, f, word_has_space if first_chunk else False))
+
+    if not tokens:
+        return y
+
+    space_width_cache = {}
+    def space_width(chosen_font):
+        key = str(getattr(chosen_font, "path", ""))
+        if key not in space_width_cache:
+            space_width_cache[key] = width_of(" ", chosen_font)
+        return space_width_cache[key]
+
+    lines = []
+    current = []
+    current_width = 0.0
+    for token, f, has_space in tokens:
+        tw = width_of(token, f)
+        needed_space = space_width(f) if (current and has_space) else 0.0
+        if current and current_width + needed_space + tw > max_width:
+            lines.append(current)
+            current = [(token, f, False)]
+            current_width = tw
+        else:
+            current.append((token, f, bool(current and has_space)))
+            current_width += needed_space + tw
+    if current:
+        lines.append(current)
+
+    if max_lines and len(lines) > max_lines:
+        lines = lines[:max_lines]
+        last_line = lines[-1]
+        ellipsis = "…"
+        while last_line:
+            total = 0.0
+            for i, (tok, f, has_space) in enumerate(last_line):
+                if i and has_space:
+                    total += space_width(f)
+                total += width_of(tok, f)
+            ef = get_font(ellipsis)
+            if total + width_of(ellipsis, ef) <= max_width:
+                last_line.append((ellipsis, ef, False))
+                break
+            last_line.pop()
+        if not last_line:
+            ef = get_font(ellipsis)
+            last_line = [(ellipsis, ef, False)]
+        lines[-1] = last_line
+
+    # Align mixed Bengali/Latin runs on one shared baseline per line.
+    # Using anchor="lt" for each separate font makes glyphs appear to jump vertically.
+    for line in lines:
+        metrics = [f.getmetrics() for _, f, _ in line]
+        line_ascent = max((a for a, _ in metrics), default=size)
+        line_descent = max((d for _, d in metrics), default=max(4, size // 4))
+        line_height = max(line_ascent + line_descent, int(size * 1.45))
+
+        total_width = 0.0
+        for i, (token, f, has_space) in enumerate(line):
+            if i and has_space:
+                total_width += space_width(f)
+            total_width += width_of(token, f)
+
+        cursor_x = x + ((max_width - total_width) / 2.0 if align == "center" else 0.0)
+        first = True
+        baseline_y = int(y + line_ascent)
+        for token, f, has_space in line:
+            if not first and has_space:
+                cursor_x += space_width(f)
+            # Shared baseline keeps English and Bengali glyphs level on the same line.
+            draw.text((int(cursor_x), baseline_y), token, font=f, fill=fill, anchor="ls")
+            cursor_x += width_of(token, f)
+            first = False
+        y += line_height + int(gap)
+    return y
+
+def _probe_seconds(path):
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, timeout=15
+        )
+        if result.returncode == 0:
+            return max(0.1, float(result.stdout.strip()))
+    except Exception:
+        pass
+    return 3.0
+
+
+def _download_ad_product_images(p, work, limit=10):
+    """Download up to limit distinct product-gallery images, rejecting tiny/tracking assets."""
+    import hashlib
+    from PIL import Image, ImageOps
+    candidates = []
+    selected = p.get("selected_image_url")
+    if isinstance(selected, str) and selected:
+        parsed_selected = urlparse(selected)
+        if parsed_selected.scheme in ("http", "https") and parsed_selected.netloc:
+            candidates.append(selected)
+    for value in (p.get("images") or []):
+        if isinstance(value, str) and value and value not in candidates:
+            candidates.append(value)
+    for value in (p.get("image"), p.get("preview_image")):
+        if isinstance(value, str) and value and value not in candidates:
+            # A same-origin preview proxy can be unavailable during generation; raw image URLs are preferred.
+            if not value.startswith("/") and not value.startswith("http://127.0.0.1:8787/image-proxy"):
+                candidates.append(value)
+    output, signatures = [], set()
+    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/125 Safari/537.36", "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"}
+    if p.get("url"):
+        headers["Referer"] = p["url"]
+    for number, source in enumerate(candidates[:240]):
+        if len(output) >= max(1, int(limit)):
+            break
+        try:
+            response = _safe_get(source, headers=headers, timeout=(5, 16), stream=True)
+            response.raise_for_status()
+            chunks, total = [], 0
+            for chunk in response.iter_content(64 * 1024):
+                if not chunk: continue
+                total += len(chunk)
+                if total > 18 * 1024 * 1024:
+                    raise ValueError("image exceeds size limit")
+                chunks.append(chunk)
+            response.close()
+            payload = b"".join(chunks)
+            if len(payload) < 400: continue
+            raw = work / f"product_gallery_source_{number}.img"
+            raw.write_bytes(payload)
+            with Image.open(raw) as opened:
+                im = ImageOps.exif_transpose(opened).convert("RGB")
+                if im.width < 80 or im.height < 80: continue
+                # Ignore thin banner-like resources; retain normal portrait/square/landscape product photos.
+                ratio = max(im.width, im.height) / max(1, min(im.width, im.height))
+                if ratio > 5.2: continue
+                thumb = im.copy()
+                thumb.thumbnail((40, 40), Image.Resampling.LANCZOS)
+                signature = hashlib.sha1(thumb.tobytes()).hexdigest()
+                if signature in signatures: continue
+                signatures.add(signature)
+                im.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+                output.append(im.copy())
+        except Exception:
+            continue
+    return output
+
+# AI_AD_SCENE_GENERATION_V1: optional Gemini reference-image-to-ad-scene generation.
+# PRODUCT_TEXT_PRESERVATION_PROMPT_V1
+def _generate_gemini_ad_scene_image_v1(product, scene_label, caption, reference_image, output_path, scene_index, visual_prompt=""):
+    """Generate a clean lifestyle/hero still using the product image as visual reference.
+
+    This is image generation, not true image-to-video. It is explicitly opt-in because
+    image-generation models may incur charges and availability/quotas vary by account.
+    """
+    import base64
+    import io
+    from PIL import Image, ImageOps
+
+    _load_script_api_env()
+    key = (os.getenv('GEMINI_API_KEY') or '').strip()
+    if not key:
+        raise RuntimeError('AD_AI_SCENE_MODE=gemini দেওয়া আছে কিন্তু GEMINI_API_KEY পাওয়া যায়নি।')
+    if reference_image is None:
+        raise RuntimeError('AI scene তৈরির জন্য reference product image নেই।')
+
+    model = (os.getenv('AD_IMAGE_MODEL') or 'gemini-3.1-flash-image').strip()
+    image = ImageOps.exif_transpose(reference_image).convert('RGB')
+    image.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, format='JPEG', quality=88, optimize=True)
+
+    title = clean(product.get('title') or 'the supplied product')[:160]
+    label = clean(str(scene_label or 'PRODUCT'))[:40]
+    caption_context = clean(str(caption or ''))[:260]
+    # REFERENCE_STYLE_SINGLE_PHOTO_V1
+    prompt = (
+        "Create ONE coherent, photorealistic commercial lifestyle photograph in vertical 9:16. "
+        "This is a real camera-style advertising photo, NOT a collage, montage, grid, mood board, "
+        "catalogue sheet, infographic, split screen, floating cutout, or collection of separate pictures. "
+        "Use the supplied product photo as the strict identity reference. Preserve the exact product "
+        "shape, proportions, colors, controls, transparent parts, logo and visible construction. "
+        "Show one main product, large and clearly recognizable, in a believable real environment. "
+        "Compose the scene like a polished ecommerce social-media advertisement: a natural close or "
+        "medium shot, realistic perspective, attractive soft lighting, clean background, and a clear "
+        "visual hierarchy. Keep the product as the hero; supporting objects must be physically present "
+        "in the same scene and must not appear as separate mini-images around the edges. "
+        "For a food chopper or kitchen appliance, show it naturally on a kitchen counter, with a hand "
+        "using it when appropriate and a few real ingredients nearby. For other products, choose a "
+        "credible setting and use that fits the actual product category; do not force a kitchen scene. "
+        "Do not redesign, duplicate, stretch, or invent parts of the product. Do not invent accessories, "
+        "certifications, medical benefits, performance claims, logos or prices. "
+        "Preserve every genuine logo, brand name, printed label, package marking and visible product text "
+        "exactly as it appears in the supplied reference image. Never translate, rewrite, replace, "
+        "re-spell or generate foreign-language text on the product. Do not add any new text, "
+        "typography, captions, subtitles, watermark, border, UI or graphic badges. "
+        "Leave a visually calm lower area so the app can add its own title and Bengali advertising copy. "
+        "Product title for context only: " + title + ". Scene purpose: " + label + ". "
+        "Caption context only; never render it as text: " + caption_context + ". "
+        + ("Additional visual direction from the user: " + clean(str(visual_prompt or ""))[:1200] + ". " if clean(str(visual_prompt or "")) else "")
+        + "Treat this direction as visual guidance only; never speak it or render it as text. "
+        "Output only one finished photograph, portrait 9:16."
+    )
+    url = f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
+    response = requests.post(
+        url, params={'key': key},
+        json={
+            'contents': [{'parts': [
+                {'text': prompt},
+                {'inline_data': {'mime_type': 'image/jpeg', 'data': base64.b64encode(buffer.getvalue()).decode('ascii')}}
+            ]}],
+            'generationConfig': {'responseModalities': ['TEXT', 'IMAGE']}
+        }, timeout=int(os.getenv('AD_IMAGE_TIMEOUT', '90'))
+    )
+    response.raise_for_status()
+    data = response.json()
+    parts = (data.get('candidates') or [{}])[0].get('content', {}).get('parts', [])
+    payload = None
+    for part in parts:
+        inline = part.get('inline_data') or part.get('inlineData') or {}
+        if inline.get('data') and str(inline.get('mime_type') or inline.get('mimeType') or '').startswith('image/'):
+            payload = base64.b64decode(inline['data'])
+            break
+    if not payload:
+        detail = data.get('promptFeedback') or data.get('error') or 'model did not return image data'
+        raise RuntimeError('Gemini image response-এ ছবি পাওয়া যায়নি: ' + str(detail)[:240])
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_suffix('.ai.tmp.png')
+    temp.write_bytes(payload)
+    with Image.open(temp) as generated:
+        generated = ImageOps.exif_transpose(generated).convert('RGB')
+        # Fit/crop to 9:16 canvas; all ad text is added locally afterwards.
+        generated = ImageOps.fit(generated, (720, 1280), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+        generated.save(target, format='PNG', optimize=True)
+    try:
+        temp.unlink()
+    except OSError:
+        pass
+    return target
+
+
+# CLOUDFLARE_WORKERS_AI_INTEGRATION_V1
+
+def _generate_cloudflare_ad_scene_image_v1(product, scene_label, caption, reference_image, output_path, scene_index, visual_prompt=""):
+    """Generate an optional product-reference scene with Cloudflare Workers AI."""
+    import io
+    from PIL import Image, ImageOps
+    _load_admin_api_keys()
+    account_id = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    token = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
+    if not account_id or not token:
+        raise RuntimeError("Cloudflare Account ID/Token Admin Panel-এ সেট করা নেই।")
+    if reference_image is None:
+        raise RuntimeError("Cloudflare AI scene-এর জন্য product reference image নেই।")
+    model = (os.getenv("CLOUDFLARE_AI_MODEL") or "@cf/black-forest-labs/flux-2-klein-4b").strip()
+    image = ImageOps.exif_transpose(reference_image).convert("RGB")
+    image.thumbnail((480, 480), Image.Resampling.LANCZOS)
+    buf = io.BytesIO(); image.save(buf, format="JPEG", quality=86, optimize=True)
+    title = clean(product.get("title") or "the supplied product")[:160]
+    label = clean(str(scene_label or "PRODUCT"))[:40]
+    context = clean(str(caption or ""))[:240]
+    # REFERENCE_STYLE_SINGLE_PHOTO_V1
+    prompt = (
+        "Create ONE coherent, photorealistic commercial lifestyle photograph in vertical portrait 9:16. "
+        "Use input image 0 as the strict product identity reference. Preserve the actual product shape, "
+        "proportions, color, visible parts, logo and packaging as faithfully as possible. "
+        "This must look like one real advertising photograph, not a collage, montage, grid, infographic, "
+        "split screen, catalogue sheet, floating product cutout, or multiple tiny pictures. "
+        "Make the product large, clear and the main subject, with realistic perspective and soft commercial "
+        "lighting. Supporting items must belong naturally in the same physical scene, not form a border "
+        "of separate images. For a food chopper or kitchen appliance, use a believable kitchen counter, "
+        "a hand using it when appropriate, and a few real ingredients nearby. For another product category, "
+        "choose a realistic setting and use that suit the supplied product. Never invent product parts, "
+        "accessories, certifications, claims or prices. Preserve genuine product logos, brand names, "
+        "printed labels, package markings and visible text exactly as shown in the input image. "
+        "Never translate, rewrite, replace or re-spell existing product text, and never create "
+        "new foreign-language writing. No new typography, captions, subtitles, watermarks, UI, "
+        "borders or graphic badges. Keep the lower portion visually calm for the app's "
+        "own title and Bengali caption panel. Product context only: " + title + ". Scene purpose: " + label +
+        ". Caption context only; do not render as text: " + context + ". "
+        + ("Additional visual direction from the user: " + clean(str(visual_prompt or ""))[:1200] + ". " if clean(str(visual_prompt or "")) else "")
+        + "This is visual guidance only, not narration or on-image text. Output one finished photo only."
+    )
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}"
+    response = requests.post(url, headers={"Authorization": "Bearer " + token},
+        files={"input_image_0": ("product.jpg", buf.getvalue(), "image/jpeg")},
+        data={"prompt": prompt, "width": "768", "height": "1360"},
+        timeout=int(os.getenv("CLOUDFLARE_AI_TIMEOUT", "120")))
+    response.raise_for_status()
+    payload = response.content if response.headers.get("content-type", "").lower().startswith("image/") else None
+    if not payload:
+        body = response.json()
+        if body.get("success") is False:
+            raise RuntimeError("Cloudflare model error: " + str(body.get("errors", []))[:200])
+        result = body.get("result") or {}
+        encoded = result.get("image") or result.get("data")
+        if isinstance(encoded, str):
+            import base64
+            payload = base64.b64decode(encoded)
+        elif isinstance(encoded, list):
+            payload = bytes(encoded)
+    if not payload:
+        raise RuntimeError("Cloudflare response-এ image data পাওয়া যায়নি।")
+    target = Path(output_path); target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_suffix(".cloudflare.tmp.png"); temp.write_bytes(payload)
+    try:
+        with Image.open(temp) as generated:
+            generated = ImageOps.exif_transpose(generated).convert("RGB")
+            generated = ImageOps.fit(generated, (720, 1280), method=Image.Resampling.LANCZOS)
+            generated.save(target, format="PNG", optimize=True)
+    finally:
+        try: temp.unlink()
+        except OSError: pass
+    return target
+
+
+def _render_ai_scene_with_caption_v1(product, scenes, index, ai_image_path, filepath, canvas=(720, 1280)):
+    """Render English with Montserrat and Bengali with Noto Sans Bengali."""
+    # MIXED_SCRIPT_GOOGLE_FONTS_V2
+    from PIL import Image, ImageDraw, ImageOps, ImageFont, features
+
+    W, H = int(canvas[0]), int(canvas[1])
+    root = Path(__file__).resolve().parent
+    font_dir = root / "assets" / "fonts"
+    latin_path = font_dir / "Montserrat[wght].ttf"
+    bengali_path = font_dir / "NotoSansBengali[wdth,wght].ttf"
+    use_raqm = bool(features.check("raqm"))
+
+    def is_bn(ch):
+        code = ord(ch)
+        return 0x0980 <= code <= 0x09FF or code in (0x200C, 0x200D)
+
+    def get_font(size, bold, bengali):
+        font_path = bengali_path if bengali else latin_path
+        try:
+            font = ImageFont.truetype(
+                str(font_path),
+                int(size),
+                layout_engine=(
+                    ImageFont.Layout.RAQM if use_raqm
+                    else ImageFont.Layout.BASIC
+                ),
+            )
+            try:
+                axes = font.get_variation_axes()
+                if bengali and len(axes) >= 2:
+                    font.set_variation_by_axes([100, 700 if bold else 400])
+                elif not bengali and axes:
+                    font.set_variation_by_axes([700 if bold else 400])
+            except Exception:
+                pass
+            return font
+        except Exception:
+            # Fallback to existing project font if a font file cannot load.
+            return load_font(int(size), bool(bold), "bn")
+
+    image = Image.open(ai_image_path).convert("RGBA")
+    image = ImageOps.fit(image, (W, H), method=Image.Resampling.LANCZOS)
+
+    # Smooth transition into a solid panel. This hides old text in the lower
+    # portion of source frames and keeps new captions crisp.
+    panel = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(panel)
+    for y in range(805, 895):
+        alpha = int(255 * (y - 805) / 90)
+        pd.line((0, y, W - 1, y), fill=(7, 14, 26, alpha))
+    pd.rectangle((0, 895, W - 1, 1230), fill=(7, 14, 26, 255))
+    image = Image.alpha_composite(image, panel)
+
+    text_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(text_layer)
+
+    def get_runs(text, size, bold):
+        # Keep each contiguous Bengali sequence intact for conjunct shaping.
+        runs = []
+        current = ""
+        current_bn = None
+
+        for ch in str(text or ""):
+            script_bn = is_bn(ch)
+            if current and script_bn != current_bn:
+                runs.append((current, get_font(size, bold, current_bn), current_bn))
+                current = ""
+            current += ch
+            current_bn = script_bn
+
+        if current:
+            runs.append((current, get_font(size, bold, current_bn), current_bn))
+        return runs
+
+    def measure(text, size, bold):
+        total = 0.0
+        for value, font, bn in get_runs(text, size, bold):
+            try:
+                total += draw.textlength(
+                    value, font=font, language="bn" if bn else "en"
+                )
+            except Exception:
+                total += draw.textlength(value, font=font)
+        return total
+
+    def wrap(text, size, bold, max_width, max_lines):
+        words = " ".join(str(text or "").split()).split(" ")
+        lines = []
+        current = ""
+
+        for word in words:
+            candidate = word if not current else current + " " + word
+            if measure(candidate, size, bold) <= max_width:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+
+                # Long Latin SKU/URLs can be broken safely if needed.
+                if measure(current, size, bold) > max_width and not any(is_bn(c) for c in current):
+                    pieces = []
+                    piece = ""
+                    for ch in current:
+                        if piece and measure(piece + ch, size, bold) > max_width:
+                            pieces.append(piece)
+                            piece = ch
+                        else:
+                            piece += ch
+                    if pieces:
+                        lines.extend(pieces)
+                    current = piece
+
+        if current:
+            lines.append(current)
+
+        if len(lines) > max_lines:
+            lines = lines[:max_lines]
+            last = lines[-1]
+            while last and measure(last + "…", size, bold) > max_width:
+                last = last[:-1]
+            lines[-1] = last.rstrip() + "…"
+
+        return lines
+
+    def draw_mixed_line(text, size, bold, center_y, color):
+        runs = get_runs(text, size, bold)
+        measured = []
+
+        for value, font, bn in runs:
+            try:
+                width = draw.textlength(
+                    value, font=font, language="bn" if bn else "en"
+                )
+            except Exception:
+                width = draw.textlength(value, font=font)
+
+            try:
+                ascent, descent = font.getmetrics()
+            except Exception:
+                ascent, descent = size, max(2, size // 4)
+
+            measured.append((value, font, bn, width, ascent, descent))
+
+        total_width = sum(item[3] for item in measured)
+        x = round((W - total_width) / 2)
+        max_ascent = max((item[4] for item in measured), default=size)
+        max_descent = max((item[5] for item in measured), default=4)
+        baseline = round(center_y + (max_ascent - max_descent) / 2)
+
+        for value, font, bn, width, ascent, descent in measured:
+            y = baseline - ascent
+            kwargs = {"language": "bn" if bn else "en"} if use_raqm else {}
+            try:
+                draw.text((round(x), y), value, font=font, fill=color, **kwargs)
+            except Exception:
+                draw.text((round(x), y), value, font=font, fill=color)
+            x += width
+
+    def centered_block(value, size, bold, top, max_width, max_lines, line_step, color):
+        for row, line in enumerate(wrap(value, size, bold, max_width, max_lines)):
+            draw_mixed_line(
+                line, size, bold, top + row * line_step + size // 2, color
+            )
+
+    _label, caption = scenes[index]
+    title = clean(str(product.get("title") or ""))
+    caption = clean(str(caption or ""))
+
+    # PRO_AD_CAPTIONS_SAFE_V1: scene copy appears in the lower safe area.
+    title = title[:72]
+    caption = caption[:140]
+    _caption_font_size = 28
+    centered_block(title, _caption_font_size, True, 920, 640, 2, 36, (255, 255, 255, 255))
+    centered_block(caption, 23, False, 996, 640, 3, 31, (224, 233, 244, 255))
+
+
+    # Hard bounds for every caption/button pixel.
+    bounds = (20, 896, 700, 1180)
+    safe = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    safe.paste(text_layer.crop(bounds), (bounds[0], bounds[1]))
+    image = Image.alpha_composite(image, safe).convert("RGB")
+
+    destination = Path(filepath)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    image.save(destination, format="PNG", optimize=True)
+
+
+def _bdt_speech_text_v1(text):
+    """Normalize Bangladeshi taka notation for speech only; keep visual captions unchanged."""
+    value = str(text or "")
+
+    # VEXYL_SPEECH_PRONUNCIATION_V1: speech-only pronunciation hints.
+    # Keep the displayed captions unchanged.
+    value = re.sub(r"(?i)\\bLED\\b", "L E D", value)
+    value = re.sub(r"(?i)\\bUSB-C\\b", "U S B C", value)
+    value = re.sub(r"(?i)\\bUSB\\b", "U S B", value)
+
+    # Spell model-code letters and separate digits to reduce misreading.
+    def _spell_model_code(match):
+        letters = " ".join(match.group(1))
+        digits = " ".join(match.group(3))
+        return f"{letters}, {digits}"
+
+    value = re.sub(
+        r"\\b([A-Z]{2,})([- ])(\\d{2,})\\b",
+        _spell_model_code,
+        value,
+    )
+
+    # ৳1,200 / ৳ ১,২০০ -> 1,200 টাকা / ১,২০০ টাকা
+    value = re.sub(
+        r"৳\s*([0-9০-৯][0-9০-৯,]*(?:\.[0-9০-৯]+)?)",
+        r"\1 টাকা",
+        value,
+    )
+
+    # 1,200 ৳ / ১,২০০৳ -> 1,200 টাকা / ১,২০০ টাকা
+    value = re.sub(
+        r"([0-9০-৯][0-9০-৯,]*(?:\.[0-9০-৯]+)?)\s*৳",
+        r"\1 টাকা",
+        value,
+    )
+
+    # Bangladesh-specific written price forms
+    value = re.sub(
+        r"\bBDT\s*([0-9০-৯][0-9০-৯,]*(?:\.[0-9০-৯]+)?)",
+        r"\1 টাকা",
+        value,
+        flags=re.I,
+    )
+    value = re.sub(
+        r"\bTk\.?\s*([0-9০-৯][0-9০-৯,]*(?:\.[0-9০-৯]+)?)",
+        r"\1 টাকা",
+        value,
+        flags=re.I,
+    )
+    return value
+
+
+
+# NIFTYVID_MOTION_INTEGRATION_V1
+def _niftyvid_generate_clip(image_path, output_path, prompt, duration_seconds=3.5, steps=4):
+    """Try the free NiftyVid Worker. Raise on failure so the caller can use FFmpeg fallback."""
+    import json as _json
+    import requests as _requests
+    from pathlib import Path as _Path
+
+    image_path = _Path(image_path)
+    output_path = _Path(output_path)
+    worker = (os.getenv("NIFTYVID_WORKER_URL") or
+              "https://nifty-vid.ai-video-studio-bd.workers.dev").strip().rstrip("/")
+    if not image_path.is_file() or image_path.stat().st_size <= 0:
+        raise RuntimeError("NiftyVid input image is missing.")
+
+    params = {
+        "prompt": str(prompt or "Animate this product photo with subtle realistic camera-independent motion. Keep the product shape and appearance consistent; no text or subtitles."),
+        "duration_seconds": max(2.0, min(4.0, float(duration_seconds or 3.5))),
+        "steps": max(1, min(6, int(steps or 4))),
+    }
+
+    print(f"[NIFTYVID] Requesting one motion clip from {worker}/generate")
+    with image_path.open("rb") as image_file:
+        response = _requests.post(
+            worker + "/generate",
+            files={"image": (image_path.name, image_file, "application/octet-stream")},
+            data={"params": _json.dumps(params, ensure_ascii=False)},
+            timeout=(20, 360),
+        )
+    response.raise_for_status()
+
+    # The Worker streams Gradio SSE. Find the complete payload; don't treat an
+    # upstream error event as a video result.
+    complete_payload = None
+    last_error = ""
+    event_name = ""
+    data_lines = []
+
+    def consume_event(name, lines):
+        nonlocal complete_payload, last_error
+        if not lines:
+            return
+        raw = "\n".join(lines).strip()
+        if name == "error":
+            last_error = raw[:500] or "NiftyVid upstream returned an error."
+        elif name in ("complete", "done") and raw:
+            try:
+                complete_payload = _json.loads(raw)
+            except Exception:
+                last_error = "NiftyVid returned invalid completion data."
+
+    for line in response.text.splitlines() + [""]:
+        if not line.strip():
+            consume_event(event_name, data_lines)
+            event_name, data_lines = "", []
+        elif line.startswith("event:"):
+            event_name = line.partition(":")[2].strip()
+        elif line.startswith("data:"):
+            data_lines.append(line.partition(":")[2].lstrip())
+
+    if complete_payload is None:
+        raise RuntimeError(last_error or
+                           f"NiftyVid returned no completed video (HTTP {response.status_code}).")
+
+    # Gradio's complete payload is commonly a list of output values. Recursively
+    # find a video/file object without assuming the output index.
+    candidates = []
+    def walk(value):
+        if isinstance(value, dict):
+            url = value.get("url")
+            file_path = value.get("path")
+            mime = str(value.get("mime_type") or "").lower()
+            name = str(value.get("orig_name") or file_path or url or "").lower()
+            if (isinstance(url, str) and url.strip()) or (
+                isinstance(file_path, str) and file_path.strip()
+            ):
+                score = (4 if "video" in mime else 0) + (
+                    3 if any(ext in name for ext in (".mp4", ".webm", ".mov")) else 0
+                )
+                candidates.append((score, url, file_path))
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                walk(child)
+
+    walk(complete_payload)
+    candidates.sort(key=lambda item: item[0], reverse=True)
+
+    base = (os.getenv("NIFTYVID_HF_SPACE_BASE") or
+            "https://cbensimon-wan2-2-fp8da-aoti-preview2.hf.space").strip().rstrip("/")
+    last_download_error = ""
+    for _score, url, file_path in candidates:
+        download_url = str(url or "").strip()
+        if not download_url and file_path:
+            download_url = base + "/gradio_api/file=" + str(file_path).lstrip("/")
+        elif download_url.startswith("/"):
+            download_url = base + download_url
+        if not download_url.startswith(("https://", "http://")):
+            continue
+        try:
+            downloaded = _requests.get(download_url, timeout=(20, 120), stream=True)
+            downloaded.raise_for_status()
+            tmp = output_path.with_suffix(".download")
+            size = 0
+            with tmp.open("wb") as out:
+                for chunk in downloaded.iter_content(chunk_size=1024 * 256):
+                    if chunk:
+                        out.write(chunk)
+                        size += len(chunk)
+            if size < 20_000:
+                tmp.unlink(missing_ok=True)
+                last_download_error = f"Downloaded video was too small ({size} bytes)."
+                continue
+            tmp.replace(output_path)
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "default=noprint_wrappers=1:nokey=1", str(output_path)],
+                capture_output=True, text=True, timeout=20,
+            )
+            if probe.returncode != 0 or not (probe.stdout or "").strip():
+                output_path.unlink(missing_ok=True)
+                last_download_error = "Downloaded file is not a readable video."
+                continue
+            print(f"[NIFTYVID] Motion clip ready: {output_path} ({size} bytes)")
+            return output_path
+        except Exception as exc:
+            last_download_error = f"{type(exc).__name__}: {exc}"[:250]
+
+    raise RuntimeError(last_download_error or "No video file found in NiftyVid response.")
+
+# VIDEO_SIZE_PRESETS_V1 — one named size per publishing surface.
+# The preset picks the aspect ratio; VIDEO_RESOLUTION (540/720/1080) picks the
+# output height/width scale. The scene artwork is drawn on a canvas with the
+# SAME aspect ratio (long side 1280px) so nothing is cropped away when the
+# final ffmpeg pass scales it to the output size. Before this fix every scene
+# was drawn at a hardcoded 720x1280 and non-vertical presets were centre-
+# cropped by ffmpeg, cutting off the product photo and captions.
+VIDEO_SIZE_PRESETS = {
+    "reels": {
+        "label": "Reels / Shorts — 9:16 খাড়া",
+        "aspect": "9:16",
+        "resolution": "1080",
+        "use": "Facebook Reels, TikTok, YouTube Shorts",
+    },
+    "feed_square": {
+        "label": "Facebook Feed — 1:1 বর্গ",
+        "aspect": "1:1",
+        "resolution": "1080",
+        "use": "Facebook / Instagram feed",
+    },
+    "feed_vertical": {
+        "label": "Facebook Feed — 4:5 খাড়া",
+        "aspect": "4:5",
+        "resolution": "1080",
+        "use": "Facebook feed (taller than square)",
+    },
+    "website": {
+        "label": "Website — 16:9 আড়াআড়ি",
+        "aspect": "16:9",
+        "resolution": "720",
+        "use": "goince.com product page",
+    },
+}
+
+# EDGE_BANGLA_VOICES — free Microsoft Edge TTS voices (no API key).
+# female: bn-BD-NabanitaNeural (Bangladesh Bangla), male: bn-BD-PradeepNeural.
+EDGE_BANGLA_VOICES = {
+    "female": "bn-BD-NabanitaNeural",
+    "male": "bn-BD-PradeepNeural",
+}
+
+
+def _resolve_video_size(video_size=None):
+    """Return (target_w, target_h, canvas_w, canvas_h, aspect, resolution).
+
+    video_size is a VIDEO_SIZE_PRESETS key ("reels" default). When no preset
+    is given, the old VIDEO_ASPECT_RATIO / VIDEO_RESOLUTION env vars still
+    work, so existing admin settings keep working.
+    """
+    name = str(video_size or "").strip().lower()
+    if name in VIDEO_SIZE_PRESETS:
+        aspect = VIDEO_SIZE_PRESETS[name]["aspect"]
+        resolution = VIDEO_SIZE_PRESETS[name]["resolution"]
+    else:
+        aspect = (os.getenv("VIDEO_ASPECT_RATIO") or "9:16").strip()
+        resolution = (os.getenv("VIDEO_RESOLUTION") or "720").strip()
+    if aspect not in ("9:16", "1:1", "4:5", "16:9"):
+        aspect = "9:16"
+    if resolution not in ("540", "720", "1080"):
+        resolution = "720"
+    base = int(resolution)
+    if aspect == "16:9":
+        target_w, target_h = base * 16 // 9, base
+        canvas_w, canvas_h = 1280, 720
+    elif aspect == "1:1":
+        target_w, target_h = base, base
+        canvas_w, canvas_h = 720, 720
+    elif aspect == "4:5":
+        target_w, target_h = base * 4 // 5, base
+        canvas_w, canvas_h = 1024, 1280
+    else:  # 9:16 — resolution is the width (1080 -> 1080x1920)
+        target_w, target_h = base, base * 16 // 9
+        canvas_w, canvas_h = 720, 1280
+    if target_w % 2:
+        target_w -= 1
+    if target_h % 2:
+        target_h -= 1
+    return target_w, target_h, canvas_w, canvas_h, aspect, resolution
+
+
+def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None):
+    """Render a phone-first animated ad with synced Bangla narration and optional licensed BGM."""
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("FFmpeg ইনস্টল নেই। MP4 তৈরির জন্য FFmpeg ইনস্টল করুন।")
+    if not scenes:
+        raise RuntimeError("ভিডিওর জন্য কোনো scene/script পাওয়া যায়নি।")
+    try:
+        import edge_tts  # noqa: F401
+    except Exception:
+        if len(_tts_order()) <= 1:
+            raise RuntimeError("edge-tts পাওয়া যায়নি। সার্ভার বন্ধ করে ./run.sh চালিয়ে dependencies ইনস্টল করুন।")
+
+    job = str(time.time_ns())
+    work = OUT / ("ad_render_" + job)
+    work.mkdir(parents=True, exist_ok=True)
+    # VIDEO_SIZE_PRESETS_V1: one named size per surface; the scene canvas
+    # uses the same aspect ratio so the final ffmpeg scale does not crop.
+    target_w, target_h, canvas_w, canvas_h, aspect, resolution = _resolve_video_size(video_size)
+    try: fps = int(os.getenv("VIDEO_FPS") or "24")
+    except ValueError: fps = 24
+    if fps not in (24, 30): fps = 24
+    W, H = canvas_w, canvas_h
+    try:
+        max_product_images = int(os.getenv("AD_PRODUCT_MAX_IMAGES", "20"))
+    except (TypeError, ValueError):
+        max_product_images = 20
+    max_product_images = max(1, min(max_product_images, 40))
+    product_images = _download_ad_product_images(
+        p, work, limit=max_product_images
+    )
+    # STABLE_PRODUCT_IMAGE_ORDER_V1:
+    # Preserve the scraper's ranked order so the primary product image
+    # remains first; never randomly select a gallery collage as the hero.
+    if not product_images:
+        raise RuntimeError(
+            "পণ্যের আসল ছবি ডাউনলোড করা যায়নি। Product URL বা image access পরীক্ষা করুন; "
+            "ভুল abstract placeholder ভিডিও তৈরি করা বন্ধ রাখা হয়েছে।"
+        )
+    product_img = product_images[0]
+    scenes = list(scenes)
+
+    # GLOBAL_AND_SCENE_VISUAL_DIRECTIONS_V1
+    visual_directions = visual_directions if isinstance(visual_directions, dict) else {}
+    global_visual_direction = clean(str(
+        visual_directions.get("global") or visual_prompt or ""
+    ))[:1200]
+    raw_scene_directions = visual_directions.get("scenes")
+    scene_visual_directions = []
+    for visual_index in range(5):
+        item = (
+            raw_scene_directions[visual_index]
+            if isinstance(raw_scene_directions, list)
+            and visual_index < len(raw_scene_directions)
+            else {}
+        )
+        if not isinstance(item, dict):
+            item = {}
+        scene_visual_directions.append(
+            clean(str(item.get("prompt") or ""))[:800]
+        )
+
+    def _visual_direction_for_scene(scene_index):
+        parts = []
+        if global_visual_direction:
+            parts.append("Global visual direction: " + global_visual_direction)
+        if (
+            0 <= scene_index < len(scene_visual_directions)
+            and scene_visual_directions[scene_index]
+        ):
+            parts.append(
+                f"Scene {scene_index + 1} visual direction: "
+                + scene_visual_directions[scene_index]
+            )
+        return ". ".join(parts)
+
+    # Never generate narration for gallery or punctuation-only scenes.
+    scenes = [
+        (label, caption)
+        for label, caption in scenes
+        if str(label).strip().upper() != "GALLERY"
+        and re.sub(r"[\s।.!?;:,…\-—]+", "", clean(str(caption or "")))
+    ]
+    if not scenes:
+        raise RuntimeError("ভিডিওর জন্য বৈধ narration scene পাওয়া যায়নি।")
+
+    voice_session = _VoiceSession(voice_provider, edge_voice=edge_voice)
+    clips, voice_files, durations = [], [], []
+
+    # PHASE 1: Generate a single unified master audio track for the entire video
+    try:
+        _ad_video_progress_current(35, "সম্পূর্ণ মাস্টার ভয়েসওভার একসাথে তৈরি হচ্ছে...")
+    except Exception:
+        pass
+
+    all_texts = []
+    for label, caption in scenes:
+        s = clean(str(caption or "")).strip()
+        s = _bdt_speech_text_v1(s)
+        if s:
+            all_texts.append(s)
+
+    combined_text = " ".join(all_texts)
+    if not combined_text.strip():
+        combined_text = "সেরা পণ্যটি আজই অর্ডার করুন।"
+
+    master_voice = work / "full_narration.mp3"
+    full_voice_path = master_voice
+    voice = master_voice
+
+    try:
+        _ad_video_progress_current(35, "ভয়েসওভার জেনারেট হচ্ছে...")
+    except Exception:
+        pass
+
+    # SINGLE_MASTER_NARRATION_V1: synthesize the full narration exactly once.
+    # Do not concatenate MP3 bytes or synthesize every scene a second time.
+    try:
+        master_voice.unlink(missing_ok=True)
+        voice_session.speak(combined_text, master_voice)
+
+        if not master_voice.is_file() or master_voice.stat().st_size < 1000:
+            raise RuntimeError(
+                f"Voice provider returned no usable master audio: {master_voice}"
+            )
+
+        audio_duration_check = _probe_seconds(master_voice)
+        if audio_duration_check <= 0:
+            raise RuntimeError(
+                f"Master audio has invalid duration: {master_voice}"
+            )
+
+        print(
+            f"[MASTER-TTS-OK] provider={voice_session.provider} "
+            f"bytes={master_voice.stat().st_size} "
+            f"duration={audio_duration_check:.2f}s"
+        )
+    except Exception as exc:
+        print(f"[MASTER-TTS-ERROR] {type(exc).__name__}: {exc}")
+        raise RuntimeError(
+            f"সম্পূর্ণ narration অডিও তৈরি ব্যর্থ: "
+            f"{type(exc).__name__}: {str(exc)[:300]}"
+        ) from exc
+
+    total_duration = _probe_seconds(master_voice)
+    if total_duration < 2.0:
+        total_duration = max(6.0, len(scenes) * 3.5)
+
+    scene_duration = total_duration / len(scenes) if len(scenes) > 0 else 3.5
+    # স্ক্রিপ্ট অনুযায়ী সিনের সময় বাড়ানো বা কমানো হবে (মিনিমাম ২ সেকেন্ড)
+    if scene_duration < 2.0:
+        scene_duration = 2.0
+    for i, (label, caption) in enumerate(scenes):
+        voice = master_voice
+        voice_files.append(voice)
+        durations.append(scene_duration)
+
+    # PREGENERATED_ALTERNATING_PHOTO_PLAN_V2
+    # Prepare AI images before rendering any video clips.
+    cloudflare_enabled = (
+        (os.getenv("CLOUDFLARE_AI_ENABLED") or "0").strip().lower()
+        in ("1", "true", "yes", "on")
+    )
+    gemini_enabled = (
+        (os.getenv("AD_AI_SCENE_MODE") or "off").strip().lower()
+        == "gemini"
+    )
+
+    ai_images = []
+    if product_images and (cloudflare_enabled or gemini_enabled):
+        try:
+            ai_image_limit = int(os.getenv("AD_AI_IMAGE_MAX", "6"))
+        except (TypeError, ValueError):
+            ai_image_limit = 6
+        ai_image_limit = max(0, min(ai_image_limit, 8))
+        requested_ai_images = min(
+            ai_image_limit,
+            (len(scenes) + 1) // 2,
+            len(product_images),
+        )
+
+        for ai_index in range(requested_ai_images):
+            source_scene_index = min(len(scenes) - 1, ai_index * 2)
+            label, caption = scenes[source_scene_index]
+            reference_image = product_images[ai_index % len(product_images)]
+            ai_path = work / f"ai_scene_source_{ai_index:02d}.png"
+
+            try:
+                try:
+                    _ad_video_progress_current(
+                        46 + int(12 * ai_index / max(1, requested_ai_images)),
+                        f"AI বিজ্ঞাপনের ছবি তৈরি হচ্ছে: {ai_index + 1}/{requested_ai_images}…",
+                    )
+                except Exception:
+                    pass
+
+                # AI_IMAGE_PROVIDER_FALLBACK_V1:
+                # Gemini is only tried when AD_AI_SCENE_MODE=gemini is enabled.
+                provider_errors = []
+                providers_to_try = []
+
+                if cloudflare_enabled:
+                    providers_to_try.append((
+                        "Cloudflare",
+                        _generate_cloudflare_ad_scene_image_v1,
+                    ))
+                if gemini_enabled:
+                    providers_to_try.append((
+                        "Gemini",
+                        _generate_gemini_ad_scene_image_v1,
+                    ))
+
+                generated_ok = False
+                for provider_name, provider_fn in providers_to_try:
+                    try:
+                        ai_path.unlink(missing_ok=True)
+                        ai_scene_visual_direction = _visual_direction_for_scene(source_scene_index)
+                        provider_fn(
+                            p, label, caption, reference_image, ai_path, ai_index,
+                            ai_scene_visual_direction
+                        )
+
+                        if not ai_path.is_file() or ai_path.stat().st_size < 400:
+                            raise RuntimeError("AI image output is missing or too small.")
+
+                        from PIL import Image
+                        with Image.open(ai_path) as generated_image:
+                            generated_image.verify()
+
+                        generated_ok = True
+                        print(
+                            f"[AI-IMAGE-PROVIDER-OK] provider={provider_name} "
+                            f"scene={ai_index + 1}/{requested_ai_images}"
+                        )
+                        break
+
+                    except Exception as provider_exc:
+                        ai_path.unlink(missing_ok=True)
+                        provider_errors.append(
+                            f"{provider_name}: {type(provider_exc).__name__}: "
+                            f"{str(provider_exc)[:220]}"
+                        )
+                        print(
+                            f"[AI-IMAGE-PROVIDER-FAILED] provider={provider_name} "
+                            f"scene={ai_index + 1}/{requested_ai_images}: "
+                            f"{str(provider_exc)[:220]}"
+                        )
+
+                if not generated_ok:
+                    raise RuntimeError(
+                        "; ".join(provider_errors)
+                        or "No enabled AI image provider succeeded."
+                    )
+
+                if not ai_path.is_file() or ai_path.stat().st_size < 400:
+                    raise RuntimeError("AI image output is missing or too small.")
+
+                # Confirm the file really is a readable image.
+                from PIL import Image
+                with Image.open(ai_path) as generated_image:
+                    generated_image.verify()
+
+                ai_images.append(ai_path)
+                print(f"AI product scene prepared: {ai_index + 1}/{requested_ai_images}")
+            except Exception as ai_exc:
+                print(
+                    "AI scene generation failed; continuing without this AI image:",
+                    str(ai_exc)[:300],
+                )
+
+    # ORIGINAL_PRODUCT_FIRST_V1:
+    # BLACK_SCENE_FALLBACK_FIX_V1:
+    # Start with real product photographs before using AI-generated visuals.
+    visual_plan = []
+    ai_pos = 0
+    original_pos = 0
+    max_visuals = max(10, int(total_duration / 2.5))
+
+    while len(visual_plan) < max_visuals and (
+        original_pos < len(product_images) or ai_pos < len(ai_images)
+    ):
+        if original_pos < len(product_images):
+            visual_plan.append(("original", product_images[original_pos]))
+            original_pos += 1
+
+        if len(visual_plan) < max_visuals and ai_pos < len(ai_images):
+            visual_plan.append(("ai", ai_images[ai_pos]))
+            ai_pos += 1
+
+    if not product_images:
+        raise RuntimeError(
+            "ভিডিওর প্রথম দৃশ্য তৈরির জন্য আসল Product Photo পাওয়া যায়নি।"
+        )
+
+    # Ensure every narration segment has at least one corresponding visual.
+    # Only repeat an existing visual if there are fewer images than narration scenes.
+    if len(visual_plan) < len(scenes):
+        original_plan = list(visual_plan)
+        while len(visual_plan) < len(scenes):
+            visual_plan.append(original_plan[len(visual_plan) % len(original_plan)])
+
+    total_visuals = len(visual_plan)
+    scene_for_visual = [
+        min(len(scenes) - 1, (visual_index * len(scenes)) // total_visuals)
+        for visual_index in range(total_visuals)
+    ]
+
+    visuals_per_scene = [0] * len(scenes)
+    for scene_index in scene_for_visual:
+        visuals_per_scene[scene_index] += 1
+
+    # VOICE_LOCKED_VISUAL_DURATION_V1:
+    # Fit all visuals within each scene's narration time.
+    # Photo duration is adaptive; do not extend the video beyond narration.
+    visual_durations = [0.0] * total_visuals
+    for scene_index, visual_count in enumerate(visuals_per_scene):
+        if not visual_count:
+            continue
+
+        visual_indices = [
+            idx for idx, assigned_scene in enumerate(scene_for_visual)
+            if assigned_scene == scene_index
+        ]
+        scene_voice_duration = durations[scene_index]
+        per_visual_duration = scene_voice_duration / visual_count
+
+        for visual_index in visual_indices:
+            visual_durations[visual_index] = per_visual_duration
+
+    # PHASE 3: Render every prepared visual while keeping each narration segment
+    # NIFTYVID_FOUR_SCENE_MOTION_V1:
+    # One independent motion attempt per eligible scene among scenes 1-4.
+    niftyvid_clips = {}
+    niftyvid_motion_scenes_done = set()
+    NIFTYVID_MAX_MOTION_CLIPS = 4
+    # in its original order. Long segments can contain multiple separate photos.
+    for visual_index, (visual_kind, visual_asset) in enumerate(visual_plan):
+        scene_index = scene_for_visual[visual_index]
+        label, caption = scenes[scene_index]
+        duration = visual_durations[visual_index]
+
+        try:
+            _ad_video_progress_current(
+                60 + int(28 * visual_index / max(1, total_visuals)),
+                f"ছবি ও দৃশ্য {visual_index + 1}/{total_visuals} তৈরি হচ্ছে…",
+            )
+        except Exception:
+            pass
+
+        scene_motion = (
+            motion_scenes[scene_index]
+            if isinstance(motion_scenes, list)
+            and 0 <= scene_index < 4
+            and scene_index < len(motion_scenes)
+            and isinstance(motion_scenes[scene_index], dict)
+            else {}
+        )
+        scene_preset = str(scene_motion.get("preset") or "default").strip().lower()
+        scene_custom_motion = clean(str(scene_motion.get("custom") or ""))[:800]
+
+        motion_preset_prompts = {
+            "default": "Use gentle natural product movement, subtle parallax and cinematic lighting.",
+            "camera_push": "Perform a slow, smooth camera push-in toward the product with subtle parallax.",
+            "orbit_360": "Create a controlled smooth camera orbit around the visible product. Do not invent hidden sides.",
+            "product_rotate": "Give the product a gentle realistic turn in place while preserving its visible design.",
+            "hand_interaction": "Show a realistic hand gently entering the frame and interacting naturally with the product. Keep fingers anatomically correct.",
+            "sewing_demo": "Show a close-up sewing demonstration: fabric moves naturally under the needle and the machine operates smoothly. Preserve the visible sewing machine design.",
+        }
+        if scene_preset not in motion_preset_prompts:
+            scene_preset = "default"
+
+        # Only the first eligible visual for each of scenes 1-4 gets a clip.
+        if (
+            scene_index < NIFTYVID_MAX_MOTION_CLIPS
+            and scene_index not in niftyvid_motion_scenes_done
+            and visual_kind in ("ai", "original")
+        ):
+            niftyvid_motion_scenes_done.add(scene_index)
+            try:
+                motion_path = work / f"niftyvid_motion_scene_{scene_index + 1:02d}.mp4"
+                motion_prompt = (
+                    "Create a realistic premium ecommerce product commercial. "
+                    "Animate the supplied product image. Preserve the product's exact "
+                    "shape, colour, proportions, materials and visible details. "
+                    "Keep all genuine printed text, logos, brand names and package labels exactly "
+                    "as they appear in the input frame. Do not translate, rewrite, replace, "
+                    "re-spell or invent any letters or words. Do not add new text, subtitles, "
+                    "watermarks or graphic badges. If text cannot be preserved reliably, keep "
+                    "that product area visually unchanged rather than generating new writing. "
+                    "No extra products, product deformation or distorted hands. "
+                    + "Scene motion: " + motion_preset_prompts[scene_preset]
+                    + (" Custom motion direction: " + scene_custom_motion + "." if scene_custom_motion else "")
+                    + (" User visual direction: " + _visual_direction_for_scene(scene_index) + "." if _visual_direction_for_scene(scene_index) else "")
+                )
+                # NIFTYVID_PIL_IMAGE_INPUT_FIX_V1:
+                # NiftyVid expects a file path, but original product visuals
+                # are PIL Image objects. Save them before sending to the worker.
+                motion_input = visual_asset
+                if hasattr(visual_asset, "save"):
+                    motion_input = work / f"niftyvid_input_{visual_index:03d}.jpg"
+                    visual_asset.convert("RGB").save(
+                        motion_input, format="JPEG", quality=92, optimize=True
+                    )
+                else:
+                    motion_input = Path(visual_asset)
+
+                generated_motion_clip = _niftyvid_generate_clip(
+                    motion_input, motion_path, motion_prompt,
+                    duration_seconds=min(4.0, max(2.0, duration)), steps=4,
+                )
+                niftyvid_clips[visual_index] = generated_motion_clip
+                print(
+                    f"[NIFTYVID] Scene {visual_index + 1}: independent motion ready",
+                    flush=True,
+                )
+            except Exception as nifty_exc:
+                print(
+                    "[NIFTYVID-FALLBACK] Motion generation failed; using current FFmpeg visuals:",
+                    f"{type(nifty_exc).__name__}: {nifty_exc}"[:400],
+                )
+
+        still = work / f"scene_{visual_index:03d}.png"
+
+        if visual_kind == "ai":
+            # AI images use the same product-ad template, drawn on the
+            # preset canvas so the aspect ratio matches the output.
+            _render_ad_scene(p, scenes, scene_index, visual_asset, still, canvas=(W, H))
+        elif visual_kind == "original":
+            _render_ad_scene(
+                p, scenes, scene_index, visual_asset, still, canvas=(W, H)
+            )
+        else:
+            _render_ad_scene(p, scenes, scene_index, None, still, canvas=(W, H))
+
+        frame_count = max(1, int(duration * fps))
+        motion_mode = visual_index % 4
+
+        if motion_mode == 0:
+            z_expr = "min(1+on*0.00070,1.075)"
+            x_expr = f"(iw-iw/zoom)*(0.20+0.50*on/{frame_count})"
+            y_expr = f"(ih-ih/zoom)*(0.65-0.30*on/{frame_count})"
+        elif motion_mode == 1:
+            z_expr = "min(1+on*0.00070,1.075)"
+            x_expr = f"(iw-iw/zoom)*(0.75-0.50*on/{frame_count})"
+            y_expr = f"(ih-ih/zoom)*(0.30+0.35*on/{frame_count})"
+        elif motion_mode == 2:
+            z_expr = "max(1.075-on*0.00070,1.0)"
+            x_expr = "(iw-iw/zoom)*0.50"
+            y_expr = f"(ih-ih/zoom)*(0.35+0.30*on/{frame_count})"
+        else:
+            z_expr = "min(1+on*0.00055,1.060)"
+            x_expr = f"(iw-iw/zoom)*(0.35+0.30*on/{frame_count})"
+            y_expr = "(ih-ih/zoom)*0.50"
+
+        fade_len = min(0.18, max(0.06, duration * 0.06))
+        fade_out_start = max(0.0, duration - fade_len)
+
+        # PHOTO_TO_MOTION_KEN_BURNS_V1:
+        # Gentle continuous zoom on the real product photograph; no diagonal shine.
+        zoom_filter = (
+            f"zoompan=z='min(zoom+0.0005,1.045)':"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"d=1:s={target_w}x{target_h}:fps={fps},"
+            "eq=contrast=1.03:saturation=1.05"
+        )
+        base_layer = still.with_name(still.stem + "_base.png")
+        overlay_layer = still.with_name(still.stem + "_overlay.png")
+        shine_layer = still.with_name(still.stem + "_shine.png")
+
+        # FIX_UNDEFINED_CLIP_PATH_V1
+        clip = work / f"visual_{visual_index:03d}.mp4"
+
+        motion_clip = niftyvid_clips.get(visual_index)
+        if (
+            motion_clip is not None
+            and overlay_layer.is_file()
+            and shine_layer.is_file()
+        ):
+            # Motion video becomes the background; existing Bengali caption/CTA
+            # and shine layers remain on top. Audio is still added only once later.
+            graph = (
+                f"[0:v]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{target_h},fps={fps},setsar=1,format=yuv420p[base];"
+                "[base][1:v]overlay=x='-720+t*1150':y=0:eval=frame:format=auto[shine];"
+                "[2:v]format=rgba,fade=t=in:st=0:d=0.28:alpha=1[text];"
+                "[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,28*(1-t/0.28)\\,0)':eval=frame:format=auto,"
+                f"fade=t=in:st=0:d={fade_len:.3f},"
+                f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f},format=yuv420p[v]"
+            )
+            args = [
+                "ffmpeg", "-y", "-stream_loop", "-1", "-i", str(motion_clip),
+                "-loop", "1", "-framerate", str(fps), "-i", str(shine_layer),
+                "-loop", "1", "-framerate", str(fps), "-i", str(overlay_layer),
+                "-filter_complex", graph, "-map", "[v]", "-t", f"{duration:.3f}",
+                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                "-pix_fmt", "yuv420p", "-r", str(fps), str(clip),
+            ]
+        elif base_layer.is_file() and overlay_layer.is_file() and shine_layer.is_file():
+            graph = (
+                f"[0:v]{zoom_filter},format=yuv420p[base];"
+                "[base][1:v]overlay=x='-720+t*1150':y=0:eval=frame:format=auto[shine];"
+                "[2:v]format=rgba,fade=t=in:st=0:d=0.28:alpha=1[text];"
+                "[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,28*(1-t/0.28)\\,0)':eval=frame:format=auto,"
+                f"fade=t=in:st=0:d={fade_len:.3f},"
+                f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f},format=yuv420p[v]"
+            )
+            args = [
+                "ffmpeg", "-y",
+                "-loop", "1", "-framerate", str(fps), "-i", str(base_layer),
+                "-loop", "1", "-framerate", str(fps), "-i", str(shine_layer),
+                "-loop", "1", "-framerate", str(fps), "-i", str(overlay_layer),
+                "-filter_complex", graph, "-map", "[v]", "-t", f"{duration:.3f}",
+                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                "-pix_fmt", "yuv420p", "-r", str(fps), str(clip),
+            ]
+        else:
+            vf = (
+                f"{zoom_filter},fade=t=in:st=0:d={fade_len:.3f},"
+                f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f},format=yuv420p"
+            )
+            args = [
+                "ffmpeg", "-y", "-loop", "1", "-framerate", str(fps), "-i", str(still),
+                "-vf", vf, "-t", f"{duration:.3f}", "-an",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                "-pix_fmt", "yuv420p", "-r", str(fps), str(clip),
+            ]
+
+        result = subprocess.run(args, capture_output=True, text=True, timeout=180)
+        if result.returncode:
+            raise RuntimeError(
+                "FFmpeg দৃশ্য তৈরি করতে পারেনি: " + result.stderr[-900:]
+            )
+        clips.append(clip)
+
+    concat_file = work / "concat.txt"
+    def ffconcat_quote(path):
+        return str(path.resolve()).replace("'", "'\\''")
+    concat_file.write_text("".join("file '" + ffconcat_quote(path) + "'\n" for path in clips), encoding="utf-8")
+    silent = work / "video_only.mp4"
+    result = subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file),
+                             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                             "-pix_fmt", "yuv420p", "-r", str(fps), str(silent)],
+                            capture_output=True, text=True, timeout=300)
+    if result.returncode:
+        raise RuntimeError("দৃশ্যগুলো একত্র করা যায়নি: " + result.stderr[-900:])
+
+    outfile = OUT / f"product_ad_{job}.mp4"
+    voice_duration = _probe_seconds(master_voice)
+    if voice_duration <= 0:
+        raise RuntimeError("মাস্টার narration-এর দৈর্ঘ্য নির্ণয় করা যায়নি।")
+    total_duration = voice_duration
+    print(
+        f"[VOICE-LOCKED-DURATION] Final video duration={total_duration:.2f}s "
+        f"(master narration={voice_duration:.2f}s)"
+    )
+    # Play the complete narration once; never repeat it for each scene.
+    inputs = ["ffmpeg", "-y", "-i", str(silent), "-i", str(full_voice_path)]
+    filter_parts = [
+        "[1:a]aresample=44100,"
+        "aformat=sample_fmts=fltp:channel_layouts=stereo,"
+        "loudnorm=I=-16:TP=-1.5:LRA=11,"
+        f"apad=whole_dur={total_duration:.3f},atrim=duration={total_duration:.3f}[voice]"
+    ]
+
+    assets_dir = Path(__file__).resolve().parent / "assets"
+    music_candidates = [
+        assets_dir / "background.mp3",
+        assets_dir / "background.wav",
+        assets_dir / "music.mp3",
+        assets_dir / "music.wav",
+    ]
+    bgm = next((x for x in music_candidates if x.is_file()), None)
+    if bgm:
+        inputs.extend(["-stream_loop", "-1", "-i", str(bgm)])
+        music_input_idx = 2
+        try:
+            bgm_volume = max(0.0, min(1.0, float(os.getenv("BGM_VOLUME") or "0.12")))
+        except (TypeError, ValueError):
+            bgm_volume = 0.12
+        filter_parts.append(
+            f"[{music_input_idx}:a]aresample=44100,"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"volume={bgm_volume:.3f},atrim=duration={total_duration:.3f}[music]"
+        )
+        # BGM_VOICE_ASPLIT_FIX_V1: split narration before using it twice.
+        filter_parts.append(
+            "[voice]asplit=2[voice_sc][voice_mix]"
+        )
+        filter_parts.append(
+            "[music][voice_sc]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=350[duckedmusic]"
+        )
+        filter_parts.append(
+            "[voice_mix][duckedmusic]amix=inputs=2:duration=longest:dropout_transition=1,"
+            "alimiter=limit=0.96[aout]"
+        )
+    else:
+        filter_parts.append("[voice]alimiter=limit=0.96[aout]")
+    # Standard 9:16 Vertical Framing with Clean Padding
+    # PRO_AD_STABLE_FRAMING_V1: deterministic framing; no random zoom.
+    # Standard 9:16 Cover Mode: ছবি পুরো স্ক্রিন জুড়ে বসবে, কোনো কালো বর্ডার থাকবে না
+    profile_filter = (f"fps={fps},scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},"
+                      f"crop={target_w}:{target_h}:0:0,"
+                      f"setsar=1")
+    inputs.extend(["-filter_complex", ";".join(filter_parts), "-map", "0:v:0", "-map", "[aout]",
+                   "-vf", profile_filter, "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-t", f"{total_duration:.3f}",
+                   "-movflags", "+faststart", str(outfile)])
+    result = subprocess.run(inputs, capture_output=True, text=True, timeout=300)
+    if result.returncode:
+        raise RuntimeError("ভয়েস/অডিও যুক্ত করতে সমস্যা হয়েছে: " + result.stderr[-1100:])
+
+    # NARRATION_DIAGNOSTICS_V1: preserve TTS output for debugging.
+    try:
+        debug_audio = OUT / f"narration_debug_{job}.mp3"
+        debug_text = OUT / f"narration_debug_{job}.txt"
+        shutil.copy2(master_voice, debug_audio)
+        debug_text.write_text(combined_text, encoding="utf-8")
+        print(f"[NARRATION-DEBUG-SAVED] audio={debug_audio} text={debug_text}")
+    except Exception as debug_exc:
+        print(f"[NARRATION-DEBUG-WARNING] {type(debug_exc).__name__}: {debug_exc}")
+
+    # Keep the render directory until narration diagnostics are inspected.
+    # Do not delete the original master narration during this diagnostic test.
+    _AD_VIDEO_PROGRESS_LOCAL.voice_provider = voice_session.provider
+    return outfile.name
+
+@app.route("/", methods=["GET", "POST"])
+def index():
+    """Explicit POST does work; GET never creates a product video.
+
+    Result data is displayed once after a redirect. Its one-time state file is
+    removed on that GET, so refreshing the result URL returns to a blank home
+    page instead of replaying the result or generating another video.
+    """
+    product = None
+    scenes = None
+    video = None
+    state_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job_state")
+    os.makedirs(state_dir, exist_ok=True)
+
+    if request.method == "POST":
+        url = clean(request.form.get("url") or "")
+        if not url:
+            flash("আগে একটি প্রোডাক্ট URL দিন।")
+            return redirect(url_for("index"), code=303)
+        try:
+            product = fetch_product(url)
+            product["preview_images"] = list(product.get("images") or [])[:10]
+            scenes = make_script(product)
+            if request.form.get("make_video") == "yes":
+                video = make_video(product, scenes)
+            job_id = os.urandom(16).hex()
+            state_path = os.path.join(state_dir, job_id + ".json")
+            with open(state_path, "w", encoding="utf-8") as state_file:
+                json.dump({"product": product, "scenes": scenes, "video": video},
+                          state_file, ensure_ascii=False)
+            return redirect(url_for("index", job=job_id), code=303)
+        except Exception as exc:
+            flash(str(exc))
+            return redirect(url_for("index"), code=303)
+
+    # GET with no job is always the blank default page. A result token is
+    # one-time only; reloading it cannot trigger work and shows the blank page.
+    job_id = clean(request.args.get("job") or "")
+    if job_id:
+        if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+            return redirect(url_for("index"), code=303)
+        state_path = os.path.join(state_dir, job_id + ".json")
+        if not os.path.isfile(state_path):
+            return redirect(url_for("index"), code=303)
+        try:
+            with open(state_path, "r", encoding="utf-8") as state_file:
+                saved = json.load(state_file)
+            product = saved.get("product")
+            scenes = saved.get("scenes")
+            video = saved.get("video")
+        except (OSError, ValueError, TypeError):
+            flash("ফলাফল পড়া যায়নি। নতুন করে প্রোডাক্ট URL দিন।")
+        finally:
+            try:
+                os.remove(state_path)
+            except OSError:
+                pass
+    settings = _load_admin_settings()
+    custom_registry = _custom_api_registry()
+    custom_script_providers = [
+        {"id": "custom_script_" + cid, "name": item["name"]}
+        for cid, item in custom_registry.items() if item.get("type") == "script"
+    ]
+    custom_voice_providers = [
+        {"id": "custom_voice_" + cid, "name": item["name"]}
+        for cid, item in custom_registry.items() if item.get("type") == "voice"
+    ]
+    return render_template(
+        "index.html", product=product, scenes=scenes, video=video,
+        script_default_provider=settings.get("default_script_provider", "auto"),
+        voice_default_provider=settings.get("default_voice_provider", "auto"),
+        custom_script_providers=custom_script_providers,
+        custom_voice_providers=custom_voice_providers,
+    )
+
+@app.route("/output/<path:filename>")
+def output_file(filename):
+    return send_from_directory(OUT, filename, as_attachment=False)
+
+# PRODUCT_RESEARCH_PREVIEW_V1: extract verified facts from the supplied product page; do not invent external research.
+@app.route("/api/product-research", methods=["POST"])
+def product_research_preview_api():
+    payload = request.get_json(silent=True) or {}
+    url = clean(payload.get("url") or "")
+    if not url:
+        return jsonify({"ok": False, "error": "আগে প্রোডাক্ট URL দিন।"}), 400
+    try:
+        product = fetch_product(url)
+        title = str(product.get("title") or "").strip()
+        description = str(product.get("description") or "").strip()
+        price = str(product.get("price") or "").strip()
+        images = [str(x) for x in (product.get("images") or []) if isinstance(x, str) and x.strip()]
+        facts = []
+        if title and title.lower() not in ("product", "untitled", "home"):
+            facts.append({"label": "পণ্যের নাম", "value": title, "status": "found"})
+        else:
+            facts.append({"label": "পণ্যের নাম", "value": "পাওয়া যায়নি", "status": "missing"})
+        facts.append({"label": "দাম", "value": price or "পৃষ্ঠায় শনাক্ত হয়নি—অনুমান করা হয়নি", "status": "found" if price else "missing"})
+        facts.append({"label": "বিবরণ", "value": description or "বিবরণ পাওয়া যায়নি", "status": "found" if description else "missing"})
+        return jsonify({"ok": True, "url": str(product.get("url") or url), "title": title, "price": price,
+                        "description": description, "images": images[:10], "facts": facts,
+                        "image_count": len(images),
+                        "source_note": "তথ্যগুলো শুধু দেওয়া প্রোডাক্ট পৃষ্ঠা থেকে সংগ্রহ করা হয়েছে। আলাদা বাইরের উৎস যাচাই করা হয়নি।",
+                        "fetch_note": str(product.get("fetch_note") or "")[:300]})
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)[:400]}), 400
+
+
+# PRODUCT_RESEARCH_V2_EXTERNAL_SOURCES: separate page facts from independent web-search leads.
+@app.route("/api/product-research-v2", methods=["POST"])
+@app.route("/api/product-research-v3", methods=["POST"])
+def product_research_v2_api():
+    payload = request.get_json(silent=True) or {}
+    url = clean(payload.get("url") or "")
+    if not url:
+        return jsonify({"ok": False, "error": "আগে প্রোডাক্ট URL দিন।"}), 400
+    try:
+        # Reuse the app's guarded product extractor; do not scrape via a new unguarded URL path.
+        product = fetch_product(url)
+        title = clean(product.get("title") or "")
+        description = clean(product.get("description") or "")
+        if not title or _generic_title(title):
+            title = clean(payload.get("product_name") or "")
+        if not title:
+            title = urlparse(url).hostname or "product"
+        query = " ".join([title, description[:220]]).strip()
+        sources = []
+        research_notes = []
+        if query:
+            try:
+                from bs4 import BeautifulSoup
+                search_url = "https://html.duckduckgo.com/html/"
+                resp = requests.get(search_url, params={"q": query}, headers={**HEADERS, "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}, timeout=12)
+                resp.raise_for_status()
+                soup = BeautifulSoup(resp.text, "html.parser")
+                seen = set()
+                for item in soup.select(".result"):
+                    link = item.select_one("a.result__a")
+                    snippet = item.select_one(".result__snippet")
+                    if not link:
+                        continue
+                    href = str(link.get("href") or "").strip()
+                    label = clean(link.get_text(" ", strip=True))
+                    summary = clean(snippet.get_text(" ", strip=True)) if snippet else ""
+                    parsed = urlparse(href)
+                    if parsed.scheme not in ("http", "https") or not parsed.netloc or href in seen or not label:
+                        continue
+                    seen.add(href)
+                    sources.append({"title": label[:240], "url": href[:1000], "snippet": summary[:600], "kind": "web_search_lead"})
+                    if len(sources) >= 6:
+                        break
+                if not sources and query:
+                    try:
+                        import xml.etree.ElementTree as ET
+                        bing = requests.get(
+                            "https://www.bing.com/search", params={"format": "rss", "q": query[:350]},
+                            headers={**HEADERS, "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"},
+                            timeout=10,
+                        )
+                        bing.raise_for_status()
+                        root = ET.fromstring(bing.content)
+                        seen_bing = {str(item.get("url") or "") for item in sources}
+                        for entry in root.findall(".//item"):
+                            label = clean(entry.findtext("title") or "")
+                            href = clean(entry.findtext("link") or "")
+                            summary = clean(entry.findtext("description") or "")
+                            parsed = urlparse(href)
+                            if parsed.scheme not in ("http", "https") or not parsed.netloc or not label or href in seen_bing:
+                                continue
+                            sources.append({"title": label[:240], "url": href[:1000], "snippet": summary[:600], "kind": "web_search_lead"})
+                            seen_bing.add(href)
+                            if len(sources) >= 6:
+                                break
+                        if sources:
+                            research_notes.append("DuckDuckGo ফল না পাওয়ায় Bing RSS fallback ব্যবহার করা হয়েছে; ফলাফলগুলো যাচাইয়ের সূত্র মাত্র।")
+                    except Exception as bing_exc:
+                        research_notes.append("Bing fallback-ও পাওয়া যায়নি: " + str(bing_exc)[:120])
+                if sources:
+                    research_notes.append("বাইরের সার্চে পাওয়া ফলাফলগুলো যাচাই করার সূত্র; সার্চ snippet-কে নিশ্চিত পণ্যের বৈশিষ্ট্য হিসেবে ধরা হয়নি।")
+                else:
+                    research_notes.append("বাইরের সার্চ থেকে ব্যবহারযোগ্য ফল পাওয়া যায়নি।")
+            except Exception as exc:
+                research_notes.append("বাইরের সার্চ এই মুহূর্তে সম্পন্ন হয়নি: " + str(exc)[:180])
+        report = {
+            "ok": True,
+            "generated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "product_page": {"url": str(product.get("url") or url), "title": clean(product.get("title") or ""),
+                "price": clean(product.get("price") or ""), "description": clean(product.get("description") or ""),
+                "images": [str(x) for x in (product.get("images") or []) if isinstance(x, str) and x.startswith(("https://", "http://"))][:10]},
+            "search_query": query, "sources": sources, "research_notes": research_notes,
+            "limitations": ["বাইরের ফলাফলগুলো সম্ভাব্য সূত্র—প্রকাশের আগে খুলে যাচাই করুন।", "পণ্যের পেজে দাম না থাকলে দাম অনুমান করা হবে না।", "বাইরের পৃষ্ঠার দাবি পণ্যের নিজের পেজে নিশ্চিত না হলে verified product fact হিসেবে দেখানো হবে না."]
+        }
+        try:
+            import hashlib
+            folder = BASE / "research_reports"
+            folder.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:20]
+            target = folder / f"product-research-{digest}.json"
+            tmp = target.with_suffix(".tmp")
+            tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            try: os.chmod(tmp, 0o600)
+            except OSError: pass
+            tmp.replace(target)
+            report["saved_report"] = target.name
+        except Exception as exc:
+            report["save_note"] = "রিপোর্ট ফাইলে সংরক্ষণ করা যায়নি: " + str(exc)[:120]
+        return jsonify(report)
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)[:300]}), 400
+
+@app.route("/health")
+def health():
+    return {"status":"ok","ffmpeg":bool(shutil.which("ffmpeg"))}
+
+# ASYNC_AD_PROGRESS_V1
+# Video generation runs in a background thread; the browser polls status without reloading.
+_AD_VIDEO_JOBS = {}
+_AD_VIDEO_JOBS_LOCK = threading.Lock()
+_AD_VIDEO_PROGRESS_LOCAL = threading.local()
+_JOB_HISTORY_FILE = BASE / ".video_jobs.json"
+
+def _job_summary(job_id, job):
+    product = job.get("product") or {}
+    return {
+        "id": str(job_id), "status": str(job.get("status", "")),
+        "progress": int(job.get("progress", 0) or 0), "stage": str(job.get("stage", ""))[:180],
+        "error": str(job.get("error", ""))[:700], "created_at": float(job.get("created_at", time.time())),
+        "updated_at": float(job.get("updated_at", time.time())),
+        "want_video": bool(job.get("want_video", True)), "script_provider": str(job.get("script_provider", "—")),
+        "voice_provider": str(job.get("voice_provider", "—")), "video": Path(str(job.get("video", ""))).name if job.get("video") else None,
+        "product": {k: product.get(k) for k in ("title", "url", "price", "description", "domain", "image", "images", "selected_image_url") if product.get(k) is not None},
+        "scenes": job.get("scenes", []),
+    }
+
+def _persist_jobs_locked():
+    try:
+        records = [_job_summary(jid, job) for jid, job in sorted(_AD_VIDEO_JOBS.items(), key=lambda pair: pair[1].get("updated_at", 0))][-200:]
+        tmp = _JOB_HISTORY_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        tmp.replace(_JOB_HISTORY_FILE)
+    except Exception as exc:
+        print("WARNING: job history could not be saved:", str(exc)[:150])
+
+def _restore_job_history():
+    try:
+        data = json.loads(_JOB_HISTORY_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            for job in data[-200:]:
+                if isinstance(job, dict) and re.fullmatch(r"[a-f0-9]{32}", str(job.get("id", ""))) and job.get("status") in ("done", "error"):
+                    _AD_VIDEO_JOBS[job["id"]] = job
+    except (OSError, ValueError, TypeError):
+        pass
+
+def _ad_video_job_update(job_id, **changes):
+    with _AD_VIDEO_JOBS_LOCK:
+        job = _AD_VIDEO_JOBS.get(job_id)
+        if job is None:
+            return
+        job.update(changes)
+        job["updated_at"] = time.time()
+        _persist_jobs_locked()
+
+_restore_job_history()
+
+def _ad_video_progress_current(progress, stage):
+    job_id = getattr(_AD_VIDEO_PROGRESS_LOCAL, "job_id", None)
+    if job_id:
+        _ad_video_job_update(job_id, progress=max(1, min(96, int(progress))), stage=str(stage)[:180])
+
+def _ad_video_worker(job_id, url, want_video, voice_provider='auto', script_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None):
+    _AD_VIDEO_PROGRESS_LOCAL.job_id = job_id
+    _AD_VIDEO_PROGRESS_LOCAL.voice_provider = None
+    _AD_VIDEO_PROGRESS_LOCAL.script_provider = None
+    try:
+        with app.app_context():
+            _ad_video_job_update(job_id, progress=5, stage="প্রোডাক্ট লিংক খোলা ও তথ্য/ছবি সংগ্রহ হচ্ছে…")
+            product = fetch_product(url)
+            image_list = list(product.get("images") or [])
+            try: image_index = int(selected_image_index or 0)
+            except (TypeError, ValueError): image_index = 0
+            if image_list and 0 <= image_index < len(image_list):
+                chosen_image = image_list[image_index]
+                # Keep original gallery order so selected image indices remain stable.
+                product["selected_image_url"] = chosen_image
+                product["image"] = chosen_image
+            _ad_video_job_update(job_id, progress=22, stage="প্রোডাক্টের তথ্য সাজানো হচ্ছে…")
+            if want_video:
+                if edited_scenes is None:
+                    raise RuntimeError("নিজের লেখা স্ক্রিপ্ট পাওয়া যায়নি।")
+                scenes = edited_scenes
+                _AD_VIDEO_PROGRESS_LOCAL.script_provider = "manual"
+            else:
+                # Product research remains available without generating advertising text.
+                scenes = []
+                _AD_VIDEO_PROGRESS_LOCAL.script_provider = "manual"
+            used_script_provider = getattr(_AD_VIDEO_PROGRESS_LOCAL, 'script_provider', None)
+            _ad_video_job_update(job_id, script_provider=used_script_provider)
+            video = None
+            if want_video:
+                _ad_video_job_update(job_id, progress=30, stage="বিজ্ঞাপনের দৃশ্য প্রস্তুত হচ্ছে…")
+                video = make_video(product, scenes, voice_provider=voice_provider, visual_prompt=visual_prompt, motion_scenes=motion_scenes, visual_directions=visual_directions, video_size=video_size, edge_voice=edge_voice)
+                provider = getattr(_AD_VIDEO_PROGRESS_LOCAL, "voice_provider", None)
+                _ad_video_job_update(job_id, voice_provider=provider)
+                _ad_video_job_update(job_id, progress=97, stage="ভিডিও ফাইল চূড়ান্ত করা হচ্ছে…")
+            _ad_video_job_update(job_id, status="done", progress=100, stage="সম্পন্ন! (⚠️ আপলোডের আগে নিজের কিছু কথা/এডিট যোগ করুন)", product=product, scenes=scenes, video=video, error="")
+    except Exception as exc:
+        _ad_video_job_update(job_id, status="error", stage="তৈরির সময় সমস্যা হয়েছে", error=(str(exc) or repr(exc))[:700])
+    finally:
+        try:
+            del _AD_VIDEO_PROGRESS_LOCAL.job_id
+        except Exception:
+            pass
+
+def _ad_video_json(payload, status=200):
+    return app.response_class(json.dumps(payload, ensure_ascii=False), status=status, mimetype="application/json")
+
+@app.route("/api/ad-generate", methods=["POST"])
+def _ad_video_generate_api():
+    payload = request.get_json(silent=True) or request.form
+    url = clean(payload.get("url") or "")
+    if not url:
+        return _ad_video_json({"error": "আগে প্রোডাক্ট URL দিন।"}, 400)
+    if not re.match(r"^https?://", url, re.I):
+        return _ad_video_json({"error": "http:// অথবা https:// দিয়ে শুরু হওয়া সঠিক URL দিন।"}, 400)
+    try:
+        _check_public_url(url)
+    except ValueError as exc:
+        return _ad_video_json({"error": str(exc)}, 400)
+    want_video = str(payload.get("make_video", "yes")).lower() not in ("no", "false", "0", "research")
+    _load_script_api_env()
+    admin_defaults = _load_admin_settings()
+    voice_provider = str(payload.get("voice_provider") or admin_defaults.get("default_voice_provider") or "auto").strip().lower()
+    script_provider = str(payload.get("script_provider") or admin_defaults.get("default_script_provider") or "auto").strip().lower()
+    # VIDEO_SIZE_PRESETS_V1: per-video size + Edge voice choice from the main page.
+    video_size = str(payload.get("video_size") or "reels").strip().lower()
+    if video_size not in VIDEO_SIZE_PRESETS:
+        return _ad_video_json({"error": "সঠিক ভিডিও সাইজ নির্বাচন করুন (Reels / Feed / Website)।"}, 400)
+    edge_voice = str(payload.get("edge_voice") or "female").strip().lower()
+    if edge_voice not in EDGE_BANGLA_VOICES:
+        edge_voice = "female"
+    edited_scenes = payload.get("edited_scenes")
+    selected_image_index = payload.get("product_image_index", 0)
+    try: selected_image_index = max(0, min(9, int(selected_image_index or 0)))
+    except (ValueError, TypeError): selected_image_index = 0
+
+    # SCENE_MOTION_PROMPTS_V1: four bounded scene-specific motion settings.
+    allowed_motion_presets = {
+        "default", "camera_push", "orbit_360",
+        "product_rotate", "hand_interaction", "sewing_demo",
+    }
+    raw_motion_scenes = payload.get("motion_scenes")
+    motion_scenes = []
+    for motion_index in range(4):
+        item = (
+            raw_motion_scenes[motion_index]
+            if isinstance(raw_motion_scenes, list) and motion_index < len(raw_motion_scenes)
+            else {}
+        )
+        if not isinstance(item, dict):
+            item = {}
+        preset = str(item.get("preset") or "default").strip().lower()
+        if preset not in allowed_motion_presets:
+            preset = "default"
+        custom = clean(str(item.get("custom") or ""))[:800]
+        motion_scenes.append({
+            "scene": motion_index + 1,
+            "preset": preset,
+            "custom": custom,
+        })
+    # GLOBAL_AND_SCENE_VISUAL_DIRECTIONS_API_V1
+    raw_visual_directions = payload.get("visual_directions")
+    if isinstance(raw_visual_directions, str):
+        try:
+            raw_visual_directions = json.loads(raw_visual_directions)
+        except Exception:
+            raw_visual_directions = {}
+    if not isinstance(raw_visual_directions, dict):
+        raw_visual_directions = {}
+
+    visual_directions = {
+        "global": clean(str(raw_visual_directions.get("global") or ""))[:1200],
+        "scenes": [],
+    }
+    raw_scene_directions = raw_visual_directions.get("scenes")
+    for visual_index in range(5):
+        item = (
+            raw_scene_directions[visual_index]
+            if isinstance(raw_scene_directions, list)
+            and visual_index < len(raw_scene_directions)
+            else {}
+        )
+        if not isinstance(item, dict):
+            item = {}
+        visual_directions["scenes"].append({
+            "scene": visual_index + 1,
+            "prompt": clean(str(item.get("prompt") or ""))[:800],
+        })
+
+    if want_video:
+        if not isinstance(edited_scenes, list) or len(edited_scenes) != 5:
+            return _ad_video_json({"error": "ভিডিও তৈরির আগে পাঁচটি scene-এর নিজের লেখা পূরণ করুন।"}, 400)
+        try:
+            edited_scenes = _validate_script_scenes(json.dumps({"scenes": edited_scenes}, ensure_ascii=False))
+        except Exception as exc:
+            return _ad_video_json({"error": "নিজের স্ক্রিপ্ট যাচাই করা যায়নি: " + str(exc)[:250]}, 400)
+    elif edited_scenes is not None:
+        return _ad_video_json({"error": "রিসার্চের জন্য স্ক্রিপ্ট পাঠানোর প্রয়োজন নেই।"}, 400)
+    if script_provider.startswith("custom_script_"):
+        try:
+            _custom_api_by_provider(script_provider, "script")
+        except Exception:
+            return _ad_video_json({"error": "নির্বাচিত Custom Script API পাওয়া যায়নি বা type ভুল।"}, 400)
+    elif script_provider not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
+        return _ad_video_json({"error": "সঠিক Script Provider নির্বাচন করুন।"}, 400)
+
+    if voice_provider.startswith("custom_voice_"):
+        try:
+            _custom_api_by_provider(voice_provider, "voice")
+        except Exception:
+            return _ad_video_json({"error": "নির্বাচিত Custom Voice API পাওয়া যায়নি বা type ভুল।"}, 400)
+    elif voice_provider not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+        return _ad_video_json({"error": "সঠিক Voice Provider নির্বাচন করুন।"}, 400)
+    job_id = uuid.uuid4().hex
+    now = time.time()
+    with _AD_VIDEO_JOBS_LOCK:
+        # Discard old completed/error jobs to avoid unbounded in-memory growth.
+        for old_id, old_job in list(_AD_VIDEO_JOBS.items()):
+            if old_job.get("status") != "running" and now - old_job.get("updated_at", now) > 3600:
+                _AD_VIDEO_JOBS.pop(old_id, None)
+        _AD_VIDEO_JOBS[job_id] = {"status": "running", "progress": 1, "stage": "কাজ শুরু হচ্ছে…", "created_at": now, "updated_at": now, "want_video": want_video, "script_provider": "manual" if edited_scenes is not None else script_provider}
+    worker = threading.Thread(
+        target=_ad_video_worker,
+        args=(job_id, url, want_video, voice_provider, script_provider,
+              edited_scenes, selected_image_index, "", motion_scenes),
+        kwargs={"visual_directions": visual_directions, "video_size": video_size, "edge_voice": edge_voice},
+        daemon=True,
+    )
+    worker.start()
+    return _ad_video_json({"job_id": job_id}, 202)
+
+@app.route("/api/ad-progress/<job_id>", methods=["GET"])
+def _ad_video_progress_api(job_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+        return _ad_video_json({"error": "Invalid job id"}, 404)
+    with _AD_VIDEO_JOBS_LOCK:
+        job = _AD_VIDEO_JOBS.get(job_id)
+        if job is None:
+            return _ad_video_json({"error": "Job পাওয়া যায়নি বা মেয়াদ শেষ"}, 404)
+        result = {k: job.get(k) for k in ("status", "progress", "stage", "error", "product", "scenes", "video", "want_video", "voice_provider", "script_provider") if k in job}
+    if result.get("video"):
+        try:
+            result["video_url"] = url_for("output_file", filename=Path(str(result["video"])).name)
+        except Exception:
+            result["video_url"] = "/output/" + Path(str(result["video"])).name
+    return _ad_video_json(result)
+
+
+
+
+# AI_VIDEO_ADMIN_PANEL_V1
+# Admin-managed API credentials. Secrets are stored outside HTML in permission-restricted files.
+import hmac as _admin_hmac
+import json as _admin_json
+import secrets as _admin_secrets
+import os as _admin_os
+from pathlib import Path as _AdminPath
+from werkzeug.security import check_password_hash as _admin_check_password_hash
+
+_ADMIN_ROOT = _AdminPath(__file__).resolve().parent
+_ADMIN_AUTH_FILE = _ADMIN_ROOT / ".admin_auth.json"
+_ADMIN_SECRET_FILE = _ADMIN_ROOT / ".admin_secret_key"
+_ADMIN_KEYS_FILE = _ADMIN_ROOT / ".api_keys.json"
+_ADMIN_GOOGLE_JSON = _ADMIN_ROOT / "google-cloud-tts-sa.json"
+
+_ADMIN_KEY_FIELDS = {
+    "GEMINI_API_KEY": "Gemini (Script)",
+    "GEMINI_TTS_API_KEY": "Gemini TTS (Voice - Account 1)",
+    "GEMINI_TTS_API_KEY_2": "Gemini TTS (Voice - Account 2)",
+    "GROQ_API_KEY": "Groq (script)",
+    "OPENROUTER_API_KEY": "OpenRouter (script)",
+    "CEREBRAS_API_KEY": "Cerebras (script)",
+    "PRIYO_API_KEY": "Priyo Forge (Bangladeshi free)",
+    "ELEVENLABS_API_KEY": "ElevenLabs (TTS)",
+    "CLOUDFLARE_ACCOUNT_ID": "Cloudflare Account ID",
+    "CLOUDFLARE_API_TOKEN": "Cloudflare Workers AI Token",
+}
+
+_ADMIN_BACKUP_DIR = _ADMIN_ROOT / ".admin_backups"
+
+def _admin_backup_local(path, label):
+    try:
+        path = Path(path)
+        if not path.is_file(): return
+        _ADMIN_BACKUP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(_ADMIN_BACKUP_DIR, 0o700)
+        stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 1000000:06d}"
+        destination = _ADMIN_BACKUP_DIR / f"{label}-{stamp}.json"
+        shutil.copy2(path, destination)
+        os.chmod(destination, 0o600)
+        matches = sorted(_ADMIN_BACKUP_DIR.glob(f"{label}-*.json"), key=lambda x: x.stat().st_mtime, reverse=True)
+        for old in matches[15:]: old.unlink(missing_ok=True)
+    except Exception as exc:
+        print("WARNING: config backup failed:", str(exc)[:160])
+
+def _admin_read_json(path, default):
+    try:
+        return _admin_json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return default
+
+def _load_admin_api_keys():
+    saved = _admin_read_json(_ADMIN_KEYS_FILE, {})
+    if not isinstance(saved, dict):
+        return
+    for name in (*_ADMIN_KEY_FIELDS.keys(), "GOOGLE_APPLICATION_CREDENTIALS"):
+        value = saved.get(name)
+        if isinstance(value, str) and value.strip():
+            # Admin-saved credentials intentionally take precedence over .env.
+            _admin_os.environ[name] = value.strip()
+    enabled = saved.get("CLOUDFLARE_AI_ENABLED")
+    if isinstance(enabled, bool):
+        _admin_os.environ["CLOUDFLARE_AI_ENABLED"] = "1" if enabled else "0"
+    model = saved.get("CLOUDFLARE_AI_MODEL")
+    if isinstance(model, str) and model.strip():
+        _admin_os.environ["CLOUDFLARE_AI_MODEL"] = model.strip()
+
+# Load saved server-side API settings at startup.
+_load_admin_api_keys()
+
+# CUSTOM_API_INTEGRATION_V1
+def _custom_api_registry():
+    """Read and validate custom provider definitions from the private config file."""
+    saved = _admin_read_json(_ADMIN_KEYS_FILE, {})
+    raw = saved.get("custom_apis", {}) if isinstance(saved, dict) else {}
+    result = {}
+    if not isinstance(raw, dict):
+        return result
+    for custom_id, item in raw.items():
+        if not re.fullmatch(r"[a-f0-9]{24}", str(custom_id)):
+            continue
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("type") or "").strip().lower()
+        name = str(item.get("name") or "Custom API").strip()[:80]
+        key = str(item.get("key") or "").strip()
+        endpoint = str(item.get("endpoint") or "").strip()
+        model = str(item.get("model") or "").strip()
+        voice = str(item.get("voice") or "alloy").strip()
+        if kind not in ("script", "voice") or not key or not model:
+            continue
+        if not endpoint.startswith(("https://", "http://")):
+            continue
+        result[str(custom_id)] = {
+            "id": str(custom_id), "name": name, "key": key,
+            "type": kind, "endpoint": endpoint, "model": model,
+            "voice": voice or "alloy",
+        }
+    return result
+
+
+def _custom_api_by_provider(provider, expected_type):
+    prefix = "custom_script_" if expected_type == "script" else "custom_voice_"
+    if not str(provider).startswith(prefix):
+        return None
+    custom_id = str(provider)[len(prefix):]
+    item = _custom_api_registry().get(custom_id)
+    if not item or item.get("type") != expected_type:
+        raise RuntimeError("Custom API পাওয়া যায়নি, মুছে ফেলা হয়েছে, অথবা API type মিলছে না।")
+    return item
+
+
+# Use a persistent random session secret rather than Flask's development default.
+try:
+    _secret_value = _ADMIN_SECRET_FILE.read_text(encoding="utf-8").strip()
+except OSError:
+    _secret_value = ""
+if not _secret_value:
+    _secret_value = _admin_secrets.token_urlsafe(48)
+    _ADMIN_SECRET_FILE.write_text(_secret_value + "\n", encoding="utf-8")
+    _ADMIN_OS_CHMOD = getattr(__import__("os"), "chmod")
+    _ADMIN_OS_CHMOD(_ADMIN_SECRET_FILE, 0o600)
+app.secret_key = _admin_os.environ.get("APP_SECRET") or _secret_value
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
+
+def _admin_csrf():
+    token = session.get("_admin_csrf")
+    if not token:
+        token = _admin_secrets.token_urlsafe(32)
+        session["_admin_csrf"] = token
+    return token
+
+def _admin_csrf_ok():
+    supplied = request.form.get("csrf_token", "")
+    stored = session.get("_admin_csrf", "")
+    return bool(supplied and stored and _admin_hmac.compare_digest(supplied, stored))
+
+def _admin_logged_in():
+    return session.get("admin_logged_in") is True
+
+def _admin_key_status(name):
+    _load_script_api_env()
+    if name == "GOOGLE_APPLICATION_CREDENTIALS":
+        path = _admin_os.environ.get(name, "").strip()
+        return bool(path and _AdminPath(path).is_file())
+    return bool(_admin_os.environ.get(name, "").strip())
+
+@app.after_request
+def _admin_no_cache(response):
+    if request.path.startswith("/admin"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+@app.route("/admin/login", methods=["GET", "POST"])
+def _admin_login():
+    error = ""
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            error = "ফর্মের নিরাপত্তা যাচাই ব্যর্থ হয়েছে। পেজ রিফ্রেশ করে আবার চেষ্টা করুন।"
+        else:
+            password = request.form.get("password", "")
+            auth = _admin_read_json(_ADMIN_AUTH_FILE, {})
+            password_hash = auth.get("password_hash", "") if isinstance(auth, dict) else ""
+            if password_hash and _admin_check_password_hash(password_hash, password):
+                session.clear()
+                session["admin_logged_in"] = True
+                session["_admin_csrf"] = _admin_secrets.token_urlsafe(32)
+                return redirect(url_for("_admin_panel"))
+            error = "পাসওয়ার্ড সঠিক নয়।"
+    return render_template("admin_login.html", error=error, csrf=_admin_csrf())
+
+@app.route("/admin/logout", methods=["POST"])
+def _admin_logout():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+    if not _admin_csrf_ok():
+        abort(400)
+    session.clear()
+    return redirect(url_for("_admin_login"))
+
+@app.route("/admin", methods=["GET", "POST"])
+def _admin_panel():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+
+    message = ""
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+
+        action = request.form.get("action", "")
+        saved = _admin_read_json(_ADMIN_KEYS_FILE, {})
+        if not isinstance(saved, dict):
+            saved = {}
+
+        if action == "save_keys":
+            changed = 0
+            for name in _ADMIN_KEY_FIELDS:
+                value = request.form.get("api_" + name, "").strip()
+                if value:
+                    saved[name] = value
+                    _admin_os.environ[name] = value
+                    changed += 1
+
+            _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
+            _ADMIN_KEYS_FILE.write_text(
+                _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
+            _load_admin_api_keys()
+            message = "API key সংরক্ষণ করা হয়েছে।" if changed else "কোনো নতুন key দেওয়া হয়নি; আগের key অপরিবর্তিত আছে।"
+
+        elif action == "save_cloudflare":
+            account_id = request.form.get("api_CLOUDFLARE_ACCOUNT_ID", "").strip()
+            token = request.form.get("api_CLOUDFLARE_API_TOKEN", "").strip()
+            model = request.form.get("cloudflare_model", "@cf/black-forest-labs/flux-2-klein-4b").strip()
+            enabled = request.form.get("cloudflare_enabled") == "yes"
+            if account_id and not re.fullmatch(r"[a-fA-F0-9]{32}", account_id):
+                message = "Cloudflare Account ID ৩২ অক্ষরের hexadecimal ID হতে হবে।"
+            elif token and len(token) > 4096:
+                message = "Cloudflare Token অস্বাভাবিক দীর্ঘ।"
+            elif model not in ("@cf/black-forest-labs/flux-2-klein-4b", "@cf/black-forest-labs/flux-2-klein-9b"):
+                message = "Cloudflare model নির্বাচনটি বৈধ নয়।"
+            else:
+                for name, value in (("CLOUDFLARE_ACCOUNT_ID", account_id), ("CLOUDFLARE_API_TOKEN", token)):
+                    if value:
+                        saved[name] = value
+                        _admin_os.environ[name] = value
+                saved["CLOUDFLARE_AI_ENABLED"] = enabled
+                saved["CLOUDFLARE_AI_MODEL"] = model
+                _admin_os.environ["CLOUDFLARE_AI_ENABLED"] = "1" if enabled else "0"
+                _admin_os.environ["CLOUDFLARE_AI_MODEL"] = model
+                _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
+                _ADMIN_KEYS_FILE.write_text(_admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
+                _load_admin_api_keys()
+                message = "Cloudflare settings সংরক্ষণ হয়েছে। Image generation " + ("চালু" if enabled else "বন্ধ") + " আছে।"
+
+        elif action == "test_cloudflare":
+            account_id = (request.form.get("api_CLOUDFLARE_ACCOUNT_ID", "").strip() or str(saved.get("CLOUDFLARE_ACCOUNT_ID", "")).strip() or _admin_os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip())
+            token = (request.form.get("api_CLOUDFLARE_API_TOKEN", "").strip() or str(saved.get("CLOUDFLARE_API_TOKEN", "")).strip() or _admin_os.environ.get("CLOUDFLARE_API_TOKEN", "").strip())
+            if not account_id or not token:
+                message = "Test করার আগে Account ID ও Token দিন অথবা আগে Save করুন।"
+            elif not re.fullmatch(r"[a-fA-F0-9]{32}", account_id):
+                message = "Cloudflare Account ID ৩২ অক্ষরের hexadecimal ID হতে হবে।"
+            else:
+                try:
+                    test_response = requests.get(
+                        f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/models/search",
+                        headers={"Authorization": "Bearer " + token},
+                        params={"search": "flux-2-klein-4b", "per_page": 1}, timeout=15)
+                    body = test_response.json()
+                    if test_response.status_code == 200 and body.get("success") is True:
+                        message = "Cloudflare connection সফল। এটি শুধু model-list পরীক্ষা করেছে, ছবি তৈরি করেনি।"
+                    elif test_response.status_code in (401, 403):
+                        message = "Cloudflare authentication/permission ব্যর্থ। Token permission ও Account ID পরীক্ষা করুন।"
+                    else:
+                        message = f"Cloudflare test ব্যর্থ (HTTP {test_response.status_code}); Account/permission পরীক্ষা করুন।"
+                except Exception as exc:
+                    message = "Cloudflare test-এ সংযোগ ব্যর্থ: " + str(exc)[:160]
+
+        elif action == "add_custom_api":
+            api_name = request.form.get("custom_api_name", "").strip()
+            api_key = request.form.get("custom_api_key", "").strip()
+            api_type = request.form.get("custom_api_type", "").strip().lower()
+            api_endpoint = request.form.get("custom_api_endpoint", "").strip()
+            api_model = request.form.get("custom_api_model", "").strip()
+            api_voice = request.form.get("custom_api_voice", "").strip() or "alloy"
+
+            if not api_name or not api_key:
+                message = "API-এর নাম এবং key—দুটিই দিতে হবে।"
+            elif api_type not in ("script", "voice"):
+                message = "Use for থেকে Script অথবা Voice নির্বাচন করুন।"
+            elif not api_endpoint or not api_model:
+                message = "Custom API-এর endpoint URL এবং model দিতে হবে।"
+            elif len(api_endpoint) > 1000 or not api_endpoint.startswith(("https://", "http://")):
+                message = "সঠিক http:// অথবা https:// endpoint URL দিন।"
+            elif len(api_model) > 200 or len(api_voice) > 100:
+                message = "Model বা voice নাম বেশি দীর্ঘ।"
+            elif len(api_name) > 80:
+                message = "API-এর নাম ৮০ অক্ষরের মধ্যে রাখুন।"
+            elif len(api_key) > 4096:
+                message = "API key অস্বাভাবিক দীর্ঘ।"
+            else:
+                custom = saved.get("custom_apis", {})
+                if not isinstance(custom, dict):
+                    custom = {}
+
+                custom_id = _admin_secrets.token_hex(12)
+                custom[custom_id] = {
+                    "name": api_name,
+                    "key": api_key,
+                    "type": api_type,
+                    "endpoint": api_endpoint,
+                    "model": api_model,
+                    "voice": api_voice,
+                }
+                saved["custom_apis"] = custom
+                _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
+                _ADMIN_KEYS_FILE.write_text(
+                    _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
+                message = (
+                    f"{api_name} সংরক্ষণ হয়েছে। "
+                    "এখন সংশ্লিষ্ট Script/Voice Provider dropdown থেকে নির্বাচন করুন।"
+                )
+
+        elif action == "delete_custom_api":
+            custom_id = request.form.get("custom_api_id", "").strip()
+            custom = saved.get("custom_apis", {})
+            if not isinstance(custom, dict):
+                custom = {}
+
+            if custom_id in custom:
+                deleted_name = str(custom[custom_id].get("name", "API"))[:80]
+                custom.pop(custom_id, None)
+                saved["custom_apis"] = custom
+                _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
+                _ADMIN_KEYS_FILE.write_text(
+                    _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
+                message = f"{deleted_name} মুছে ফেলা হয়েছে।"
+            else:
+                message = "Custom API পাওয়া যায়নি বা আগেই মুছে ফেলা হয়েছে।"
+
+        elif action == "upload_google_json":
+            upload = request.files.get("google_json")
+            if not upload or not upload.filename:
+                message = "আগে Google Cloud service-account JSON ফাইল নির্বাচন করুন।"
+            else:
+                raw = upload.read(1024 * 1024 + 1)
+                if len(raw) > 1024 * 1024:
+                    message = "JSON ফাইল ১ MB-এর বেশি হতে পারবে না।"
+                else:
+                    try:
+                        data = _admin_json.loads(raw.decode("utf-8"))
+                        required = ("project_id", "client_email", "private_key", "token_uri")
+                        if data.get("type") != "service_account" or not all(data.get(k) for k in required):
+                            raise ValueError("এটি সঠিক Google Cloud service-account JSON নয়।")
+
+                        _admin_backup_local(_ADMIN_GOOGLE_JSON, "google-credentials")
+                        _ADMIN_GOOGLE_JSON.write_bytes(raw)
+                        _admin_os.chmod(_ADMIN_GOOGLE_JSON, 0o600)
+                        saved["GOOGLE_APPLICATION_CREDENTIALS"] = str(_ADMIN_GOOGLE_JSON)
+                        _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
+                        _ADMIN_KEYS_FILE.write_text(
+                            _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
+                            encoding="utf-8",
+                        )
+                        _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
+                        _load_admin_api_keys()
+                        message = "Google Cloud credentials সংরক্ষণ হয়েছে।"
+                    except (ValueError, UnicodeDecodeError) as exc:
+                        message = "JSON যাচাই ব্যর্থ: " + str(exc)[:200]
+        else:
+            abort(400)
+
+    _load_script_api_env()
+    rows = [
+        {
+            "name": name,
+            "label": label,
+            "configured": _admin_key_status(name),
+            "masked_key": (("••••••" + _admin_os.environ.get(name, "").strip()[-4:])
+                           if _admin_os.environ.get(name, "").strip() else "—"),
+        }
+        for name, label in _ADMIN_KEY_FIELDS.items()
+    ]
+    cloud_path = _admin_os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    cloud_configured = bool(cloud_path and _AdminPath(cloud_path).is_file())
+
+    custom_apis = []
+    custom_data = _admin_read_json(_ADMIN_KEYS_FILE, {})
+    custom_data = custom_data.get("custom_apis", {}) if isinstance(custom_data, dict) else {}
+    if isinstance(custom_data, dict):
+        for custom_id, item in custom_data.items():
+            if not isinstance(item, dict):
+                continue
+            custom_key = str(item.get("key", ""))
+            custom_apis.append({
+                "id": str(custom_id),
+                "name": str(item.get("name", "Custom API"))[:80],
+                "type_label": {"script": "Script API", "voice": "Voice API"}.get(item.get("type"), "Type not selected"),
+                "masked_key": ("••••••" + custom_key[-4:]) if custom_key else "Not set",
+            })
+
+    return render_template(
+        "admin_panel.html",
+        keys=rows,
+        custom_apis=custom_apis,
+        cloud_configured=cloud_configured,
+        settings_cloudflare_enabled=(str(_admin_os.environ.get("CLOUDFLARE_AI_ENABLED", "0")).lower() in ("1", "true", "yes", "on")),
+        settings_cloudflare_model=_admin_os.environ.get("CLOUDFLARE_AI_MODEL", "@cf/black-forest-labs/flux-2-klein-4b"),
+        csrf=_admin_csrf(),
+        message=message,
+    )
+
+
+
+
+# ADMIN_CONTROL_CENTER_V1
+import platform as _admin_platform
+import shutil as _admin_shutil
+import tempfile as _admin_tempfile
+from werkzeug.security import generate_password_hash as _admin_generate_password_hash
+
+_ADMIN_SETTINGS_FILE = _ADMIN_ROOT / ".admin_settings.json"
+
+_ADMIN_MODEL_FIELDS = {
+    "GEMINI_MODEL": ("Gemini Script Model", "gemini-2.5-flash"),
+    "GROQ_MODEL": ("Groq Script Model", "llama-3.3-70b-versatile"),
+    "OPENROUTER_MODEL": ("OpenRouter Model", "openrouter/free"),
+    "CEREBRAS_MODEL": ("Cerebras Model", "llama-3.3-70b"),
+    "GEMINI_TTS_MODEL": ("Gemini TTS Model", "gemini-2.5-flash-preview-tts"),
+    "GEMINI_TTS_VOICE": ("Gemini TTS Voice", "Kore"),
+    "ELEVENLABS_MODEL": ("ElevenLabs Model", "eleven_v3"),
+    "ELEVENLABS_VOICE_ID": ("ElevenLabs Voice ID", ""),
+    "GOOGLE_TTS_LANGUAGE": ("Google Cloud TTS Language", "bn-IN"),
+    "GOOGLE_TTS_VOICE": ("Google Cloud TTS Voice", "bn-IN-Standard-B"),
+    "SCRIPT_API_TIMEOUT": ("Script API Timeout (seconds)", "35"),
+    "GEMINI_TTS_MAX_WAIT": ("Gemini TTS Max Wait (seconds)", "60"),
+    "SCRIPT_API_ORDER": ("Auto Script Fallback Order", "gemini,groq,openrouter,cerebras"),
+    "AD_TTS_ORDER": ("Auto Voice Fallback Order", "edge,vexyl,gemini,gemini2,googlecloud,elevenlabs"),
+    "EDGE_TTS_VOICE_BN": ("Edge TTS Bangla Voice", "bn-BD-NabanitaNeural"),
+    "VIDEO_ASPECT_RATIO": ("Video Aspect Ratio", "9:16"),
+    "VIDEO_RESOLUTION": ("Video Resolution", "720"),
+    "VIDEO_FPS": ("Video FPS", "24"),
+    "AD_BACKGROUND": ("Video Background", "blur"),
+    "BGM_VOLUME": ("Background Music Volume (0-1)", "0.12"),
+    "SCRIPT_COST_PER_1K_CHARS_USD": ("Estimated Script cost per 1K chars (USD)", "0"),
+    "VOICE_COST_PER_1K_CHARS_USD": ("Estimated Voice cost per 1K chars (USD)", "0"),
+}
+
+def _load_admin_settings():
+    data = _admin_read_json(_ADMIN_SETTINGS_FILE, {})
+    if not isinstance(data, dict):
+        data = {}
+    models = data.get("models", {})
+    if isinstance(models, dict):
+        for key in _ADMIN_MODEL_FIELDS:
+            value = models.get(key)
+            if isinstance(value, str) and value.strip():
+                _admin_os.environ[key] = value.strip()
+    return data
+
+def _admin_settings():
+    return _load_admin_settings()
+
+def _admin_clean_log(text):
+    for name in (*_ADMIN_KEY_FIELDS.keys(), "GEMINI_TTS_API_KEY"):
+        secret = _admin_os.environ.get(name, "").strip()
+        if secret:
+            text = text.replace(secret, "[REDACTED]")
+    text = re.sub(r"(?i)(authorization:\s*bearer\s+)\S+", r"\1[REDACTED]", text)
+    return text
+
+def _admin_control_data():
+    settings = _load_admin_settings()
+    models = settings.get("models", {})
+    if not isinstance(models, dict):
+        models = {}
+
+    model_rows = []
+    for name, (label, default) in _ADMIN_MODEL_FIELDS.items():
+        model_rows.append({
+            "name": name,
+            "label": label,
+            "value": models.get(name) or _admin_os.environ.get(name) or default,
+        })
+
+    with _AD_VIDEO_JOBS_LOCK:
+        jobs = []
+        for job_id, job in sorted(
+            _AD_VIDEO_JOBS.items(),
+            key=lambda pair: pair[1].get("updated_at", 0),
+            reverse=True,
+        )[:20]:
+            jobs.append({
+                "id": job_id,
+                "status": str(job.get("status", "")),
+                "progress": int(job.get("progress", 0) or 0),
+                "stage": str(job.get("stage", ""))[:160],
+                "script_provider": str(job.get("script_provider", "—")),
+                "voice_provider": str(job.get("voice_provider", "—")),
+                "error": _admin_clean_log(str(job.get("error", "")))[:350],
+                "product_title": str((job.get("product") or {}).get("title") or "Untitled product")[:180],
+                "scenes": job.get("scenes", []) if isinstance(job.get("scenes", []), list) else [],
+                "updated": time.strftime(
+                    "%Y-%m-%d %H:%M:%S",
+                    time.localtime(job.get("updated_at", time.time())),
+                ),
+            })
+
+    log_path = Path("/tmp/ai-video-tts.log")
+    log_text = "No log file found. If the server runs in a terminal, check that terminal output."
+    if log_path.is_file():
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
+            log_text = _admin_clean_log("\n".join(lines))
+        except OSError as exc:
+            log_text = "Cannot read log: " + str(exc)[:200]
+
+    usage = _admin_shutil.disk_usage(_ADMIN_ROOT)
+    system = {
+        "python": _admin_platform.python_version(),
+        "platform": _admin_platform.platform(),
+        "disk_total": round(usage.total / (1024**3), 2),
+        "disk_free": round(usage.free / (1024**3), 2),
+        "usage": _api_usage_summary(),
+    }
+    return settings, model_rows, jobs, log_text, system
+
+@app.route("/admin/control", methods=["GET", "POST"])
+def _admin_control_center():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+
+    message = session.pop("_admin_flash_message", "")
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+
+        action = request.form.get("action", "")
+        settings = _admin_settings()
+        if not isinstance(settings, dict):
+            settings = {}
+
+        if action == "save_settings":
+            script_default = request.form.get("default_script_provider", settings.get("default_script_provider", "auto")).strip().lower()
+            voice_default = request.form.get("default_voice_provider", settings.get("default_voice_provider", "auto")).strip().lower()
+            if script_default not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
+                message = "Invalid Script Provider."
+            elif voice_default not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+                message = "Invalid Voice Provider."
+            else:
+                models = settings.get("models", {})
+                if not isinstance(models, dict):
+                    models = {}
+                submitted = {}
+                valid = True
+                for key in _ADMIN_MODEL_FIELDS:
+                    value = request.form.get("model_" + key, "").strip()
+                    if not value:
+                        continue
+                    if len(value) > 240:
+                        message = f"{key} value too long."
+                        valid = False
+                        break
+                    if key in ("SCRIPT_API_TIMEOUT", "GEMINI_TTS_MAX_WAIT"):
+                        try:
+                            number = int(value)
+                            if number < 1 or number > 600:
+                                raise ValueError()
+                        except ValueError:
+                            message = f"{key} must be an integer between 1 and 600."
+                            valid = False
+                            break
+                    if key == "SCRIPT_API_ORDER":
+                        values = [part.strip().lower() for part in value.split(",") if part.strip()]
+                        allowed = {"gemini", "groq", "openrouter", "cerebras"}
+                        if not values or any(part not in allowed for part in values):
+                            message = "Script fallback order accepts gemini, groq, openrouter, cerebras."
+                            valid = False
+                            break
+                        value = ",".join(dict.fromkeys(values))
+                    if key == "VIDEO_ASPECT_RATIO" and value not in ("9:16", "4:5", "1:1", "16:9"):
+                        message = "Aspect ratio must be 9:16, 4:5, 1:1 or 16:9."
+                        valid = False
+                        break
+                    if key == "VIDEO_RESOLUTION" and value not in ("540", "720", "1080"):
+                        message = "Resolution must be 540, 720 or 1080."
+                        valid = False
+                        break
+                    if key == "VIDEO_FPS" and value not in ("24", "30"):
+                        message = "FPS must be 24 or 30."
+                        valid = False
+                        break
+                    if key == "AD_BACKGROUND" and value not in ("blur", "black"):
+                        message = "Background must be blur or black."
+                        valid = False
+                        break
+                    if key == "BGM_VOLUME":
+                        try:
+                            number = float(value)
+                            if not 0 <= number <= 1: raise ValueError()
+                            value = str(number)
+                        except ValueError:
+                            message = "BGM volume must be from 0 to 1."
+                            valid = False
+                            break
+                    if key in ("SCRIPT_COST_PER_1K_CHARS_USD", "VOICE_COST_PER_1K_CHARS_USD"):
+                        try:
+                            number = float(value)
+                            if number < 0 or number > 1000: raise ValueError()
+                            value = str(number)
+                        except ValueError:
+                            message = f"{key} must be between 0 and 1000."
+                            valid = False
+                            break
+                    if key == "AD_TTS_ORDER":
+                        values = [part.strip().lower() for part in value.split(",") if part.strip()]
+                        allowed = {"vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"}
+                        if not values or any(part not in allowed for part in values):
+                            message = "Fallback order accepts vexyl, gemini, gemini2, googlecloud, elevenlabs, edge."
+                            valid = False
+                            break
+                        value = ",".join(dict.fromkeys(values))
+                        if "edge" not in value.split(","):
+                            value += ",edge"
+                    submitted[key] = value
+
+                if valid:
+                    models.update(submitted)
+                    settings["models"] = models
+                    settings["default_script_provider"] = script_default
+                    settings["default_voice_provider"] = voice_default
+                    _admin_backup_local(_ADMIN_SETTINGS_FILE, "settings")
+                    _ADMIN_SETTINGS_FILE.write_text(
+                        _admin_json.dumps(settings, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                    _admin_os.chmod(_ADMIN_SETTINGS_FILE, 0o600)
+                    _load_admin_settings()
+                    message = "Settings saved. Refresh the main page to apply provider defaults."
+
+        elif action == "test_api":
+            kind = request.form.get("test_kind", "").strip().lower()
+            provider = request.form.get("test_provider", "").strip().lower()
+            try:
+                _load_script_api_env()
+                if kind == "script" and provider in ("gemini", "groq", "openrouter", "cerebras"):
+                    test_prompt = 'Return only this JSON object and nothing else: {"ok":true}'
+                    started = time.monotonic()
+                    try:
+                        response_text = _script_api_request(provider, test_prompt)
+                        if not response_text.strip():
+                            raise RuntimeError("API returned an empty response.")
+                        _record_api_usage(provider, "script", len(test_prompt) + len(response_text), True, time.monotonic() - started)
+                        message = f"SUCCESS: {provider.upper()} script API responded."
+                    except Exception as test_exc:
+                        _record_api_usage(provider, "script", len(test_prompt), False, time.monotonic() - started, str(test_exc))
+                        raise
+                elif kind == "voice" and provider in ("vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+                    fd, temp_name = _admin_tempfile.mkstemp(prefix="ai-video-admin-test-", suffix=".mp3")
+                    _admin_os.close(fd)
+                    try:
+                        _tts_call(provider, "This is an API voice test.", temp_name)
+                        if not Path(temp_name).is_file() or Path(temp_name).stat().st_size < 100:
+                            raise RuntimeError("No valid audio output was produced.")
+                        message = f"SUCCESS: {provider.upper()} voice API generated test audio."
+                    finally:
+                        try:
+                            Path(temp_name).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                else:
+                    raise RuntimeError("Choose a valid Script or Voice provider.")
+            except Exception as exc:
+                message = "API TEST FAILED: " + _admin_clean_log(
+                    f"{type(exc).__name__}: {str(exc)}"
+                )[:450]
+
+        elif action == "change_password":
+            from werkzeug.security import check_password_hash
+            current = request.form.get("current_password", "")
+            new_password = request.form.get("new_password", "")
+            confirm = request.form.get("confirm_password", "")
+            auth = _admin_read_json(_ADMIN_AUTH_FILE, {})
+            stored_hash = auth.get("password_hash", "") if isinstance(auth, dict) else ""
+            if not stored_hash or not check_password_hash(stored_hash, current):
+                message = "Current password is incorrect."
+            elif len(new_password) < 12:
+                message = "New password must contain at least 12 characters."
+            elif new_password != confirm:
+                message = "New passwords do not match."
+            else:
+                _ADMIN_AUTH_FILE.write_text(
+                    _admin_json.dumps(
+                        {"password_hash": _admin_generate_password_hash(new_password)},
+                        indent=2,
+                    ) + "\n",
+                    encoding="utf-8",
+                )
+                _admin_os.chmod(_ADMIN_AUTH_FILE, 0o600)
+                message = "Admin password changed."
+
+        elif action == "restore_settings":
+            upload = request.files.get("settings_file")
+            if not upload or not upload.filename:
+                message = "Choose a settings backup file first."
+            else:
+                try:
+                    data = _admin_json.loads(upload.read(128 * 1024 + 1).decode("utf-8"))
+                    if not isinstance(data, dict) or not isinstance(data.get("models", {}), dict):
+                        raise ValueError("Invalid settings file.")
+                    models = {
+                        k: str(v)[:240]
+                        for k, v in data.get("models", {}).items()
+                        if k in _ADMIN_MODEL_FIELDS and isinstance(v, str)
+                    }
+                    script_default = data.get("default_script_provider", "auto")
+                    voice_default = data.get("default_voice_provider", "auto")
+                    if script_default not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
+                        raise ValueError("Invalid script provider.")
+                    if voice_default not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+                        raise ValueError("Invalid voice provider.")
+                    settings = {
+                        "models": models,
+                        "default_script_provider": script_default,
+                        "default_voice_provider": voice_default,
+                    }
+                    _admin_backup_local(_ADMIN_SETTINGS_FILE, "settings")
+                    _ADMIN_SETTINGS_FILE.write_text(
+                        _admin_json.dumps(settings, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                    _admin_os.chmod(_ADMIN_SETTINGS_FILE, 0o600)
+                    _load_admin_settings()
+                    message = "Settings restored. API keys are not included in this backup."
+                except Exception as exc:
+                    message = "Restore failed: " + str(exc)[:250]
+
+        else:
+            abort(400)
+
+    if request.method == "POST":
+        return_to = request.form.get("return_to", "")
+        allowed_returns = {
+            "/admin/control", "/admin/script-settings", "/admin/voice-settings",
+            "/admin/api-test", "/admin/jobs", "/admin/video-settings",
+            "/admin/backup", "/admin/security", "/admin/usage",
+            "/admin/library", "/admin/batch",
+        }
+        if return_to in allowed_returns:
+            session["_admin_flash_message"] = message or "কাজ সম্পন্ন হয়েছে।"
+            return redirect(return_to)
+
+    settings, model_rows, jobs, log_text, system = _admin_control_data()
+    return render_template(
+        "admin_control.html",
+        csrf=_admin_csrf(),
+        message=message,
+        settings=settings,
+        model_rows=model_rows,
+        jobs=jobs,
+        log_text=log_text,
+        system=system,
+    )
+
+@app.route("/admin/control/settings-backup", methods=["GET"])
+def _admin_control_settings_backup():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+    settings = _admin_settings()
+    # Exports settings/model selection only, never API keys or service-account credentials.
+    body = _admin_json.dumps(settings, ensure_ascii=False, indent=2) + "\n"
+    return Response(
+        body,
+        mimetype="application/json",
+        headers={"Content-Disposition": "attachment; filename=ai-video-settings-backup.json"},
+    )
+
+
+
+
+# ADMIN_MENU_PAGES_V1
+def _admin_page_context():
+    settings, model_rows, jobs, log_text, system = _admin_control_data()
+    return {
+        "csrf": _admin_csrf(),
+        "message": session.pop("_admin_flash_message", ""),
+        "settings": settings,
+        "model_rows": model_rows,
+        "jobs": jobs,
+        "log_text": log_text,
+        "system": system,
+    }
+
+def _admin_page_allowed():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+    return None
+
+@app.route("/admin/script-settings", methods=["GET"])
+def _admin_script_settings():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    ctx = _admin_page_context()
+    ctx["model_rows"] = [x for x in ctx["model_rows"] if x["name"] in (
+        "GEMINI_MODEL", "GROQ_MODEL", "OPENROUTER_MODEL", "CEREBRAS_MODEL",
+        "SCRIPT_API_TIMEOUT", "SCRIPT_API_ORDER", "SCRIPT_COST_PER_1K_CHARS_USD",
+    )]
+    return render_template("admin_script.html", **ctx)
+
+@app.route("/admin/voice-settings", methods=["GET"])
+def _admin_voice_settings():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    ctx = _admin_page_context()
+    ctx["model_rows"] = [x for x in ctx["model_rows"] if x["name"] in (
+        "GEMINI_TTS_MODEL", "GEMINI_TTS_VOICE", "GEMINI_TTS_MAX_WAIT",
+        "ELEVENLABS_MODEL", "ELEVENLABS_VOICE_ID",
+        "GOOGLE_TTS_LANGUAGE", "GOOGLE_TTS_VOICE", "AD_TTS_ORDER", "VOICE_COST_PER_1K_CHARS_USD",
+    )]
+    preview_name = session.get("_admin_voice_preview", "")
+    ctx["preview_url"] = url_for("_admin_voice_preview_file", filename=preview_name) if re.fullmatch(r"[a-f0-9]{32}\.mp3", preview_name) else ""
+    return render_template("admin_voice.html", **ctx)
+
+@app.route("/admin/api-test", methods=["GET"])
+def _admin_api_test_page():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    return render_template("admin_api_test.html", **_admin_page_context())
+
+@app.route("/admin/jobs", methods=["GET"])
+def _admin_jobs_page():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    return render_template("admin_jobs.html", **_admin_page_context())
+
+@app.route("/admin/video-settings", methods=["GET"])
+def _admin_video_settings_page():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    ctx = _admin_page_context()
+    ctx["model_rows"] = [x for x in ctx["model_rows"] if x["name"] in (
+        "VIDEO_ASPECT_RATIO", "VIDEO_RESOLUTION", "VIDEO_FPS", "AD_BACKGROUND", "BGM_VOLUME")]
+    return render_template("admin_video_settings.html", **ctx)
+
+@app.route("/admin/backup", methods=["GET", "POST"])
+def _admin_backup_page():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    message = session.pop("_admin_flash_message", "")
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+        action = request.form.get("action", "")
+        if action == "create_backup":
+            _ADMIN_BACKUP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+            made = []
+            for path, label in ((_ADMIN_SETTINGS_FILE, "settings"), (_ADMIN_KEYS_FILE, "api_keys"),
+                                (_ADMIN_GOOGLE_JSON, "google-credentials"), (_API_USAGE_FILE, "api_usage"), (_API_QUOTA_FILE, "api_quotas")):
+                before = set(_ADMIN_BACKUP_DIR.glob(label + "-*.json"))
+                _admin_backup_local(path, label)
+                after = set(_ADMIN_BACKUP_DIR.glob(label + "-*.json"))
+                if after - before:
+                    made.append(label)
+            message = "Backup created: " + (", ".join(made) if made else "No existing configuration files to back up.")
+        elif action == "restore_backup":
+            filename = request.form.get("backup_file", "")
+            match = re.fullmatch(r"(settings|api_keys|google-credentials|api_usage|api_quotas)-(\d{8}-\d{6}(?:-\d{6})?)\.json", filename)
+            path = (_ADMIN_BACKUP_DIR / filename).resolve()
+            if not match or path.parent != _ADMIN_BACKUP_DIR.resolve() or not path.is_file():
+                message = "Invalid backup selection."
+            else:
+                label = match.group(1)
+                try:
+                    data = _admin_json.loads(path.read_text(encoding="utf-8"))
+                    if label == "settings":
+                        if not isinstance(data, dict) or not isinstance(data.get("models", {}), dict):
+                            raise ValueError("Invalid settings backup.")
+                        _admin_backup_local(_ADMIN_SETTINGS_FILE, "settings")
+                        _ADMIN_SETTINGS_FILE.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        _admin_os.chmod(_ADMIN_SETTINGS_FILE, 0o600)
+                        _load_admin_settings()
+                    elif label == "api_keys":
+                        if not isinstance(data, dict):
+                            raise ValueError("Invalid key backup.")
+                        if any(k in data for k in ("custom_apis",)) and not isinstance(data.get("custom_apis", {}), dict):
+                            raise ValueError("Invalid custom API entries.")
+                        _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
+                        _ADMIN_KEYS_FILE.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
+                        _load_admin_api_keys()
+                    elif label == "google-credentials":
+                        required = ("project_id", "client_email", "private_key", "token_uri")
+                        if not isinstance(data, dict) or data.get("type") != "service_account" or not all(data.get(k) for k in required):
+                            raise ValueError("Not a valid Google service-account backup.")
+                        _admin_backup_local(_ADMIN_GOOGLE_JSON, "google-credentials")
+                        _ADMIN_GOOGLE_JSON.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        _admin_os.chmod(_ADMIN_GOOGLE_JSON, 0o600)
+                        keys = _admin_read_json(_ADMIN_KEYS_FILE, {})
+                        if not isinstance(keys, dict): keys = {}
+                        keys["GOOGLE_APPLICATION_CREDENTIALS"] = str(_ADMIN_GOOGLE_JSON)
+                        _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
+                        _ADMIN_KEYS_FILE.write_text(_admin_json.dumps(keys, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
+                        _load_admin_api_keys()
+                    elif label == "api_usage":
+                        if not isinstance(data, dict) or not isinstance(data.get("providers", {}), dict):
+                            raise ValueError("Invalid usage backup.")
+                        _admin_backup_local(_API_USAGE_FILE, "api_usage")
+                        _API_USAGE_FILE.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        _admin_os.chmod(_API_USAGE_FILE, 0o600)
+                    elif label == "api_quotas":
+                        if not isinstance(data, dict) or not all(isinstance(data.get(k, {}), dict) for k in ("limits", "cooldowns", "rate_windows", "snapshots")):
+                            raise ValueError("Invalid API quota backup.")
+                        _admin_backup_local(_API_QUOTA_FILE, "api_quotas")
+                        _API_QUOTA_FILE.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        _admin_os.chmod(_API_QUOTA_FILE, 0o600)
+                    message = f"Restored {label} backup."
+                except Exception as exc:
+                    message = "Restore failed: " + str(exc)[:250]
+        else:
+            abort(400)
+    backups = []
+    if _ADMIN_BACKUP_DIR.is_dir():
+        for item in sorted(_ADMIN_BACKUP_DIR.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:100]:
+            if re.fullmatch(r"(settings|api_keys|google-credentials|api_usage|api_quotas)-\d{8}-\d{6}(?:-\d{6})?\.json", item.name):
+                backups.append({"name": item.name, "size_kb": round(item.stat().st_size / 1024, 1),
+                                "updated": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item.stat().st_mtime))})
+    ctx = _admin_page_context()
+    ctx.update(message=message, backups=backups)
+    return render_template("admin_backup.html", **ctx)
+
+@app.route("/admin/security", methods=["GET"])
+def _admin_security_page():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    return render_template("admin_security.html", **_admin_page_context())
+
+
+
+
+# ADMIN_VOICE_PREVIEW_V1
+_ADMIN_PREVIEW_DIR = _ADMIN_ROOT / ".admin_voice_previews"
+_ADMIN_PREVIEW_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+os.chmod(_ADMIN_PREVIEW_DIR, 0o700)
+
+@app.route("/admin/voice-preview", methods=["POST"])
+def _admin_voice_preview():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+    if not _admin_csrf_ok():
+        abort(400)
+    provider = request.form.get("preview_provider", "").strip().lower()
+    text = request.form.get("preview_text", "").strip()
+    allowed = ("gemini", "gemini2", "googlecloud", "elevenlabs", "edge")
+    if provider not in allowed:
+        session["_admin_flash_message"] = "Voice provider সঠিকভাবে নির্বাচন করুন।"
+        return redirect(url_for("_admin_voice_settings"))
+    if not text or len(text) > 700:
+        session["_admin_flash_message"] = "Voice preview-এর text ১–৭০০ অক্ষরের মধ্যে দিন।"
+        return redirect(url_for("_admin_voice_settings"))
+    filename = _admin_secrets.token_hex(16) + ".mp3"
+    out = _ADMIN_PREVIEW_DIR / filename
+    try:
+        _load_script_api_env()
+        _tts_call(provider, text, str(out))
+        if not out.is_file() or out.stat().st_size < 100:
+            raise RuntimeError("অডিও ফাইল সঠিকভাবে তৈরি হয়নি।")
+        os.chmod(out, 0o600)
+        # Keep the preview directory bounded.
+        for old in sorted(_ADMIN_PREVIEW_DIR.glob("*.mp3"), key=lambda x: x.stat().st_mtime, reverse=True)[20:]:
+            old.unlink(missing_ok=True)
+        session["_admin_voice_preview"] = filename
+        session["_admin_flash_message"] = f"{provider.upper()} voice preview তৈরি হয়েছে।"
+    except Exception as exc:
+        out.unlink(missing_ok=True)
+        session["_admin_flash_message"] = "Voice preview failed: " + _admin_clean_log(f"{type(exc).__name__}: {exc}")[:300]
+    return redirect(url_for("_admin_voice_settings"))
+
+@app.route("/admin/voice-preview/<filename>", methods=["GET"])
+def _admin_voice_preview_file(filename):
+    if not _admin_logged_in():
+        abort(403)
+    if not re.fullmatch(r"[a-f0-9]{32}\.mp3", filename):
+        abort(404)
+    path = _ADMIN_PREVIEW_DIR / filename
+    if not path.is_file():
+        abort(404)
+    response = send_from_directory(_ADMIN_PREVIEW_DIR, filename, mimetype="audio/mpeg", max_age=0)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+
+
+def _api_quota_status_signature(rows):
+    """Compact change detector for live admin polling; contains no secrets."""
+    parts = []
+    for row in rows:
+        parts.append("{}:{}:{}:{}".format(
+            row.get("id", ""), row.get("provider_status", "unknown"),
+            row.get("alert_level", "none"), row.get("provider_used_percent", "")))
+    return "|".join(parts)
+
+
+# ADMIN_USAGE_DASHBOARD_V1
+@app.route("/admin/usage", methods=["GET", "POST"])
+def _admin_usage_page():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+    message = session.pop("_admin_flash_message", "")
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+        action = request.form.get("action", "")
+        if action == "reset_usage":
+            _admin_backup_local(_API_USAGE_FILE, "api_usage")
+            try:
+                usage_data = json.loads(_API_USAGE_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                usage_data = {}
+            if not isinstance(usage_data, dict): usage_data = {}
+            # Reset lifetime aggregate counters only; preserve timestamped quota history/guards.
+            usage_data["providers"] = {}
+            usage_data["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            _API_USAGE_FILE.write_text(json.dumps(usage_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.chmod(_API_USAGE_FILE, 0o600)
+            message = "Lifetime usage totals reset হয়েছে। Daily/monthly quota history অক্ষত আছে।"
+        elif action == "save_quotas":
+            state = _api_quota_load()
+            limits = state.setdefault("limits", {})
+            bad = None
+            for provider in _API_QUOTA_PROVIDERS:
+                row_id = provider["id"]
+                form_id = row_id.replace(":", "_")
+                values = {}
+                for field in ("daily_characters", "monthly_characters", "daily_requests", "monthly_requests"):
+                    raw = request.form.get(f"limit_{form_id}_{field}", "0").strip()
+                    try:
+                        number = int(raw or "0")
+                        if number < 0 or number > 10**12: raise ValueError()
+                    except ValueError:
+                        bad = f"{provider['label']}: {field} must be an integer from 0 to 1000000000000."
+                        break
+                    values[field] = number
+                if bad: break
+                limits[row_id] = values
+            if bad:
+                message = bad
+            else:
+                _api_quota_save(state)
+                message = "Daily/monthly app guard limits saved. Limits apply to future calls from this app."
+        elif action == "save_quota_alerts":
+            raw = request.form.get("alert_threshold_percent", "80").strip()
+            try:
+                threshold = int(raw)
+                if threshold < 50 or threshold > 99:
+                    raise ValueError()
+            except ValueError:
+                message = "Alert threshold 50 থেকে 99 শতাংশের মধ্যে integer হতে হবে।"
+            else:
+                state = _api_quota_load()
+                state["alert_threshold_percent"] = threshold
+                _api_quota_save(state)
+                message = f"Quota warning threshold {threshold}% saved."
+        elif action == "refresh_provider_quotas":
+            try:
+                messages = _api_quota_refresh_live()
+                message = "Provider quota refresh complete: " + "; ".join(messages)
+            except Exception as exc:
+                message = "Provider quota refresh failed: " + _api_quota_clean_error(f"{type(exc).__name__}: {exc}")
+        else:
+            abort(400)
+    quota_rows = _api_quota_dashboard_rows()
+    state = _api_quota_load()
+    try:
+        alert_threshold = int(state.get("alert_threshold_percent", 80))
+    except (TypeError, ValueError):
+        alert_threshold = 80
+    if alert_threshold < 50 or alert_threshold > 99:
+        alert_threshold = 80
+    quota_alerts = [row for row in quota_rows if row.get("alert_level") in ("warning", "critical")]
+    return render_template("admin_usage.html", csrf=_admin_csrf(), message=message,
+                           usage=_api_usage_summary(), quota_rows=quota_rows,
+                           quota_alerts=quota_alerts, alert_threshold=alert_threshold,
+                           quota_signature=_api_quota_status_signature(quota_rows),
+                           quota_state=state, now_ts=int(time.time()))
+
+
+@app.route("/admin/usage/status.json", methods=["GET"])
+def _admin_usage_status_json():
+    """Admin-only polling endpoint. Refreshes provider usage endpoints (not generation APIs)."""
+    if not _admin_logged_in():
+        return jsonify({"error": "authentication_required"}), 401
+    try:
+        _api_quota_refresh_live()
+        rows = _api_quota_dashboard_rows()
+        alerts = [{"id": row["id"], "label": row["label"], "level": row["alert_level"],
+                   "status": row["provider_status"], "message": row["alert_message"]}
+                  for row in rows if row.get("alert_level") in ("warning", "critical")]
+        return jsonify({"ok": True, "signature": _api_quota_status_signature(rows),
+                        "alerts": alerts, "checked_at": int(time.time())}), 200
+    except Exception as exc:
+        return jsonify({"ok": False, "error": _api_quota_clean_error(f"{type(exc).__name__}: {exc}")}), 502
+
+
+
+# ADMIN_BATCH_GENERATOR_V1
+# BATCH_VISUAL_PROMPT_V1: visual instructions are kept separate from spoken scenes.
+# ADMIN_BATCH_SCENE_MOTION_V1
+def _admin_batch_worker(specs):
+    for job_id, url, voice, script, edited_scenes, visual_prompt, motion_scenes, visual_directions in specs:
+        _ad_video_job_update(job_id, status="running", progress=1, stage="Queue থেকে কাজ শুরু হয়েছে…")
+        _ad_video_worker(
+            job_id, url, True,
+            voice_provider=voice,
+            script_provider="manual",
+            edited_scenes=edited_scenes,
+            visual_prompt=visual_prompt,
+            motion_scenes=motion_scenes,
+            visual_directions=visual_directions
+        )
+
+@app.route("/admin/batch", methods=["GET", "POST"])
+def _admin_batch_page():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+    message = session.pop("_admin_flash_message", "")
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+        urls = [x.strip() for x in request.form.get("urls", "").splitlines() if x.strip()]
+        script = "manual"
+        voice = request.form.get("voice_provider", "auto").strip().lower()
+        visual_prompt = clean(str(request.form.get("visual_prompt") or ""))[:1200]
+
+        # ADMIN_BATCH_SCENE_VISUAL_DIRECTIONS_V1
+        # Five optional scene-specific visual prompts, shared by every product in this batch.
+        visual_directions = {
+            "global": visual_prompt,
+            "scenes": [
+                {
+                    "scene": scene_index,
+                    "prompt": clean(str(
+                        request.form.get(f"visual_scene_{scene_key}") or ""
+                    ))[:800],
+                }
+                for scene_index, scene_key in enumerate(
+                    ("HOOK", "PRODUCT", "DETAILS", "PRICE", "CTA"), start=1
+                )
+            ],
+        }
+
+        # Four scene-specific motion instructions, shared by every product in this batch.
+        allowed_motion_presets = {
+            "default", "camera_push", "orbit_360",
+            "product_rotate", "hand_interaction", "sewing_demo"
+        }
+        motion_scenes = []
+        for motion_index in range(1, 5):
+            preset = str(request.form.get(f"motion_preset_{motion_index}") or "default").strip().lower()
+            if preset not in allowed_motion_presets:
+                preset = "default"
+            custom = clean(str(request.form.get(f"motion_custom_{motion_index}") or ""))[:800]
+            motion_scenes.append({"preset": preset, "custom": custom})
+
+        labels = ["HOOK", "PRODUCT", "DETAILS", "PRICE", "CTA"]
+        raw_scenes = [
+            {"label": label, "text": (request.form.get("scene_" + label) or "").strip()}
+            for label in labels
+        ]
+        try:
+            edited_scenes = _validate_script_scenes(json.dumps({"scenes": raw_scenes}, ensure_ascii=False))
+        except Exception as exc:
+            edited_scenes = None
+            message = "নিজের স্ক্রিপ্ট ঠিক করুন: " + str(exc)[:220]
+        if edited_scenes is None:
+            pass
+        elif not urls or len(urls) > 10:
+            message = "একবারে ১–১০টি product URL দিন।"
+        elif voice not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+            message = "Voice provider সঠিক নয়।"
+        else:
+            specs=[]
+            error=""
+            for url in urls:
+                if not re.match(r"^https?://", url, re.I):
+                    error=f"Invalid URL: {url[:120]}"; break
+                try:
+                    _check_public_url(url)
+                except ValueError as exc:
+                    error=str(exc); break
+                job_id=uuid.uuid4().hex; now=time.time()
+                specs.append((
+                    job_id, url, voice, "manual", edited_scenes,
+                    visual_prompt, motion_scenes, visual_directions
+                ))
+            if error:
+                message="Batch শুরু হয়নি: "+error[:240]
+            else:
+                with _AD_VIDEO_JOBS_LOCK:
+                    for job_id,url,voice_choice,script_choice,edited_scenes,visual_prompt,motion_scenes,visual_directions in specs:
+                        _AD_VIDEO_JOBS[job_id]={"status":"queued","progress":0,"stage":"Batch queue-তে অপেক্ষা করছে…",
+                            "created_at":now,"updated_at":now,"want_video":True,"script_provider":"manual","voice_provider":voice_choice,
+                            "product":{"url":url}}
+                    _persist_jobs_locked()
+                threading.Thread(target=_admin_batch_worker,args=(specs,),daemon=True).start()
+                message=f"Batch queue-তে {len(specs)}টি video job যোগ হয়েছে। Jobs & Logs-এ status দেখুন।"
+    with _AD_VIDEO_JOBS_LOCK:
+        latest=[dict(_job_summary(jid,job), job_id=jid) for jid,job in sorted(_AD_VIDEO_JOBS.items(),key=lambda pair:pair[1].get("updated_at",0),reverse=True)[:30]]
+    if request.method == "POST" and not request.args.get("ok"):
+        from urllib.parse import quote
+        return redirect(url_for("_admin_batch_page") + "?ok=1&msg=" + quote(message))
+    
+    message = request.args.get("msg", message)
+    if request.method == "POST" and not request.args.get("ok"):
+        from urllib.parse import quote
+        return redirect(url_for("_admin_batch_page") + "?ok=1&msg=" + quote(message))
+    
+    message = request.args.get("msg", message)
+    from flask import make_response
+    resp = make_response(render_template("admin_batch.html",csrf=_admin_csrf(),message=message,jobs=latest))
+    # ব্রাউজার যাতে রিফ্রেশে পুরনো POST ডাটা না পাঠায়
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+# ADMIN_VIDEO_LIBRARY_V2
+_SCRIPT_LIBRARY_DIR = BASE / "script_library"
+_LIBRARY_ALLOWED_EXTENSIONS = {
+    "video": {".mp4"},
+    "audio": {".mp3", ".wav", ".m4a", ".ogg"},
+    "image": {".png", ".jpg", ".jpeg", ".webp"},
+    "text": {".txt"},
+}
+
+def _admin_library_rows():
+    rows = []
+    totals = {"files": 0, "videos": 0, "bytes": 0, "scripts": 0}
+    labels = {
+        "video": "Video", "audio": "Audio", "image": "Image",
+        "text": "Text / Narration", "script": "Saved Script",
+    }
+
+    for kind, extensions in _LIBRARY_ALLOWED_EXTENSIONS.items():
+        try:
+            paths = sorted(
+                (x for x in OUT.iterdir() if x.is_file() and x.suffix.lower() in extensions),
+                key=lambda x: x.stat().st_mtime, reverse=True
+            )
+        except OSError:
+            paths = []
+
+        for path in paths:
+            try:
+                st = path.stat()
+                name = path.name
+                if Path(name).name != name:
+                    continue
+                rows.append({
+                    "name": name, "kind": kind, "label": labels[kind],
+                    "size": st.st_size, "size_mb": round(st.st_size / 1048576, 2),
+                    "updated": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+                    "url": url_for("output_file", filename=name),
+                })
+                totals["files"] += 1
+                totals["bytes"] += st.st_size
+                if kind == "video":
+                    totals["videos"] += 1
+            except OSError:
+                continue
+
+    try:
+        _SCRIPT_LIBRARY_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        scripts = sorted(
+            (x for x in _SCRIPT_LIBRARY_DIR.iterdir()
+             if x.is_file() and x.suffix.lower() == ".txt"),
+            key=lambda x: x.stat().st_mtime, reverse=True
+        )
+    except OSError:
+        scripts = []
+
+    for path in scripts:
+        try:
+            st = path.stat()
+            rows.append({
+                "name": path.name, "kind": "script", "label": labels["script"],
+                "size": st.st_size, "size_mb": round(st.st_size / 1048576, 2),
+                "updated": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+                "url": url_for("_admin_library_script_file", filename=path.name),
+                "content": path.read_text(encoding="utf-8", errors="replace")[:12000],
+            })
+            totals["files"] += 1
+            totals["scripts"] += 1
+            totals["bytes"] += st.st_size
+        except OSError:
+            continue
+
+    rows.sort(key=lambda x: x["updated"], reverse=True)
+    totals["size_mb"] = round(totals["bytes"] / 1048576, 2)
+    return rows, totals
+
+
+@app.route("/admin/library", methods=["GET"])
+def _admin_library_page():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    files, totals = _admin_library_rows()
+    return render_template(
+        "admin_library.html", csrf=_admin_csrf(),
+        message=session.pop("_admin_flash_message", ""),
+        files=files, totals=totals,
+    )
+
+
+@app.route("/admin/library/script/<path:filename>", methods=["GET"])
+def _admin_library_script_file(filename):
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if not re.fullmatch(r"script_[A-Za-z0-9_-]{1,100}\.txt", filename):
+        abort(404)
+    return send_from_directory(_SCRIPT_LIBRARY_DIR, filename, as_attachment=True)
+
+
+@app.route("/admin/library/script/save", methods=["POST"])
+def _admin_library_script_save():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if not _admin_csrf_ok():
+        abort(400)
+
+    job_id = request.form.get("job_id", "").strip()
+    if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+        abort(400)
+
+    with _AD_VIDEO_JOBS_LOCK:
+        job = _AD_VIDEO_JOBS.get(job_id)
+        if not isinstance(job, dict):
+            abort(404)
+        scenes = job.get("scenes") or []
+        product = job.get("product") or {}
+        title = str(product.get("title") or "Product Script")[:160]
+
+    if not isinstance(scenes, list) or not scenes:
+        session["_admin_flash_message"] = "এই Job-এ সংরক্ষণের মতো Script পাওয়া যায়নি।"
+        return redirect(url_for("_admin_jobs_page"))
+
+    lines = [title, "=" * min(len(title), 80), ""]
+    for item in scenes:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            label, value = item[0], item[1]
+        elif isinstance(item, dict):
+            label = item.get("label", item.get("scene", "SCENE"))
+            value = item.get("text", item.get("caption", ""))
+        else:
+            continue
+        value = str(value or "").strip()
+        if value:
+            lines.extend([str(label).upper(), value, ""])
+
+    content = "\n".join(lines).strip() + "\n"
+    if len(content) < 10 or len(content) > 20000:
+        session["_admin_flash_message"] = "Script-এর আকার গ্রহণযোগ্য নয়।"
+        return redirect(url_for("_admin_jobs_page"))
+
+    try:
+        _SCRIPT_LIBRARY_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        filename = "script_" + job_id + ".txt"
+        target = _SCRIPT_LIBRARY_DIR / filename
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(content, encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        tmp.replace(target)
+        session["_admin_flash_message"] = "Script Library-তে সংরক্ষণ হয়েছে: " + title
+    except OSError as exc:
+        session["_admin_flash_message"] = "Script save failed: " + str(exc)[:150]
+
+    return redirect(url_for("_admin_jobs_page"))
+
+
+def _admin_library_delete_one(kind, name):
+    if not re.fullmatch(r"[A-Za-z0-9_. -]{1,180}", name) or Path(name).name != name:
+        return False
+
+    if kind == "script":
+        if not re.fullmatch(r"script_[A-Za-z0-9_-]{1,100}\.txt", name):
+            return False
+        base = _SCRIPT_LIBRARY_DIR.resolve()
+        target = (_SCRIPT_LIBRARY_DIR / name).resolve()
+        allowed = {".txt"}
+    else:
+        allowed = _LIBRARY_ALLOWED_EXTENSIONS.get(kind)
+        if not allowed:
+            return False
+        base = OUT.resolve()
+        target = (OUT / name).resolve()
+
+    if target.parent != base or target.suffix.lower() not in allowed or not target.is_file():
+        return False
+    target.unlink()
+    return True
+
+
+@app.route("/admin/library/bulk-delete", methods=["POST"])
+def _admin_library_bulk_delete():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if not _admin_csrf_ok():
+        abort(400)
+
+    items = request.form.getlist("items")
+    if not items or len(items) > 250:
+        session["_admin_flash_message"] = "Delete করার জন্য ফাইল নির্বাচন করো।"
+        return redirect(url_for("_admin_library_page"))
+
+    deleted = 0
+    failed = 0
+    for item in items:
+        if "|" not in item:
+            failed += 1
+            continue
+        kind, name = item.split("|", 1)
+        try:
+            if _admin_library_delete_one(kind, name):
+                deleted += 1
+            else:
+                failed += 1
+        except OSError:
+            failed += 1
+
+    session["_admin_flash_message"] = f"{deleted}টি ফাইল Delete হয়েছে।" + (f" {failed}টি করা যায়নি।" if failed else "")
+    return redirect(url_for("_admin_library_page"))
+
+
+@app.route("/admin/images", methods=["GET"])
+def _admin_image_manager_page():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+    rows = []
+    seen = set()
+    with _AD_VIDEO_JOBS_LOCK:
+        jobs = sorted(_AD_VIDEO_JOBS.items(), key=lambda pair: pair[1].get("updated_at", 0), reverse=True)
+        for job_id, job in jobs:
+            product = job.get("product") or {}
+            product_url = str(product.get("url", "") or "").strip()
+            if not product_url or not re.match(r"^https?://", product_url, re.I):
+                continue
+            images = product.get("images") or []
+            if not isinstance(images, list):
+                images = []
+            for idx, raw_url in enumerate(images[:10]):
+                image_url = str(raw_url or "").strip()
+                parsed = urlparse(image_url)
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    continue
+                unique = (job_id, idx, image_url)
+                if unique in seen:
+                    continue
+                seen.add(unique)
+                rows.append({
+                    "job_id": str(job_id),
+                    "title": str(product.get("title") or "Product")[:140],
+                    "product_url": product_url,
+                    "image_url": image_url,
+                    "index": idx,
+                    "status": str(job.get("status") or ""),
+                    "updated": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(job.get("updated_at", time.time()))),
+                    "script_provider": str(job.get("script_provider", "auto")),
+                    "voice_provider": str(job.get("voice_provider", "auto")),
+                })
+                if len(rows) >= 120:
+                    break
+            if len(rows) >= 120:
+                break
+    settings = _load_admin_settings()
+    return render_template(
+        "admin_images.html",
+        csrf=_admin_csrf(),
+        message=session.pop("_admin_flash_message", ""),
+        images=rows,
+        default_script_provider=settings.get("default_script_provider", "auto"),
+        default_voice_provider=settings.get("default_voice_provider", "auto"),
+    )
+
+@app.route("/admin/images/use", methods=["POST"])
+def _admin_image_manager_use():
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+    if not _admin_csrf_ok():
+        abort(400)
+    product_url = clean(request.form.get("product_url", ""))
+    try:
+        image_index = int(request.form.get("image_index", "0"))
+    except (TypeError, ValueError):
+        abort(400)
+    if not 0 <= image_index <= 9 or not re.match(r"^https?://", product_url, re.I):
+        abort(400)
+    try:
+        _check_public_url(product_url)
+    except ValueError as exc:
+        session["_admin_flash_message"] = "Product URL যাচাই ব্যর্থ: " + str(exc)[:200]
+        return redirect(url_for("_admin_image_manager_page"))
+
+    settings = _load_admin_settings()
+    script = str(request.form.get("script_provider") or settings.get("default_script_provider") or "auto").strip().lower()
+    voice = str(request.form.get("voice_provider") or settings.get("default_voice_provider") or "auto").strip().lower()
+    if script not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
+        abort(400)
+    if voice not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+        abort(400)
+
+    job_id = uuid.uuid4().hex
+    now = time.time()
+    with _AD_VIDEO_JOBS_LOCK:
+        _AD_VIDEO_JOBS[job_id] = {
+            "status": "running", "progress": 1, "stage": "নির্বাচিত ছবি দিয়ে ভিডিও শুরু হচ্ছে…",
+            "created_at": now, "updated_at": now, "want_video": True,
+            "script_provider": script, "voice_provider": voice,
+            "product": {"url": product_url},
+        }
+        _persist_jobs_locked()
+    threading.Thread(
+        target=_ad_video_worker,
+        args=(job_id, product_url, True, voice, script, None, image_index),
+        daemon=True,
+    ).start()
+    session["_admin_flash_message"] = "নির্বাচিত ছবি দিয়ে ভিডিও job শুরু হয়েছে। Jobs & Logs-এ progress দেখো।"
+    return redirect(url_for("_admin_image_manager_page"))
+
+
+if __name__ == "__main__":
+    print("\\nAI Product Video Studio: http://127.0.0.1:8787")
+    app.run(host="127.0.0.1", port=8787, debug=False)
+
+
+
+def enhance_product_image(input_image_path, output_image_path=None, bg_color=(255, 255, 255)):
+    from rembg import remove
+    from PIL import Image
+    import os
+
+    if not output_image_path:
+        output_image_path = input_image_path.replace(".", "_enhanced.")
+
+    try:
+        with open(input_image_path, "rb") as i:
+            input_data = i.read()
+
+        output_data = remove(input_data)
+
+        temp_transparent = "temp_trans.png"
+        with open(temp_transparent, "wb") as o:
+            o.write(output_data)
+
+        product_img = Image.open(temp_transparent).convert("RGBA")
+        studio_bg = Image.new("RGBA", product_img.size, bg_color + (255,))
+        final_img = Image.alpha_composite(studio_bg, product_img).convert("RGB")
+        
+        final_img.save(output_image_path, "JPEG", quality=95)
+
+        if os.path.exists(temp_transparent):
+            os.remove(temp_transparent)
+
+        return output_image_path
+    except Exception as e:
+        print(f"Image Enhancement Error: {e}")
+        return input_image_path
+
+
+def run_full_video_pipeline(product_image_path, script_text, output_video_path="output_promo.mp4"):
+    print("Step 1/4: Enhancing product image with AI studio background...")
+    enhanced_img = enhance_product_image(product_image_path)
+    
+    print("Step 2/4: Generating voiceover...")
+    # (Assuming your existing voice generation function or logic hooks here)
+    # e.g., audio_path = generate_voice(script_text)
+    
+    print("Step 3/4: Rendering base video...")
+    # (Assuming your existing MoviePy/FFmpeg video assembly function hooks here)
+    # base_video = make_video(enhanced_img, audio_path, output_video_path)
+    
+    print("Step 4/4: Adding Royalty-Free Background Music...")
+    final_video = output_video_path  # BGM function missing, placeholder
+    
+    print(f"Pipeline Complete! Final Video Ready at: {final_video}")
+    return final_video

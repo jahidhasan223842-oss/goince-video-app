@@ -1,0 +1,275 @@
+# Ai-Video — Audit & Fixes (2026-11-30)
+
+Source reviewed: `src/Ai-Video/` — clean extraction of donal's Drive zip
+(`Ai-Video/app.py`, 1.33 GB zip, 58,951 files in the original archive; the
+extracted copy here contains only the app code — no `.env`, no `.api_keys.json`,
+no admin keys, no `.git`, no backup files). No secret values were opened or
+copied. The app was **never executed**; all checks below are static
+(`py_compile`, `grep`, AST inspection, offline test scripts).
+
+## 1. What the app does (end-to-end)
+
+**Stack:** Python + Flask (local web app), Pillow (scene artwork),
+FFmpeg (video assembly), Playwright (scrapes JS product pages), plus
+cloud APIs for script + voice. Run with `./run.sh` → `python app.py`.
+
+**Flow:**
+1. User pastes a product URL on the home page (`templates/index.html`).
+2. `fetch_product()` scrapes the page (static HTML first, Playwright-rendered
+   page as fallback) for title, description, price, images. Price is taken
+   from meta tags / page text — never invented at this stage.
+3. `make_script()` asks an AI script provider (Gemini → Groq → OpenRouter →
+   Cerebras, first configured key wins) for exactly 5 scenes —
+   HOOK / PRODUCT / DETAILS / PRICE / CTA — as JSON, fact-grounded in the
+   scraped facts. Or the user writes the 5 scenes manually in the page
+   (manual script = the only fully-free script path; AI script needs a key).
+4. `make_video()` builds one master Bangla narration MP3 (`_VoiceSession`),
+   renders each scene as a still image with Pillow
+   (`_render_premium_commercial_layers`), animates stills with FFmpeg
+   (zoom/pan + optional NiftyVid / Gemini / Cloudflare AI motion clips),
+   mixes in optional BGM with voice ducking, and outputs an MP4 to `output/`.
+   Video length is locked to the narration length.
+5. Admin panel (`/admin/*`, login-gated) holds API keys, quotas/usage,
+   script & voice settings, video settings, batch jobs, library, image
+   manager, backups, security. 27 Flask routes in `app.py`.
+
+**Extra services:** `services/vexyl-tts/` is a separate Parler-TTS server
+(GPU, WebSocket) — a self-hosted voice engine. Its `_synthesize_sync`
+falls back to Edge TTS when the local model is unavailable. It is **not**
+needed for the free path and is not started by `run.sh`.
+
+## 2. Video size — verdict: BROKEN for anything except 9:16 (now fixed)
+
+**What existed:** size was only an admin setting — env vars
+`VIDEO_ASPECT_RATIO` (default `9:16`) + `VIDEO_RESOLUTION` (540/720/1080),
+editable in Admin → Video Profile. The main page had **no size choice**,
+and `/api/ad-generate` accepted no size parameter.
+
+**The bug:** `make_video()` computed the correct final `target_w/h` for
+1:1 / 4:5 / 16:9, but every scene was drawn at a hardcoded **720×1280**
+(`_render_premium_commercial_layers` L2681, `_render_ai_scene_with_caption_v1`
+L3293, AI-image `ImageOps.fit(720,1280)` L3204/L3280, and a dead `W, H = 720, 1280`
+in `make_video` itself). The final FFmpeg pass then did
+`scale=…:force_original_aspect_ratio=increase,crop=target` — so a 16:9 or
+1:1 output was a centre-crop of a vertical frame: product photo and captions
+cut off at the sides/top. Output dimensions were right; the content was wrong.
+
+**Fix (implemented):**
+- `app.py` L3682 — new `VIDEO_SIZE_PRESETS` dict:
+  - `reels` — 9:16, 1080×1920 (Facebook Reels / TikTok / Shorts)
+  - `feed_square` — 1:1, 1080×1080 (Facebook/Instagram feed)
+  - `feed_vertical` — 4:5, 864×1080 (Facebook feed vertical)
+  - `website` — 16:9, 1280×720 (goince.com product page)
+- `app.py` L3717 — new `_resolve_video_size(video_size)`: preset → aspect +
+  resolution → `(target_w, target_h, canvas_w, canvas_h, aspect, resolution)`.
+  The scene **canvas uses the same aspect ratio** (long side 1280px:
+  720×1280, 720×720, 1024×1280, 1280×720), so nothing is cropped.
+  Unknown/missing preset falls back to the old env vars — existing admin
+  settings keep working.
+- `make_video(..., video_size=None, edge_voice=None)` (L3755): old
+  aspect/resolution block replaced by the resolver; `W, H` is now the canvas.
+- `_render_premium_commercial_layers(..., canvas=(720,1280))` (L2678),
+  `_render_ad_scene(..., canvas=...)` (L2929),
+  `_render_ai_scene_with_caption_v1(..., canvas=...)` (L3304): canvas is
+  threaded through all three render call sites in `make_video`.
+- `_ad_video_worker(..., video_size=None, edge_voice=None)` (L4649) →
+  `make_video(..., video_size=..., edge_voice=...)` (L4680).
+- `/api/ad-generate` (L4713): accepts + validates `video_size` (400 on
+  unknown value) and passes it to the worker.
+- `templates/index.html` L24–41: new "ভিডিও সাইজ ও ভয়েস" panel with a
+  plain-language size select (default Reels) and voice select; both fetch
+  calls (L311 re-render, L394 form submit) now send `video_size` + `edge_voice`.
+- `templates/admin_video_settings.html`: added the missing **4:5** option
+  (backend already accepted it; the dropdown did not offer it).
+
+**Verified (isolated, app.py never imported):** resolver returns
+`reels (1080,1920,720,1280)`, `feed_square (1080,1080,720,720)`,
+`feed_vertical (864,1080,1024,1280)`, `website (1280,720,1280,720)`;
+unknown/None → 720×1280 Reels; env `16:9/720` fallback → 1280×720.
+
+**Known limitation (left as-is):** AI-generated scene source images are
+still fitted to 720×1280 inside `_generate_gemini_ad_scene_image_v1` /
+`_generate_cloudflare_ad_scene_image_v1` (L3220/L3296) — they are *inputs*,
+and the final scene render re-fits them to the canvas, so square/landscape
+outputs centre-crop the AI image only (not the captions). Also
+`_render_ai_scene_with_caption_v1` has caption-panel Y positions tuned for
+720×1280 and is currently **not called anywhere** — dead code, kept for
+compatibility, noted in §5.
+
+## 3. Voice / TTS — verdict: free Edge TTS already existed but was buried (now default)
+
+**Providers found in `app.py`:**
+
+| Provider | Needs key / paid? | Notes |
+|---|---|---|
+| Edge TTS (`edge`) | **Free, no key** | `_save_bangla_voice_natural` — chunked bn/en, retries, volume/duration verification, gTTS fallback. Was hardcoded to female `bn-BD-NabanitaNeural` only. |
+| gTTS | Free, no key | Fallback only, lower quality. |
+| Vexyl (`vexyl`) | Self-hosted Parler-TTS server | Needs the separate `services/vexyl-tts/` server running; falls back to Edge TTS itself. |
+| Gemini TTS (`gemini`, `gemini2`) | API key (Google AI, free tier exists) | Voice `Kore` default. |
+| Google Cloud TTS (`googlecloud`) | Service-account credentials (paid after free tier) | Default voice `bn-IN-Standard-B` — **Indian** Bangla, not Bangladeshi. |
+| ElevenLabs (`elevenlabs`) | Paid key; free tier explicitly blocked for commercial ads in code | `ELEVENLABS_ALLOW_FREE_TIER=1` needed even to test. |
+| Custom voice APIs | User-supplied endpoint + key | OpenAI-compatible. |
+
+**Problems:** default fallback order was
+`gemini,gemini2,vexyl,googlecloud,elevenlabs,edge` — Edge (the only free
+one) was tried **last**, so any configured paid key burned quota first.
+No male Bangla voice choice anywhere. `edge-tts` was already in
+`requirements.txt` (>=6.1) and `test_voice.py` / `voice_check.py` already
+supported `edge`.
+
+**Fix (implemented):**
+- `app.py` L59 — `_save_bangla_voice_natural(text, output_path, bn_voice=None)`:
+  new `EDGE_BANGLA_VOICES` map (L3711): `female → bn-BD-NabanitaNeural`,
+  `male → bn-BD-PradeepNeural`; overridable via `EDGE_TTS_VOICE_BN` env var;
+  invalid values fall back to Nabanita. English chunks still use
+  `en-US-AriaNeural`.
+- `app.py` L302 — `_tts_order()` default is now
+  `edge,vexyl,gemini,gemini2,googlecloud,elevenlabs` (Edge first).
+- `app.py` L5270 — `_ADMIN_MODEL_FIELDS`: `AD_TTS_ORDER` default updated
+  to match; new `EDGE_TTS_VOICE_BN` field so admin can set the voice.
+- `_VoiceSession.__init__(..., edge_voice=None)` (L757) + `speak()` (L794):
+  threads the chosen voice through `_tts_call(name, text, out, bn_voice=...)`
+  (L712); explicit-provider fallback order now tries Edge second
+  (right after the explicitly chosen provider).
+- `make_video` → `_VoiceSession(voice_provider, edge_voice=edge_voice)`
+  (L3840); API + main page send `edge_voice` = `female`/`male`.
+- `requirements.txt`: added a comment documenting Edge TTS as the free
+  default (package itself was already listed — no new dependency).
+- `README.md`: new "Voice — free by default" section.
+- No API key was hardcoded anywhere (verified by grep; keys come only from
+  env / admin settings, as before).
+
+**Recommendation for donal:** keep Auto voice. It now uses free Edge TTS
+(Nabanita female by default; pick Pradeep on the main page for a male
+voice). Only add Gemini/ElevenLabs keys if he wants a different voice
+character — Edge already sounds natural for Bangladesh Bangla.
+
+## 4. Script / market fit (Bangladesh)
+
+**What existed:** `make_script()` (L~2500) is already unusually good —
+fact-grounded, 5 scenes, 40–45s, no invented price/discount/warranty/
+rating/health claims, price only if on the page, `৳` normalised to
+"টাকা" for speech. That honesty is correct for a shop.
+
+**Gap:** the CTA was generic ("order naturally"). For a Bangladesh shopper
+the CTA should push the order and mention COD/delivery — but only when true.
+
+**Fix:** CTA instruction in the prompt (L~2537) now says: order clearly
+and now; mention cash on delivery, delivery time, phone/WhatsApp order
+**only if** they appear in PRODUCT_FACTS or the page description — never
+invented; PRICE scene must state the price in Taka (e.g. "দাম মাত্র
+১২৫০ টাকা").
+
+**Remaining gap (needs donal, not code):** the app cannot know goince.com's
+real COD / delivery-charge / phone-order policy from a product page alone.
+If donal wants every video to say "ক্যাশ অন ডেলিভারি" + his phone number,
+that should be added as a shop-default setting (e.g. `SHOP_COD_TEXT` /
+`SHOP_PHONE` in admin settings) — not guessed per product. Manual script
+(the 5 boxes on the home page) already lets him write his own CTA today.
+
+## 5. Cleanup — extra / missing / dead code
+
+**Fixed (real bugs):**
+- `/api/product-research-v3` did not exist, but `index.html` had a
+  "Research v3" button calling it → every click 404'd. Added an alias
+  route (L4489) on the v2 handler. (v2 and v3 buttons do the same research;
+  a future cleanup could merge the two buttons.)
+- `templates/index.html`: the `#product-research-result` div was never
+  closed (the v2 result div was nested inside it) — fixed; divs now
+  balance 26/26 and the file parses cleanly.
+- Smoke test was failing on stale markers: `ADMIN_VIDEO_LIBRARY_V1` /
+  `ADMIN_PRODUCT_IMAGE_MANAGER_V1` no longer exist in `app.py` (renamed to
+  `ADMIN_VIDEO_LIBRARY_V2`; image manager exists as
+  `_admin_image_manager_page`). Updated `tests/smoke_test.py` markers to
+  match reality — no app behaviour changed.
+
+**Listed, not deleted (safe to remove later, needs donal's OK):**
+- `_render_ai_scene_with_caption_v1` (L3304) — defined, never called.
+- `upgrade_ai_video_studio_v1.py`, `upgrade_free_product_research.py` —
+  one-shot upgrade scripts whose changes are already in `app.py`.
+- `cleanup_files.py`, `debug_images.py` — useful utilities, keep.
+- `job_state/*.json` (2 files) + `research_reports/*.json` (3 files) — user
+  data / old job state; **not deleted**.
+- `services/vexyl-tts/` — a whole second app (Parler-TTS GPU server);
+  not started by `run.sh`, only used if `VEXYL_TTS_URL` is set. Keep, but
+  it should probably live in its own repo when pushing to git.
+- `assets/fonts/` contains only OFL licence texts — the actual
+  Montserrat / Noto Sans Bengali variable font files are **missing**
+  (`_render_ai_scene_with_caption_v1` falls back to `load_font` when they
+  are absent; check `load_font`'s own fallback before relying on it).
+  The 1.33 GB zip's bulk was `.git` history + ~40 `app.py.before-*.backup`
+  files — none of those were extracted here and they must **not** be
+  pushed to git.
+
+## 6. Interface (main page, for a non-technical shop owner)
+
+**Before:** no size choice, voice provider list led with paid options,
+"Auto — বর্তমান fallback" said nothing, two near-identical research
+buttons ("বাইরের উৎসসহ বিস্তারিত রিসার্চ" twice), manual-script boxes
+labelled only HOOK/PRODUCT/… with no guidance.
+
+**Changed:** new "ভিডিও সাইজ ও ভয়েস" panel (size in plain language with
+dimensions + where it is posted; voice female/male in Bangla, marked free);
+Auto voice now says it tries free Edge first; Edge option labelled
+"ফ্রি — কোনো API key লাগে না, সুপারিশকৃত".
+
+**Still to improve (small, later):** the duplicate v2/v3 research buttons;
+the manual-script boxes could show a one-line example each; the page
+still exposes Script/Voice provider dropdowns with API names (Gemini,
+Groq, OpenRouter, Cerebras) that a shop owner does not need to see —
+they could be hidden behind the Admin panel, leaving the main page with
+only URL + size + voice + "ভিডিও তৈরি" .
+
+## 7. Verification (static only — app never run)
+
+- `python3 -m py_compile app.py test_voice.py voice_check.py cleanup_files.py debug_images.py upgrade_ai_video_studio_v1.py upgrade_free_product_research.py services/vexyl-tts/vexyl_tts_server.py tests/smoke_test.py tests/test_api_quotas.py` → **OK, no syntax errors.**
+- `python3 tests/smoke_test.py` → **PASS** (all 5 checks; Jinja template
+  compilation skipped here because Jinja2 is not installed in this VM —
+  re-run after `pip install -r requirements.txt` on donal's machine).
+- `python3 tests/test_api_quotas.py` → **PASS** (no external requests).
+- Resolver check (function extracted via AST, `app.py` never imported):
+  reels 1080×1920, feed_square 1080×1080, feed_vertical 864×1080,
+  website 1280×720; unknown preset and env fallback behave as documented.
+- `grep`: `VIDEO_SIZE_PRESETS`, `EDGE_BANGLA_VOICES`, `video_size` /
+  `edge_voice` threading confirmed from `index.html` → `/api/ad-generate`
+  → `_ad_video_worker` → `make_video` → renderers / `_VoiceSession`.
+- HTML parse of `templates/index.html` + `admin_video_settings.html`:
+  no errors, divs balanced.
+- No secret files exist in the extracted copy; no secret values are
+  recorded in this file.
+
+## 8. Files changed
+
+| File | Change |
+|---|---|
+| `src/Ai-Video/app.py` (6,427 lines) | `VIDEO_SIZE_PRESETS` + `EDGE_BANGLA_VOICES` + `_resolve_video_size()` (L3675–3753); `make_video(..., video_size, edge_voice)` + resolver wiring (L3755, L3770–3774); canvas params on the 3 renderers (L2678, L2929, L3304) + 3 call sites; Edge voice param on `_save_bangla_voice_natural` (L59), `_tts_call` (L712), `_VoiceSession` (L757–795); TTS default order Edge-first (L302); `EDGE_TTS_VOICE_BN` + `AD_TTS_ORDER` defaults in `_ADMIN_MODEL_FIELDS` (L5270); CTA prompt strengthened (L~2537); `/api/product-research-v3` alias (L4489); `/api/ad-generate` validates/passes `video_size` + `edge_voice` (L4713–4719, L4814); `_ad_video_worker` passes them through (L4649, L4680) |
+| `src/Ai-Video/templates/index.html` (525 lines) | New size+voice panel (L24–41); fixed unclosed research-result div; Edge/Auto option labels; `video_size` + `edge_voice` in both fetch bodies (L311, L394) |
+| `src/Ai-Video/templates/admin_video_settings.html` | Added missing 4:5 aspect option |
+| `src/Ai-Video/requirements.txt` | Comment documenting free Edge TTS (package already present) |
+| `src/Ai-Video/README.md` | New Video size + Voice sections |
+| `src/Ai-Video/tests/smoke_test.py` | Markers updated to `VIDEO_SIZE_PRESETS`, `EDGE_BANGLA_VOICES`, `ADMIN_VIDEO_LIBRARY_V2`, `_admin_image_manager_page` |
+| `video-app/AUDIT.md` | This file |
+
+**Not touched:** `video-app/gdown-file` (original 1.33 GB zip), `video-app/venv/`,
+backups / `.git` inside the zip, any user data (`job_state/`,
+`research_reports/`), any secret file (none were extracted).
+
+## 9. Ready for a clean git push? — Almost
+
+- **Code is ready to push** as a new repo (e.g. `goince-video-app`):
+  the fixed code is self-contained, compiles, and its offline tests pass.
+- **Before pushing, still needed:**
+  1. A live run on donal's machine: `./run.sh`, then one Reels video
+     (Edge voice, female) + one Website 16:9 video from a real goince.com
+     product URL, and watch both end-to-end. Static checks cannot prove
+     FFmpeg/Playwright/Edge-TTS work on his server.
+  2. A `.gitignore` for the new repo (`output/`, `__pycache__/`, `.env`,
+     `.api_keys.json`, `.admin_*.json`, `.admin_settings.json`,
+     `.admin_backups/`, `job_state/`, `*.mp3/mp4` in output) — **do not
+     push the zip's backups/`.git`/secrets.**
+  3. Confirm the missing font files in `assets/fonts/` (only OFL texts
+     present) or remove that dead renderer path.
+  4. Optional: `SHOP_COD_TEXT` / `SHOP_PHONE` shop-default for the CTA
+     (see §4), and merging the duplicate research buttons.
+- **Do NOT push:** the original zip, its `.git` history, `app.py.before-*.backup`
+  files, `.env`, API keys, or `output/` videos.

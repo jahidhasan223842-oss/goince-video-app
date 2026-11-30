@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Offline smoke checks for AI Product Video Studio; does not call providers or inspect secrets."""
+from pathlib import Path
+import ast
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "app.py"
+TEMPLATES = ROOT / "templates"
+
+result = subprocess.run([sys.executable, "-m", "py_compile", str(APP)], capture_output=True, text=True)
+if result.returncode:
+    print(result.stderr)
+    raise SystemExit("FAIL: app.py syntax check")
+
+source = APP.read_text(encoding="utf-8")
+tree = ast.parse(source)
+functions = {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+required_functions = {
+    "make_script", "make_video", "_record_api_usage", "_api_quota_guard", "_api_quota_dashboard_rows", "_api_quota_extract_metrics", "_api_quota_status_signature", "_api_quota_refresh_live", "_admin_usage_status_json", "_admin_voice_preview",
+    "_admin_usage_page", "_admin_library_page", "_admin_image_manager_page",
+    "_admin_batch_page", "_admin_api_test_page", "_admin_backup_page",
+    "_admin_security_page", "_admin_control_center",
+}
+missing = sorted(required_functions - functions)
+if missing:
+    raise SystemExit("FAIL: missing backend features: " + ", ".join(missing))
+
+required_templates = {
+    "admin_base.html", "admin_control.html", "admin_panel.html", "admin_script.html",
+    "admin_voice.html", "admin_api_test.html", "admin_usage.html", "admin_jobs.html",
+    "admin_video_settings.html", "admin_library.html", "admin_images.html", "admin_batch.html",
+    "admin_backup.html", "admin_security.html", "admin_login.html", "index.html",
+}
+missing_templates = sorted(name for name in required_templates if not (TEMPLATES / name).is_file())
+if missing_templates:
+    raise SystemExit("FAIL: missing templates: " + ", ".join(missing_templates))
+
+try:
+    from jinja2 import Environment, FileSystemLoader
+except ImportError:
+    print("NOTE: Jinja2 not installed; template compilation skipped. Install requirements.txt and rerun.")
+else:
+    env = Environment(loader=FileSystemLoader(str(TEMPLATES)))
+    for template in sorted(TEMPLATES.glob("*.html")):
+        env.get_template(template.name)
+
+required_markers = [
+    "API_USAGE_TRACKING_V1", "API_QUOTA_TRACKING_V1", "API_QUOTA_MONITOR_V3", "ADMIN_VOICE_PREVIEW_V1", "ADMIN_VIDEO_LIBRARY_V2",
+    "ADMIN_BATCH_GENERATOR_V1", "SCRIPT_API_ORDER",
+    "VIDEO_ASPECT_RATIO", "VIDEO_RESOLUTION", "VIDEO_FPS", "_admin_backup_local",
+    "VIDEO_SIZE_PRESETS", "EDGE_BANGLA_VOICES", "_admin_image_manager_page",
+]
+missing_markers = [item for item in required_markers if item not in source]
+if missing_markers:
+    raise SystemExit("FAIL: feature marker missing: " + ", ".join(missing_markers))
+
+print("PASS: Python syntax")
+print("PASS: required backend feature functions")
+print("PASS: required UI templates")
+print("PASS: Jinja template compilation (when Jinja2 is installed)")
+print("PASS: expected feature markers")
+print("No network/API request was made by this test.")

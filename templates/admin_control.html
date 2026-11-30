@@ -1,0 +1,52 @@
+{% extends "admin_base.html" %}
+{% block title %}Dashboard{% endblock %}{% block heading %}Dashboard{% endblock %}
+{% block subtitle %}সিস্টেমের অবস্থা ও সাম্প্রতিক কাজ এক জায়গায়{% endblock %}
+{% block content %}
+<div class="grid">
+<div class="stat"><span class="muted">Recent jobs</span><h2>{{ jobs|length }}</h2></div>
+<div class="stat"><span class="muted">Python</span><h2>{{ system.python }}</h2></div>
+<div class="stat"><span class="muted">Disk free</span><h2>{{ system.disk_free }} GB</h2><span class="muted">of {{ system.disk_total }} GB</span></div>
+<div class="stat"><span class="muted">System</span><h2>Running</h2><span class="muted">{{ system.platform }}</span></div>
+</div>
+<div class="grid"><div class="stat"><span class="muted">API calls</span><h2>{{ system.usage.calls }}</h2></div><div class="stat"><span class="muted">API failures</span><h2>{{ system.usage.failed }}</h2></div><div class="stat"><span class="muted">Characters counted</span><h2>{{ system.usage.characters }}</h2></div><div class="stat"><span class="muted">Estimated cost</span><h2>{% if system.usage.estimated_cost is not none %}${{ '%.4f'|format(system.usage.estimated_cost) }}{% else %}Not configured{% endif %}</h2></div></div>
+<div class="card"><h2>Quick actions</h2><div class="actions">
+<a class="btn" href="/admin">Manage API keys</a><a class="btn secondary" href="/admin/script-settings">Script settings</a><a class="btn secondary" href="/admin/voice-settings">Voice settings</a><a class="btn secondary" href="/admin/api-test">Test an API</a>
+</div></div>
+<div class="card"><h2>Recent jobs</h2>
+{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Time / Status</th><th>Progress</th><th>Providers</th><th>Error</th></tr></thead><tbody>
+{% for job in jobs[:8] %}<tr data-job-id="{{ job.id }}"><td>{{ job.updated }}<br><span class="j-status">{{ job.status }}</span><br><small>{{ job.id[:8] }}</small></td><td class="j-progress"><span class="j-pct">{{ job.progress }}</span>%<br><span class="j-stage">{{ job.stage }}</span></td><td>Script: {{ job.script_provider }}<br>Voice: {{ job.voice_provider }}</td><td class="j-error">{{ job.error or '—' }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">এই server session-এ এখনও কোনো job নেই।</p>{% endif %}
+<p><a href="/admin/jobs">View all recent jobs →</a></p></div>
+<script>
+(function(){
+  var TERMINAL = ['done','complete','completed','success','error','failed','cancelled','canceled'];
+  function isTerminal(s){ return TERMINAL.indexOf(String(s||'').toLowerCase()) >= 0; }
+  function poll(){
+    var rows = document.querySelectorAll('tr[data-job-id]');
+    var active = 0;
+    rows.forEach(function(row){
+      var jid = row.getAttribute('data-job-id');
+      var statusCell = row.querySelector('.j-status');
+      if(!jid || !statusCell) return;
+      if(isTerminal(statusCell.textContent)) return;
+      active++;
+      fetch('/api/ad-progress/' + encodeURIComponent(jid), {cache:'no-store'})
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(d){
+          if(!d || d.error) return;
+          if(d.status) statusCell.textContent = d.status;
+          var pct = row.querySelector('.j-pct');
+          if(pct && d.progress != null) pct.textContent = d.progress;
+          var stage = row.querySelector('.j-stage');
+          if(stage && d.stage) stage.textContent = d.stage;
+          var err = row.querySelector('.j-error');
+          if(err) err.textContent = d.error || '\u2014';
+        })
+        .catch(function(){});
+    });
+    if(active > 0) setTimeout(poll, 2000);
+  }
+  if(document.querySelector('tr[data-job-id]')) poll();
+})();
+</script>
+{% endblock %}

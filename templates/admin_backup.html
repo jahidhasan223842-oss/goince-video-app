@@ -1,0 +1,14 @@
+{% extends "admin_base.html" %}
+{% block title %}Backup & Restore{% endblock %}{% block heading %}Backup &amp; Restore{% endblock %}
+{% block subtitle %}Settings, API configuration, usage counters ও Google credentials-এর local recovery{% endblock %}
+{% block content %}
+<div class="card"><h2>Create local backup</h2><p class="muted">বিদ্যমান settings, API keys/custom API, Google Cloud service account এবং usage metrics-এর backup তৈরি করবে। Backup ফাইল সার্ভারে protected folder-এ রাখা হয়; এতে API secrets থাকতে পারে—ফাইলগুলো publicly share করো না।</p>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="create_backup"><button type="submit">Create Backup Now</button></form></div>
+<div class="card"><h2>Restore backup</h2><p class="muted">Restore করার আগে বর্তমানে থাকা ফাইলটির আরেকটি backup নেওয়া হবে। Restore source local server backup list থেকে বেছে নাও।</p>
+{% if backups %}<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="restore_backup">
+<label for="backup_file">Available backup</label><select id="backup_file" name="backup_file" required>{% for item in backups %}<option value="{{ item.name }}">{{ item.updated }} — {{ item.name }} ({{ item.size_kb }} KB)</option>{% endfor %}</select>
+<button type="submit" onclick="return confirm('Selected backup restore করবে? বর্তমান ফাইলের backup রাখা হবে।')">Restore Selected Backup</button></form>
+{% else %}<p class="muted">এখনও কোনো local backup নেই।</p>{% endif %}
+</div>
+<div class="card"><h2>Download safe settings backup</h2><p class="muted">এই ফাইলে শুধু provider defaults ও model settings থাকবে; API keys অন্তর্ভুক্ত নয়।</p><a class="btn secondary" href="/admin/control/settings-backup">Download Settings JSON</a></div>
+{% endblock %}

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="bn"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Admin{% endblock %} · AI Video Studio</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--side:#101a2c;--card:#142138;--inner:#0b1629;--line:#2a3c57;--text:#edf3ff;--muted:#a7b7cd;--blue:#8ec2ff;--green:#9ce4ba}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+.shell{min-height:100vh;display:grid;grid-template-columns:240px minmax(0,1fr)}
+.sidebar{background:var(--side);border-right:1px solid var(--line);padding:20px 12px}
+.brand{padding:8px 10px 22px;font-weight:800;font-size:18px;line-height:1.25}
+.brand small{display:block;color:var(--muted);font-size:12px;font-weight:400;margin-top:5px}
+.navlabel{padding:15px 11px 6px;color:#8193ad;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+nav{display:grid;gap:4px}
+nav a{padding:10px 12px;border-radius:9px;color:#c1cfe2;display:flex;gap:10px;align-items:center}
+nav a.active{background:#203d62;color:#fff;font-weight:700}
+nav a:hover{background:#1a2c44;text-decoration:none}
+.main{min-width:0;padding:25px clamp(14px,3vw,38px) 55px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;margin-bottom:22px}
+h1{font-size:25px;line-height:1.2;margin:0}h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:0 0 10px}
+p{margin:7px 0 13px}.muted{color:var(--muted);font-size:13px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.btn,button{display:inline-flex;align-items:center;justify-content:center;border:1px solid #426591;border-radius:9px;padding:10px 14px;background:#224771;color:white;font:inherit;cursor:pointer}
+.btn.secondary,button.secondary{background:#182941;border-color:var(--line)}
+button.danger{background:#46212b;border-color:#7c4552}
+.card{background:var(--card);border:1px solid var(--line);padding:18px;margin:13px 0;border-radius:13px}
+.section{background:var(--card);border:1px solid var(--line);border-radius:13px;margin:12px 0;overflow:hidden}
+.section summary{list-style:none;cursor:pointer;padding:15px;display:flex;align-items:center;gap:10px}
+.section summary::-webkit-details-marker{display:none}.section summary:after{content:"+";margin-left:auto;color:var(--blue);font-size:22px}
+.section[open] summary:after{content:"−"}.section summary:hover{background:#1a2a42}
+.content{padding:4px 15px 18px;border-top:1px solid var(--line)}
+.num{display:grid;place-items:center;width:31px;height:31px;border-radius:9px;background:#213b5b;color:#c3dcff;flex-shrink:0;font-weight:750}
+.sdesc{display:block;color:var(--muted);font-size:12px}
+label{display:block;font-weight:650;font-size:14px;margin:11px 0 5px}
+input,select{width:100%;padding:10px 11px;border:1px solid #354b69;border-radius:8px;background:var(--inner);color:var(--text);font:inherit;margin-bottom:10px}
+input[type=file]{font-size:13px}input:focus,select:focus{outline:2px solid #5b98df;outline-offset:1px}
+.formfield{padding:10px 0;border-bottom:1px solid #273850}.formfield:last-child{border-bottom:0}
+.status{color:var(--green);font-size:12px;font-weight:700}.status.off{color:#efbf8c}
+.notice{background:#193629;border:1px solid #2a664a;padding:12px;border-radius:10px;white-space:pre-wrap;margin:14px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:11px}
+.stat{background:var(--inner);border:1px solid var(--line);padding:13px;border-radius:10px}
+hr{border:0;border-top:1px solid var(--line);margin:20px 0}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;background:var(--inner);padding:12px;border-radius:8px}
+footer{color:#8193ad;font-size:12px;margin-top:28px}
+@media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar{border-right:0;border-bottom:1px solid var(--line);padding:12px}.brand{padding:5px 8px 12px}nav{display:flex;overflow-x:auto;gap:5px;padding-bottom:4px}nav a{white-space:nowrap;padding:8px 10px;font-size:13px}.navlabel{display:none}.main{padding:18px 12px 40px}h1{font-size:22px}}
+</style></head><body>
+<div class="shell">
+<aside class="sidebar">
+<div class="brand">AI VIDEO STUDIO<small>Admin workspace</small></div>
+<div class="navlabel">Workspace</div>
+<nav>
+<a href="/admin/control" class="{% if request.path == '/admin/control' %}active{% endif %}">▦ Dashboard</a>
+<a href="/admin" class="{% if request.path == '/admin' %}active{% endif %}">⌘ API Management</a>
+<a href="/admin/script-settings" class="{% if request.path == '/admin/script-settings' %}active{% endif %}">▤ Script Settings</a>
+<a href="/admin/voice-settings" class="{% if request.path == '/admin/voice-settings' %}active{% endif %}">♫ Voice Settings</a>
+<a href="/admin/usage" class="{% if request.path == '/admin/usage' %}active{% endif %}">▤ API Usage</a>
+<a href="/admin/library" class="{% if request.path == '/admin/library' %}active{% endif %}">▣ Video Library</a>
+<a href="/admin/images" class="{% if request.path == '/admin/images' %}active{% endif %}">▧ Product Images</a>
+<a href="/admin/batch" class="{% if request.path == '/admin/batch' %}active{% endif %}">⇶ Batch Generator</a>
+<a href="/admin/api-test" class="{% if request.path == '/admin/api-test' %}active{% endif %}">✓ API Test</a>
+<a href="/admin/jobs" class="{% if request.path == '/admin/jobs' %}active{% endif %}">☷ Jobs &amp; Logs</a>
+<a href="/admin/video-settings" class="{% if request.path == '/admin/video-settings' %}active{% endif %}">▣ Video Profile</a>
+<a href="/admin/backup" class="{% if request.path == '/admin/backup' %}active{% endif %}">↻ Backup &amp; Restore</a>
+<a href="/admin/security" class="{% if request.path == '/admin/security' %}active{% endif %}">♙ Security</a>
+</nav>
+<hr><div class="actions"><a class="btn secondary" href="/">Open Website</a></div>
+</aside>
+<main class="main">
+<div class="top"><div><h1>{% block heading %}Admin{% endblock %}</h1><div class="muted">{% block subtitle %}Manage your AI video workflow{% endblock %}</div></div></div>
+{% if message %}<div class="notice">{{ message }}</div>{% endif %}
+{% block content %}{% endblock %}
+<footer>AI Product Video Studio · Admin</footer>
+</main></div></body></html>

@@ -1,0 +1,14 @@
+{% extends "admin_base.html" %}
+{% block title %}Security{% endblock %}{% block heading %}Security{% endblock %}
+{% block subtitle %}Admin password, session ও access control{% endblock %}
+{% block content %}
+<div class="card"><h2>Change Admin Password</h2><p class="muted">নতুন password কমপক্ষে ১২ অক্ষরের রাখো।</p>
+<form method="post" action="/admin/control" autocomplete="off">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="change_password"><input type="hidden" name="return_to" value="/admin/security">
+<label>Current password</label><input type="password" name="current_password" required autocomplete="current-password">
+<label>New password</label><input type="password" name="new_password" minlength="12" required autocomplete="new-password">
+<label>Confirm new password</label><input type="password" name="confirm_password" minlength="12" required autocomplete="new-password">
+<button type="submit">Change Password</button></form></div>
+<div class="card"><h2>Session</h2><p class="muted">অন্য কেউ ব্যবহার করার আগে Admin Panel থেকে logout করে নাও।</p>
+<form method="post" action="/admin/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary" type="submit">Logout</button></form></div>
+{% endblock %}

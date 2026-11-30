@@ -1,0 +1,17 @@
+{% extends "admin_base.html" %}
+{% block title %}API Test{% endblock %}{% block heading %}API Test{% endblock %}
+{% block subtitle %}API সত্যিই সাড়া দিচ্ছে কি না পরীক্ষা করো{% endblock %}
+{% block content %}
+<div class="card"><h2>Run connection test</h2><p class="muted">প্রতিটি test ছোট live API request করবে এবং সামান্য quota ব্যবহার করতে পারে।</p>
+<form method="post" action="/admin/control"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_api"><input type="hidden" name="return_to" value="/admin/api-test">
+<label>Test type</label><select name="test_kind" id="test-kind"><option value="script">Script API</option><option value="voice">Voice API</option></select>
+<label>Provider</label><select name="test_provider" id="test-provider"><option value="gemini">Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="cerebras">Cerebras</option></select>
+<button type="submit">Run API Test</button></form></div>
+<script>
+const k=document.getElementById('test-kind'),p=document.getElementById('test-provider');
+const script=[['gemini','Gemini'],['groq','Groq'],['openrouter','OpenRouter'],['cerebras','Cerebras']];
+const voice=[['gemini','Gemini TTS (Account 1)'],['gemini2','Gemini TTS (Account 2)'],['elevenlabs','ElevenLabs'],['googlecloud','Google Cloud TTS'],['edge','Edge TTS']];
+function refresh(){let old=p.value,src=k.value==='script'?script:voice;p.replaceChildren(...src.map(([v,t])=>{let o=document.createElement('option');o.value=v;o.textContent=t;return o}));if(src.some(i=>i[0]===old))p.value=old}
+k.addEventListener('change',refresh);refresh();
+</script>
+{% endblock %}

@@ -1,0 +1,102 @@
+{% extends "admin_base.html" %}
+{% block title %}API Usage{% endblock %}{% block heading %}API Usage &amp; Quotas{% endblock %}
+{% block subtitle %}Per-provider official quota snapshots, last-response rate limits, local safety caps and alerts{% endblock %}
+{% block content %}
+<div class="grid">
+<div class="stat"><span class="muted">Lifetime API calls</span><h2>{{ usage.calls }}</h2></div>
+<div class="stat"><span class="muted">Successful</span><h2>{{ usage.success }}</h2></div>
+<div class="stat"><span class="muted">Failed</span><h2>{{ usage.failed }}</h2></div>
+<div class="stat"><span class="muted">Characters observed</span><h2>{{ usage.characters }}</h2></div>
+<div class="stat"><span class="muted">Script characters</span><h2>{{ usage.script_chars }}</h2></div>
+<div class="stat"><span class="muted">Voice characters</span><h2>{{ usage.voice_chars }}</h2></div>
+</div>
+<div class="card"><h2>Quota alerts{% if quota_alerts %} ({{ quota_alerts|length }}){% endif %}</h2>
+{% if quota_alerts %}
+<p>Configured alert threshold: <strong>{{ alert_threshold }}%</strong>. Critical items mean a provider-reported limit or a locally configured app cap has been reached; a generic HTTP 429 may only be a short-window rate limit.</p>
+<div style="overflow-x:auto"><table><thead><tr><th>API</th><th>Alert</th><th>Meaning</th><th>Reset / retry</th></tr></thead><tbody>
+{% for row in quota_alerts %}
+<tr><td><strong>{{ row.label }}</strong></td>
+<td>{% if row.alert_level == 'critical' %}<strong style="color:#b91c1c">{{ 'Limit শেষ' if row.provider_status == 'quota_exhausted' else ('App cap শেষ' if row.provider_status == 'app_cap_exhausted' else 'Critical') }}</strong>{% else %}<strong style="color:#b45309">Warning</strong>{% endif %}</td>
+<td>{{ row.alert_message }}</td>
+<td>{% if row.provider_reset_at %}<span data-countdown="{{ row.provider_reset_at }}">calculating…</span><br><span class="muted">{{ row.provider_reset_source or 'Provider reset/retry' }}</span>{% else %}সময় provider জানায়নি{% endif %}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% else %}<p class="muted">বর্তমানে কোনো configured threshold alert নেই। API-র official limit data না থাকলে warning trigger নাও হতে পারে।</p>{% endif %}
+<form method="post" style="margin-top:14px"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_quota_alerts"><label for="alert_threshold_percent">Warning at usage percentage</label> <input id="alert_threshold_percent" type="number" min="50" max="99" name="alert_threshold_percent" value="{{ alert_threshold }}" required style="max-width:120px"><button type="submit">Save alert threshold</button></form>
+</div>
+<div class="card"><h2>Provider-wise API quota monitor</h2>
+<p class="muted">প্রতিটি provider আলাদা দেখানো হয়েছে। “Provider-reported” মানে provider নিজে API response বা usage endpoint-এ যে তথ্য দিয়েছে। “App local cap” তোমার app-এর নিজস্ব safety cap—এটি provider-এর official quota নয়। Gemini-এর request/day/token limits account, project ও model অনুযায়ী হয়; সাধারণ API request দিয়ে exact remaining quota সবসময় পাওয়া যায় না।</p>
+<p class="muted">Provider links: <a href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener">Gemini</a> · <a href="https://console.groq.com/docs/rate-limits" target="_blank" rel="noopener">Groq</a> · <a href="https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key" target="_blank" rel="noopener">OpenRouter</a> · <a href="https://inference-docs.cerebras.ai/" target="_blank" rel="noopener">Cerebras</a> · <a href="https://elevenlabs.io/docs/api-reference/user/subscription/get" target="_blank" rel="noopener">ElevenLabs</a> · <a href="https://cloud.google.com/text-to-speech/quotas" target="_blank" rel="noopener">Google Cloud TTS</a></p>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="refresh_provider_quotas"><button type="submit">Refresh official provider usage</button></form>
+<p class="muted">Refresh call itself queries only provider account/usage endpoints where available; it does not generate script or audio. Groq/Cerebras rate-limit values are filled from normal responses, not from a separate generation request. Reset/remaining data may be unavailable for some APIs.</p>
+<div style="overflow-x:auto;margin-top:12px"><table><thead><tr><th>API</th><th>Status</th><th>Provider-reported quota / last rate headers</th><th>Provider reset / retry</th><th>Last observation</th></tr></thead><tbody>
+{% for row in quota_rows %}{% set snap = row.snapshot %}
+<tr>
+<td><strong>{{ row.label }}</strong><br><span class="muted">{{ row.id }}</span></td>
+<td>{% if row.provider_status == 'quota_exhausted' %}<strong style="color:#b91c1c">LIMIT শেষ</strong>{% elif row.provider_status == 'rate_limited' %}<strong style="color:#b45309">HTTP 429 / rate limit</strong>{% elif row.provider_status == 'app_cap_exhausted' %}<strong style="color:#b91c1c">App cap শেষ</strong>{% elif row.alert_level == 'warning' %}<strong style="color:#b45309">Near limit / warning</strong>{% elif row.provider_status == 'ok' %}<strong style="color:#047857">Provider data available</strong>{% elif row.provider_status == 'retry_window_expired' %}Reset/retry window passed; waiting for next confirmed check{% elif row.provider_status == 'reachable' %}API reachable; exact quota unknown{% elif row.provider_status == 'not_configured' %}API key/credentials not configured{% elif row.provider_status == 'local' %}Local/no API key{% elif row.provider_status == 'error' %}Quota refresh error{% else %}Exact quota unavailable{% endif %}<br><span class="muted">{{ row.alert_message }}</span></td>
+<td>
+{% if snap.status == 'ok' and (snap.get('character_limit') is not none or snap.get('limit_chars') is not none) %}
+<strong>{{ snap.get('character_count', snap.get('used_chars', '—')) }} / {{ snap.get('character_limit', snap.get('limit_chars', '—')) }} characters</strong>
+{% set used = snap.get('character_count', snap.get('used_chars')) %}{% set lim = snap.get('character_limit', snap.get('limit_chars')) %}
+{% if used is not none and lim and lim|float > 0 %}<br>Remaining: {{ [0, lim|float-used|float]|max|round(0)|int }} characters ({{ (100*(used|float/lim|float))|round(1) }}% used){% endif %}
+{% elif snap.status == 'ok' and (snap.get('limit_usd') is not none or snap.get('usage_usd') is not none) %}
+Usage: ${{ snap.get('usage_usd', '—') }}; key limit: {% if snap.get('limit_usd') is not none %}${{ snap.get('limit_usd') }}{% else %}not set / unlimited{% endif %}; remaining: {% if snap.get('remaining_usd') is not none %}${{ snap.get('remaining_usd') }}{% else %}not provided{% endif %}
+<br><span class="muted">Daily usage: ${{ snap.get('usage_daily_usd', '—') }} · Monthly usage: ${{ snap.get('usage_monthly_usd', '—') }}</span>
+{% elif snap.get('metrics') %}
+{% for metric in snap.get('metrics', []) %}<div><strong>{{ metric.label }}:</strong> limit {{ metric.get('limit') if metric.get('limit') is not none else metric.get('raw_limit', '—') }} · remaining {{ metric.get('remaining') if metric.get('remaining') is not none else metric.get('raw_remaining', '—') }}{% if metric.get('used_percent') is not none %} ({{ metric.used_percent }}% used){% endif %}{% if metric.get('reset_at') %} · reset <span data-countdown="{{ metric.reset_at }}">calculating…</span>{% endif %}</div>{% endfor %}
+<span class="muted">Last-response limit headers; not a billing history.</span>
+{% elif snap.status in ('quota_exhausted', 'rate_limited') and row.provider_status == 'retry_window_expired' %}
+<strong>Previous HTTP 429 / quota event</strong><br>Reset/retry window passed; the next real API request will confirm whether the quota is available again.
+{% elif snap.status in ('quota_exhausted', 'rate_limited') %}
+<strong>{{ 'Provider quota/credit limit শেষ' if snap.status == 'quota_exhausted' else 'Provider HTTP 429' }}</strong><br>{{ snap.note or snap.error or 'Provider returned a rate-limit response.' }}
+{% elif snap.status == 'error' %}Error: {{ snap.error or 'Unknown provider error' }}
+{% else %}{{ snap.note or snap.status or 'Refresh has not been run yet.' }}{% if snap.get('url') %}<br><a href="{{ snap.get('url') }}" target="_blank" rel="noopener">Provider quota docs / console</a>{% endif %}{% endif %}
+{% if row.rate_headers %}<details><summary>Raw provider rate-limit headers</summary><pre>{{ row.rate_headers|tojson(indent=2) }}</pre><span class="muted">Observed: {{ row.rate_observed_at }}</span></details>{% endif %}
+</td>
+<td>{% if row.provider_reset_at %}<span data-countdown="{{ row.provider_reset_at }}">calculating…</span><br><span class="muted">{{ row.provider_reset_source or snap.get('reset_kind') or 'Provider reset/retry time' }}</span>{% elif snap.get('reset_at') %}<span data-countdown="{{ snap.reset_at }}">calculating…</span>{% else %}Not provided{% endif %}</td>
+<td>{% if snap.get('fetched_at') %}{{ snap.get('fetched_at_label', snap.get('fetched_at', '—')) }}{% elif row.rate_observed_at %}{{ row.rate_observed_at }}{% else %}—{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+</div>
+<div class="card"><h2>Daily &amp; monthly app safety caps</h2>
+<p class="muted">এগুলো app-এর নিজস্ব cap। 0 দিলে cap থাকবে না। Auto mode-এ cap/cooldown পাওয়া provider skip করে পরের configured provider চেষ্টা করা হয়; manually selected provider-এ fallback হয় না।</p>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_quotas">
+<div style="overflow-x:auto"><table><thead><tr><th>Provider / type</th><th>Used today<br>chars / calls</th><th>Daily char cap</th><th>Daily request cap</th><th>Used this month<br>chars / calls</th><th>Monthly char cap</th><th>Monthly request cap</th><th>Reset timers</th></tr></thead><tbody>
+{% for row in quota_rows %}{% set rid = row.id.replace(':','_') %}
+<tr><td><strong>{{ row.label }}</strong><br><span class="muted">{{ row.description }}</span></td>
+<td>{{ row.daily_chars }} / {{ row.daily_requests }}<br><span class="muted">daily failed: {{ row.daily_failed }}</span></td>
+<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_daily_characters" value="{{ row.daily_char_limit }}" aria-label="{{ row.label }} daily character cap"></td>
+<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_daily_requests" value="{{ row.daily_request_limit }}" aria-label="{{ row.label }} daily request cap"></td>
+<td>{{ row.monthly_chars }} / {{ row.monthly_requests }}<br><span class="muted">monthly failed: {{ row.monthly_failed }}</span></td>
+<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_monthly_characters" value="{{ row.monthly_char_limit }}" aria-label="{{ row.label }} monthly character cap"></td>
+<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_monthly_requests" value="{{ row.monthly_request_limit }}" aria-label="{{ row.label }} monthly request cap"></td>
+<td><span class="muted">Daily: <span data-countdown="{{ row.daily_reset_at }}">—</span><br>Monthly: <span data-countdown="{{ row.monthly_reset_at }}">—</span></span>
+{% if row.cooldown_until %}<br><strong>Retry/reset: <span data-countdown="{{ row.cooldown_until }}">—</span></strong><br><span class="muted">{{ row.cooldown_source }}<br>{{ row.cooldown_reason }}</span>{% endif %}
+</td></tr>
+{% endfor %}</tbody></table></div>
+<p class="muted">Daily/monthly timers below refer only to app caps and use the server local timezone. Provider reset times are shown in the provider quota monitor above only when reported or explicitly estimated.</p>
+<button type="submit">Save app daily/monthly caps</button></form></div>
+<div class="card"><h2>Estimated cost</h2>{% if usage.estimated_cost is not none %}<h2>${{ '%.4f'|format(usage.estimated_cost) }} USD</h2>{% else %}<p class="muted">Cost rates এখনও সেট করা হয়নি। Script Settings ও Voice Settings-এ per-1K-character estimate rate দাও।</p>{% endif %}
+<p class="muted">This is an estimate from configured prices, not official provider billing. Usage rows count app-observed characters and calls, not exact billable tokens.</p>
+<div class="actions"><a class="btn secondary" href="/admin/script-settings">Script cost rate</a><a class="btn secondary" href="/admin/voice-settings">Voice cost rate</a></div></div>
+<div class="card"><h2>Provider breakdown</h2>
+{% if usage.rows %}<div style="overflow-x:auto"><table><thead><tr><th>Type / Provider</th><th>Calls</th><th>Success</th><th>Failed</th><th>Characters observed</th><th>Time (s)</th><th>Last activity / error</th></tr></thead><tbody>{% for row in usage.rows %}<tr><td>{{ row.kind }}<br><strong>{{ row.provider }}</strong></td><td>{{ row.calls }}</td><td>{{ row.success }}</td><td>{{ row.failed }}</td><td>{{ row.characters }}</td><td>{{ row.seconds }}</td><td>{{ row.last_time }}<br><span class="muted">{{ row.last_error }}</span></td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">এখনও কোনো API usage record নেই। নতুন script বা voice generate করার পর এখানে data আসবে।</p>{% endif %}</div>
+<div class="card"><h2>Reset lifetime totals</h2><p class="muted">Reset করলে aggregate/lifetime totals মুছে যাবে, কিন্তু daily/monthly quota event history ও guard limits থাকবে। আগের aggregate data আগে local backup করা হবে।</p><form method="post" onsubmit="return confirm('Lifetime API usage totals reset করবে? Quota history রাখা হবে।')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="reset_usage"><button class="danger" type="submit">Reset lifetime counters</button></form></div>
+<script>
+function countdownText(seconds){if(seconds<=0)return 'Reset/expiry reached';let d=Math.floor(seconds/86400);seconds%=86400;let h=Math.floor(seconds/3600);seconds%=3600;let m=Math.floor(seconds/60);let s=Math.floor(seconds%60);let parts=[];if(d)parts.push(d+'d');if(h||d)parts.push(h+'h');if(m||h||d)parts.push(m+'m');parts.push(s+'s');return parts.join(' ')}
+function updateCountdowns(){const now=Date.now()/1000;document.querySelectorAll('[data-countdown]').forEach(el=>{const ts=Number(el.dataset.countdown);if(!ts){el.textContent='Not provided';return;}el.textContent=countdownText(Math.max(0,ts-now));});}
+updateCountdowns();setInterval(updateCountdowns,1000);
+// Every five minutes, refresh official usage endpoints where available; reload only if quota/alert state changed.
+const quotaSignature = {{ quota_signature|tojson }};
+async function pollProviderQuotaStatus(){
+  try {
+    const response = await fetch('/admin/usage/status.json', {cache:'no-store', credentials:'same-origin'});
+    if(!response.ok) return;
+    const data = await response.json();
+    if(data.ok && data.signature !== quotaSignature) window.location.reload();
+  } catch(_err) { /* transient network error; keep current dashboard */ }
+}
+setInterval(pollProviderQuotaStatus, 300000);
+</script>
+{% endblock %}
