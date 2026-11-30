@@ -5800,7 +5800,7 @@ def _admin_usage_status_json():
 # BATCH_VISUAL_PROMPT_V1: visual instructions are kept separate from spoken scenes.
 # ADMIN_BATCH_SCENE_MOTION_V1
 def _admin_batch_worker(specs):
-    for job_id, url, voice, script, edited_scenes, visual_prompt, motion_scenes, visual_directions in specs:
+    for job_id, url, voice, script, edited_scenes, visual_prompt, motion_scenes, visual_directions, video_size, edge_voice in specs:
         _ad_video_job_update(job_id, status="running", progress=1, stage="Queue থেকে কাজ শুরু হয়েছে…")
         _ad_video_worker(
             job_id, url, True,
@@ -5809,7 +5809,9 @@ def _admin_batch_worker(specs):
             edited_scenes=edited_scenes,
             visual_prompt=visual_prompt,
             motion_scenes=motion_scenes,
-            visual_directions=visual_directions
+            visual_directions=visual_directions,
+            video_size=video_size,
+            edge_voice=edge_voice
         )
 
 @app.route("/admin/batch", methods=["GET", "POST"])
@@ -5823,6 +5825,13 @@ def _admin_batch_page():
         urls = [x.strip() for x in request.form.get("urls", "").splitlines() if x.strip()]
         script = "manual"
         voice = request.form.get("voice_provider", "auto").strip().lower()
+        # BATCH_GENERATE_DESIGN_V1: same size + voice choice as /admin/generate.
+        video_size = str(request.form.get("video_size") or "reels").strip().lower()
+        if video_size not in VIDEO_SIZE_PRESETS:
+            video_size = "reels"
+        edge_voice = str(request.form.get("edge_voice") or "female").strip().lower()
+        if edge_voice not in EDGE_BANGLA_VOICES:
+            edge_voice = "female"
         # BATCH_VISUAL_REMOVED_V1: the batch visual-prompt / scene-visual
         # inputs were removed from the form — under default settings they
         # only fed AI-image prompts and the (disabled) NiftyVid prompt, so
@@ -5872,13 +5881,14 @@ def _admin_batch_page():
                 job_id=uuid.uuid4().hex; now=time.time()
                 specs.append((
                     job_id, url, voice, "manual", edited_scenes,
-                    visual_prompt, motion_scenes, visual_directions
+                    visual_prompt, motion_scenes, visual_directions,
+                    video_size, edge_voice
                 ))
             if error:
                 message="Batch শুরু হয়নি: "+error[:240]
             else:
                 with _AD_VIDEO_JOBS_LOCK:
-                    for job_id,url,voice_choice,script_choice,edited_scenes,visual_prompt,motion_scenes,visual_directions in specs:
+                    for job_id,url,voice_choice,script_choice,edited_scenes,visual_prompt,motion_scenes,visual_directions,video_size,edge_voice in specs:
                         _AD_VIDEO_JOBS[job_id]={"status":"queued","progress":0,"stage":"Batch queue-তে অপেক্ষা করছে…",
                             "created_at":now,"updated_at":now,"want_video":True,"script_provider":"manual","voice_provider":voice_choice,
                             "product":{"url":url}}

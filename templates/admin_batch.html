@@ -2,27 +2,90 @@
 {% block title %}Batch Generator{% endblock %}{% block heading %}Batch Video Generator{% endblock %}
 {% block subtitle %}একসঙ্গে সর্বোচ্চ ১০টি product URL queue করো; ভিডিও ধারাবাহিকভাবে তৈরি হবে{% endblock %}
 {% block content %}
-<div class="card"><h2>Queue products</h2><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">
-<label for="urls">Product URLs (প্রতি লাইনে একটি; ১–১০টি)</label><textarea id="urls" name="urls" rows="8" maxlength="12000" required placeholder="https://example.com/product-1&#10;https://example.com/product-2" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
-<div class="card" id="manual-script-fields">
-<h2>নিজের বিজ্ঞাপনের স্ক্রিপ্ট</h2>
-<p class="muted">প্রতিটি অংশ Optional। অন্তত একটি ঘরে লিখুন; ফাঁকা অংশ বাদ যাবে। একই স্ক্রিপ্ট এই Batch-এর সব প্রোডাক্টে ব্যবহার হবে। প্রতিটি অংশ সর্বোচ্চ ৯০০ অক্ষর।</p>
-<label for="scene_HOOK">HOOK — শুরুতে আকর্ষণীয় কথা</label>
-<textarea id="scene_HOOK" name="scene_HOOK" rows="3" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
-<label for="scene_PRODUCT">PRODUCT — পণ্যের পরিচয়</label>
-<textarea id="scene_PRODUCT" name="scene_PRODUCT" rows="3" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
-<label for="scene_DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label>
-<textarea id="scene_DETAILS" name="scene_DETAILS" rows="3" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
-<label for="scene_PRICE">PRICE — দাম ও অফার</label>
-<textarea id="scene_PRICE" name="scene_PRICE" rows="2" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
-<label for="scene_CTA">CTA — অর্ডারের আহ্বান</label>
-<textarea id="scene_CTA" name="scene_CTA" rows="2" maxlength="900" style="width:100%;padding:11px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px"></textarea>
-</div>
-<!-- ADMIN_BATCH_SCENE_MOTION_UI_V1 -->
-<div class="card" id="batch-scene-motion">
-  <h2>Scene 1–4 Motion Direction</h2>
-  <p class="muted">প্রতিটি Scene-এর জন্য আলাদা movement নির্বাচন করুন — প্রতিটি preset ভিডিওর ভেতরে আসল ক্যামেরা মুভমেন্ট (জুম / প্যান) বদলায়। একই সেটিংস এই Batch-এর সব Product Video-তে ব্যবহার হবে।</p>
+{# BATCH_GENERATE_DESIGN_V1: batch page mirrors the /admin/generate design language
+   (hero + teal accent + section boxes + flex motion cards + size/voice box).
+   BATCH_VISUAL_REMOVED_V1 still applies: the Visual Direction inputs and the
+   Custom Motion Prompt textareas are NOT here — the fix pass removed them
+   deliberately (they only fed off-by-default features). Motion PRESET selects
+   stay: presets now drive the real FFmpeg Ken Burns movement. #}
+<style>
+.gen-hero{background:#141e31;border:1px solid #2c405b;border-radius:20px;padding:24px;margin-bottom:18px}
+.gen-hero h2{margin:0 0 10px;font-size:clamp(24px,4vw,34px);line-height:1.25}
+.gen-hero p{line-height:1.6;color:#c2d0e4;margin:0}
+.gen-accent{color:#63e6d9;font-weight:800;letter-spacing:.04em}
+.gen-box{margin:18px 0;padding:16px;border:1px solid #36516f;border-radius:12px;background:#101b2c;color:#f5f8fc}
+.gen-box h3{margin:0 0 6px;font-size:17px}
+.gen-box p.gen-note{margin:0 0 12px;color:#b7c7da;font-size:13px;line-height:1.55}
+.gen-box label{display:block;margin:14px 0 7px;font-weight:700}
+.gen-box textarea,.gen-box input[type=url]{display:block;width:100%;box-sizing:border-box;padding:12px;border-radius:10px;background:#0b1423;color:#fff;border:1px solid #49627f;font:inherit;resize:vertical}
+.gen-box select{display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px;background:#0b1423;color:#fff;border:1px solid #49627f;font:inherit}
+.gen-motion-grid{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+.gen-motion-card{flex:1 1 230px;min-width:0;padding:12px;border:1px solid #36516f;border-radius:10px}
+.gen-motion-card strong{display:block;margin-bottom:2px}
+.gen-btn{display:inline-block;margin-top:14px;border:0;border-radius:12px;background:#63e6d9;color:#07131c;font-weight:800;padding:13px 18px;font-size:16px;cursor:pointer;text-decoration:none}
+.gen-btn:hover{text-decoration:none}
+.gen-btn-secondary{background:#243852;color:#eaf4ff}
+.gen-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.gen-track{height:12px;width:100%;min-width:110px;background:#27384d;border-radius:99px;overflow:hidden;margin:6px 0 4px;border:1px solid #47617d;box-sizing:border-box}
+.gen-fill{height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#25c6b7,#8df4dc);transition:width .35s ease}
+.gen-count{font-size:13px;color:#a9bad1;margin-top:6px}
+</style>
 
+<div class="gen-hero">
+  <div class="gen-accent">BATCH · একসঙ্গে অনেক ভিডিও</div>
+  <h2>Batch Video Generator</h2>
+  <p>একসঙ্গে সর্বোচ্চ ১০টি প্রোডাক্ট URL দিন। প্রতিটি ভিডিও generate পেজের মতোই তৈরি হবে — নিজের লেখা স্ক্রিপ্ট, ভিডিও সাইজ, বাংলা ভয়েস আর মোশন সহ। ভিডিওগুলো ধারাবাহিকভাবে queue থেকে তৈরি হবে।</p>
+</div>
+
+<div class="card">
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+
+<div class="gen-box">
+  <h3>Product URLs</h3>
+  <p class="gen-note">প্রতি লাইনে একটি URL দিন — একবারে ১–১০টি।</p>
+  <label for="urls">Product URLs (প্রতি লাইনে একটি; ১–১০টি)</label>
+  <textarea id="urls" name="urls" rows="8" maxlength="12000" required placeholder="https://example.com/product-1&#10;https://example.com/product-2"></textarea>
+  <div class="gen-count" id="urls-count">০টি URL</div>
+</div>
+
+<!-- VIDEO_SIZE_PRESETS_V1 (batch): same size + voice box as /admin/generate -->
+<div class="gen-box">
+  <h3>ভিডিও সাইজ ও ভয়েস</h3>
+  <p class="gen-note">কোথায় পোস্ট করবেন, সেটা বেছে নিন — ভিডিওর সাইজ নিজে থেকে ঠিক হয়ে যাবে। এই Batch-এর সব ভিডিওতে একই সাইজ ও ভয়েস ব্যবহার হবে।</p>
+  <label for="video-size">ভিডিও সাইজ — কোথায় পোস্ট করবেন?</label>
+  <select id="video-size" name="video_size">
+    <option value="reels" selected>Reels / Shorts — 9:16 খাড়া (1080×1920) — Facebook Reels, TikTok</option>
+    <option value="feed_square">Facebook Feed — 1:1 বর্গ (1080×1080)</option>
+    <option value="feed_vertical">Facebook Feed — 4:5 খাড়া (864×1080)</option>
+    <option value="website">Website — 16:9 আড়াআড়ি (1280×720) — goince.com প্রোডাক্ট পেজ</option>
+  </select>
+  <label for="edge-voice" style="margin-top:14px">বাংলা ভয়েস — কেমন শোনাবে? (ফ্রি, Edge TTS)</label>
+  <select id="edge-voice" name="edge_voice">
+    <option value="female" selected>মেয়ে — নবনীতা (bn-BD)</option>
+    <option value="male">ছেলে — প্রদীপ (bn-BD)</option>
+  </select>
+  <small class="muted">ভয়েস ফ্রি — কোনো API key বা টাকা লাগে না। ভিন্ন ভয়েস চাইলে Voice Provider থেকে Gemini / ElevenLabs বেছে নিতে পারেন (API key লাগবে)।</small>
+</div>
+
+<div class="gen-box" id="manual-script-fields">
+  <h3>নিজের বিজ্ঞাপনের স্ক্রিপ্ট লিখুন</h3>
+  <p class="gen-note">প্রতিটি অংশ Optional। অন্তত একটি ঘরে লিখুন; ফাঁকা অংশ বাদ যাবে। একই স্ক্রিপ্ট এই Batch-এর সব প্রোডাক্টে ব্যবহার হবে। প্রতিটি অংশ সর্বোচ্চ ৯০০ অক্ষর। ভিডিও তৈরির সময় AI স্বয়ংক্রিয়ভাবে স্ক্রিপ্ট তৈরি করবে না।</p>
+  <label for="scene_HOOK">HOOK — শুরুতে আকর্ষণীয় কথা</label>
+  <textarea id="scene_HOOK" name="scene_HOOK" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+  <label for="scene_PRODUCT">PRODUCT — পণ্যের পরিচয়</label>
+  <textarea id="scene_PRODUCT" name="scene_PRODUCT" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+  <label for="scene_DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label>
+  <textarea id="scene_DETAILS" name="scene_DETAILS" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+  <label for="scene_PRICE">PRICE — দাম ও অফার</label>
+  <textarea id="scene_PRICE" name="scene_PRICE" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+  <label for="scene_CTA">CTA — অর্ডারের আহ্বান</label>
+  <textarea id="scene_CTA" name="scene_CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+</div>
+
+<!-- ADMIN_BATCH_SCENE_MOTION_UI_V1: same flex-card layout as /admin/generate -->
+<div class="gen-box" id="batch-scene-motion">
+  <h3>Scene 1–4 Motion Direction</h3>
+  <p class="gen-note">প্রতিটি Scene-এর জন্য আলাদা movement নির্বাচন করুন — প্রতিটি preset ভিডিওর ভেতরে আসল ক্যামেরা মুভমেন্ট (জুম / প্যান) বদলায়। একই সেটিংস এই Batch-এর সব Product Video-তে ব্যবহার হবে।</p>
   {% set motion_options = [
     ('default','Natural Product Movement'),
     ('camera_push','Camera Push-in'),
@@ -31,38 +94,50 @@
     ('hand_interaction','Hand Interaction'),
     ('sewing_demo','Sewing Demonstration')
   ] %}
+  <div class="gen-motion-grid">
   {% for n in range(1,5) %}
-  <div style="padding:12px;margin:12px 0;border:1px solid #354b69;border-radius:9px">
-    <h3 style="margin:0 0 8px">Scene {{ n }}</h3>
-    <label for="motion_preset_{{ n }}">Motion Preset</label>
-    <select id="motion_preset_{{ n }}" name="motion_preset_{{ n }}" style="display:block;width:100%;padding:10px;margin:5px 0 10px;background:#0c1628;color:#edf3ff;border:1px solid #354b69;border-radius:8px">
-      {% for value,label in motion_options %}
-      <option value="{{ value }}">{{ label }}</option>
-      {% endfor %}
-    </select>
-  </div>
+    <div class="gen-motion-card">
+      <strong>Scene {{ n }} Motion</strong>
+      <label for="motion_preset_{{ n }}">Motion Preset</label>
+      <select id="motion_preset_{{ n }}" name="motion_preset_{{ n }}">
+        {% for value,label in motion_options %}
+        <option value="{{ value }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
   {% endfor %}
-
-  <button type="button" id="batch-apply-motion-all" class="secondary">
-    Scene 1-এর Motion সব Scene-এ প্রয়োগ করুন
-  </button>
+  </div>
+  <button type="button" id="batch-apply-motion-all" class="gen-btn gen-btn-secondary">Scene 1-এর Motion সব Scene-এ প্রয়োগ করুন</button>
 </div>
+
+<div class="grid"><div style="display:none"><label>Script Provider</label><select name="script_provider" aria-hidden="true" tabindex="-1">{% for v,l in [('auto','Auto'),('gemini','Gemini'),('groq','Groq'),('openrouter','OpenRouter'),('cerebras','Cerebras')] %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div><div><label>Voice Provider</label><select name="voice_provider">{% for v,l in [('auto','Auto'),('gemini','Gemini TTS (Account 1)'),('gemini2','Gemini TTS (Account 2)'),('googlecloud','Google Cloud TTS'),('elevenlabs','ElevenLabs'),('edge','Edge TTS'),('vexyl','Vexyl (local server)')] %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
+<div class="gen-row"><button type="submit" class="gen-btn">Queue Batch Jobs</button><a class="gen-btn gen-btn-secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>
+<p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p>
+</form></div>
+
+<div class="card"><h2>Recent jobs</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Progress</th><th>URL</th><th>Providers</th><th>Error</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span></td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.script_provider }} / {{ j.voice_provider }}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">কোনো job নেই।</p>{% endif %}</div>
 
 <script>
 document.addEventListener("DOMContentLoaded", function(){
   var applyButton = document.getElementById("batch-apply-motion-all");
-  if (!applyButton) return;
-  applyButton.addEventListener("click", function(){
-    var preset = document.getElementById("motion_preset_1").value;
-    for (var n = 2; n <= 4; n++) {
-      document.getElementById("motion_preset_" + n).value = preset;
-    }
-  });
+  if (applyButton) {
+    applyButton.addEventListener("click", function(){
+      var preset = document.getElementById("motion_preset_1").value;
+      for (var n = 2; n <= 4; n++) {
+        document.getElementById("motion_preset_" + n).value = preset;
+      }
+    });
+  }
+  var urlsBox = document.getElementById("urls");
+  var countEl = document.getElementById("urls-count");
+  function updateCount(){
+    if (!urlsBox || !countEl) return;
+    var n = urlsBox.value.split(/\r?\n/).map(function(s){ return s.trim(); }).filter(Boolean).length;
+    countEl.textContent = n + "টি URL" + (n > 10 ? " — সর্বোচ্চ ১০টি দেওয়া যাবে" : "");
+  }
+  if (urlsBox) { urlsBox.addEventListener("input", updateCount); updateCount(); }
 });
 </script>
-<div class="grid"><div style="display:none"><label>Script Provider</label><select name="script_provider" aria-hidden="true" tabindex="-1">{% for v,l in [('auto','Auto'),('gemini','Gemini'),('groq','Groq'),('openrouter','OpenRouter'),('cerebras','Cerebras')] %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div><div><label>Voice Provider</label><select name="voice_provider">{% for v,l in [('auto','Auto'),('gemini','Gemini TTS (Account 1)'),('gemini2','Gemini TTS (Account 2)'),('googlecloud','Google Cloud TTS'),('elevenlabs','ElevenLabs'),('edge','Edge TTS'),('vexyl','Vexyl (local server)')] %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
-<button type="submit">Queue Batch Jobs</button></form></div>
-<div class="card"><h2>Recent jobs</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Progress</th><th>URL</th><th>Providers</th><th>Error</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span></td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.script_provider }} / {{ j.voice_provider }}</td><td>{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">কোনো job নেই।</p>{% endif %}</div>
 <script>
 (function(){
   var TERMINAL = ['done','complete','completed','success','error','failed','cancelled','canceled'];
@@ -83,6 +158,8 @@ document.addEventListener("DOMContentLoaded", function(){
           if(d.status) statusCell.textContent = d.status;
           var pct = row.querySelector('.j-pct');
           if(pct && d.progress != null) pct.textContent = d.progress;
+          var fill = row.querySelector('.j-fill');
+          if(fill && d.progress != null) fill.style.width = Math.max(0, Math.min(100, Number(d.progress) || 0)) + '%';
           var stage = row.querySelector('.j-stage');
           if(stage && d.stage) stage.textContent = d.stage;
           var err = row.querySelector('.j-error');
@@ -95,7 +172,6 @@ document.addEventListener("DOMContentLoaded", function(){
   if(document.querySelector('tr[data-job-id]')) poll();
 })();
 </script>
-
 
 <script>
 document.addEventListener("DOMContentLoaded", function(){

@@ -486,3 +486,54 @@ photo, Bangla title/caption, silent narration):
   (zero attempts in logs); edge-tts guard verified both ways.
 - NOT live-verified (needs donal's PC): real Edge TTS voice, real
   goince.com scrape, Playwright Chromium.
+
+## §14 — Batch page redesigned to match /admin/generate (2026-11-30, merge)
+
+Donal asked for the batch page (`/admin/batch`) to look and work like the
+generate page (`/admin/generate`). Two parallel passes had to be merged: the
+§13 fix pass (already on main) and a batch-design pass done from the pre-fix
+code. This section records the merge — the batch-design template was ported
+onto the §13 code, not the other way round.
+
+### What was merged
+- **Template** (`templates/admin_batch.html`): generate-style hero card
+  (teal accent, "BATCH · একসঙ্গে অনেক ভিডিও"), section boxes for Product
+  URLs / size+voice / script / motion, flex motion cards, URL counter
+  ("Nটি URL"), recent-jobs table with live progress bars
+  (`.gen-track` / `.gen-fill`, updated by the poller), generate-style
+  submit button + "Open Jobs & Logs" link.
+- **app.py** (4 hunks only): `_admin_batch_worker` spec tuples now carry
+  `video_size` / `edge_voice` through to `_ad_video_worker`; the batch POST
+  reads + validates `video_size` (against `VIDEO_SIZE_PRESETS`, fallback
+  `"reels"`) and `edge_voice` (against `EDGE_BANGLA_VOICES`, fallback
+  `"female"`); the job-creation loop unpacks the extended tuple. Nothing
+  else from the batch-design app.py was taken — all §13 fix-pass code is
+  intact (`NIFTYVID_ENABLED_V1`, `MOTION_PRESET_TO_KEN_BURNS_V1`,
+  `STRICT_SCENES_API_V1`, `OVERLAY_SCALE_FIX_V1`, `NARRATION_FAIL_LOUD_V1`,
+  `FRAME_TYPE_SCALE_V1`, `PRO_FRAME_PRICE_BADGE_V1`, `BATCH_VISUAL_REMOVED_V1`).
+
+### Deliberately NOT restored
+- The batch-design copy still had the **Visual Direction inputs** (global
+  `visual_prompt` + 5 `visual_scene_*` fields + apply-all button) and the
+  **Custom Motion Prompt textareas** (`motion_custom_1..4`) that §13 removed.
+  They were NOT brought back: under default settings they only fed
+  off-by-default AI-image prompts and the (disabled) NiftyVid prompt, so they
+  changed nothing in the video. The batch page stays consistent with the
+  single-video page. Motion PRESET selects stay — they drive real FFmpeg
+  motion now. The backend still accepts `visual_directions` / `custom` via
+  the API for when those features are enabled; the batch form sends empty
+  values for them, as before.
+- The batch-design "apply motion to all" JS copied the custom prompt too —
+  updated to copy presets only. Hero copy no longer mentions visual
+  direction.
+
+### Verification (this VM, /tmp copy — repo untouched by tests)
+- `py_compile` OK; `tests/smoke_test.py` PASS; `tests/test_api_quotas.py` PASS.
+- Flask test client: logged-in GET /admin/batch → 200, contains the new
+  design markers (hero, `video_size`, `edge_voice`, progress-bar markup)
+  and NOT the removed fields (`visual_scene_`, `motion_custom_`).
+- POST /admin/batch with `video_size=feed_square`, `edge_voice=male` → 302,
+  jobs queued, stubbed worker captured `video_size=feed_square`,
+  `edge_voice=male`.
+- NOT live-verified (needs donal's PC): real Edge TTS voice, real
+  goince.com scrape, Playwright Chromium, batch render end-to-end.
