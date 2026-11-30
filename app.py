@@ -4995,20 +4995,43 @@ def _admin_no_cache(response):
 @app.route("/admin/login", methods=["GET", "POST"])
 def _admin_login():
     error = ""
+    auth = _admin_read_json(_ADMIN_AUTH_FILE, {})
+    password_hash = auth.get("password_hash", "") if isinstance(auth, dict) else ""
+    no_password = not password_hash
     if request.method == "POST":
         if not _admin_csrf_ok():
             error = "ফর্মের নিরাপত্তা যাচাই ব্যর্থ হয়েছে। পেজ রিফ্রেশ করে আবার চেষ্টা করুন।"
+        elif no_password:
+            # FIRST_SETUP_V1: fresh install has no admin password yet — let the
+            # user set one (min 12 chars) from the login page itself, then log in.
+            new_password = request.form.get("new_password", "")
+            confirm = request.form.get("confirm_password", "")
+            if len(new_password) < 12:
+                error = "নতুন পাসওয়ার্ড কমপক্ষে ১২ অক্ষরের হতে হবে।"
+            elif new_password != confirm:
+                error = "দুটি পাসওয়ার্ড মিলছে না।"
+            else:
+                _ADMIN_AUTH_FILE.write_text(
+                    _admin_json.dumps(
+                        {"password_hash": _admin_generate_password_hash(new_password)},
+                        indent=2,
+                    ) + "\n",
+                    encoding="utf-8",
+                )
+                _admin_os.chmod(_ADMIN_AUTH_FILE, 0o600)
+                session.clear()
+                session["admin_logged_in"] = True
+                session["_admin_csrf"] = _admin_secrets.token_urlsafe(32)
+                return redirect(url_for("_admin_panel"))
         else:
             password = request.form.get("password", "")
-            auth = _admin_read_json(_ADMIN_AUTH_FILE, {})
-            password_hash = auth.get("password_hash", "") if isinstance(auth, dict) else ""
-            if password_hash and _admin_check_password_hash(password_hash, password):
+            if _admin_check_password_hash(password_hash, password):
                 session.clear()
                 session["admin_logged_in"] = True
                 session["_admin_csrf"] = _admin_secrets.token_urlsafe(32)
                 return redirect(url_for("_admin_panel"))
             error = "পাসওয়ার্ড সঠিক নয়।"
-    return render_template("admin_login.html", error=error, csrf=_admin_csrf())
+    return render_template("admin_login.html", error=error, csrf=_admin_csrf(), no_password=no_password)
 
 @app.route("/admin/logout", methods=["POST"])
 def _admin_logout():

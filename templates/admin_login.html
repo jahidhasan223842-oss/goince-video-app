@@ -8,11 +8,17 @@ input,button{box-sizing:border-box;width:100%;padding:12px;margin-top:12px;borde
 input{background:#0e1725;color:white;border:1px solid #46536a}button{cursor:pointer}
 .error{color:#ffb4b4}a{color:#94c5ff}
 </style></head><body><div class="card">
-<h2>Admin Login</h2><p>API settings পরিচালনা করতে লগইন করুন।</p>
+<h2>Admin Login</h2>{% if no_password %}<p>প্রথমবার লগইন — একটি অ্যাডমিন পাসওয়ার্ড সেট করুন (কমপক্ষে ১২ অক্ষর)।</p>{% else %}<p>API settings পরিচালনা করতে লগইন করুন।</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post" autocomplete="off">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
+{% if no_password %}
+<label>নতুন অ্যাডমিন পাসওয়ার্ড</label><input type="password" name="new_password" required autofocus autocomplete="new-password">
+<label>পাসওয়ার্ড আবার দিন</label><input type="password" name="confirm_password" required autocomplete="new-password">
+<button type="submit">পাসওয়ার্ড সেট করুন ও লগইন করুন</button></form>
+{% else %}
 <label>Admin password</label><input type="password" name="password" required autofocus autocomplete="current-password">
 <button type="submit">Login</button></form>
+{% endif %}
 <p><a href="/">মূল ওয়েবসাইটে ফিরে যান</a></p>
 </div></body></html>
