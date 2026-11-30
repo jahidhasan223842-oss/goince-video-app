@@ -51,6 +51,8 @@ required_markers = [
     "ADMIN_BATCH_GENERATOR_V1", "SCRIPT_API_ORDER",
     "VIDEO_ASPECT_RATIO", "VIDEO_RESOLUTION", "VIDEO_FPS", "_admin_backup_local",
     "VIDEO_SIZE_PRESETS", "EDGE_BANGLA_VOICES", "_admin_image_manager_page",
+    "AI_SCRIPT_BUTTON_V1", "BUNDLED_FONTS_V1", "WORKDIR_CLEANUP_V1",
+    "CANVAS_PROPORTIONAL_LAYOUT_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:

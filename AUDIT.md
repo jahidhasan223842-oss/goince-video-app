@@ -273,3 +273,100 @@ backups / `.git` inside the zip, any user data (`job_state/`,
      (see §4), and merging the duplicate research buttons.
 - **Do NOT push:** the original zip, its `.git` history, `app.py.before-*.backup`
   files, `.env`, API keys, or `output/` videos.
+
+---
+
+## 10. Deep audit + fix pass (2026-11-30, second pass)
+
+Worked in `src/Ai-Video/` (already pushed to `goince-video-app`). Verified live
+in this VM with a local fixture product page + real Edge TTS + FFmpeg where
+noted; goince.com itself cannot be fetched from this VM (its DNS resolves to
+a sandbox CGNAT address, so the app's SSRF guard correctly refuses it there —
+on donal's server it resolves to the real public IP).
+
+### What is NEEDED to make a video (checklist for donal's AlmaLinux PC)
+- Python 3.12 + `./run.sh` (creates `.venv`, installs `requirements.txt`) ✓
+- **FFmpeg 7.x** (`ffmpeg` + `ffprobe` on PATH) — already installed on his PC ✓
+- **Playwright Chromium** (`.venv/bin/playwright install chromium` +
+  `install-deps`) — only needed when a product page is JS-heavy; plain
+  goince.com pages scrape from static HTML first.
+- **Internet** — Edge TTS (free, no key) calls Microsoft's servers; gTTS is
+  the fallback if Edge fails. No internet = no voice = no video.
+- **Script: one AI key OR hand-written scenes.** AI script needs a Gemini
+  (free tier), Groq, OpenRouter or Cerebras key in Admin → API Management.
+  Without any key, the 5 manual scene boxes must be filled by hand.
+- **Bengali fonts — FIXED, no longer needed from the system.** `assets/fonts/`
+  now ships OFL Noto Sans Bengali + Montserrat (see below); nothing to install.
+- Optional: `assets/background.mp3` (own licensed music) for BGM; Vexyl
+  self-hosted voice only if `VEXYL_TTS_URL` is set (GPU server, not needed).
+
+### Fixes in this pass
+1. **Bundled fonts (BUNDLED_FONTS_V1) — the big one.** `load_font()` depended
+   only on system fonts (`fc-match` + `/usr/share/fonts/...`). A minimal
+   AlmaLinux install has no Bengali font and maybe no fontconfig, so videos
+   would either crash in `_ad_text` ("বাংলা ফন্ট পাওয়া যায়নি") or render
+   captions as tofu boxes (the premium renderer's silent `load_default()`
+   fallback). Fix: `assets/fonts/` now contains the real OFL font files —
+   `NotoSansBengali[wdth,wght].ttf` (463,668 B) and `Montserrat[wght].ttf`
+   (744,936 B), downloaded from google/fonts, verified as real TTFs
+   (licence texts were already in the repo). `load_font()` tries the bundled
+   fonts first, then system fonts; variable-font weight axis is set
+   explicitly (400 regular / 700 bold) so bold actually renders bold.
+   Verified: Bangla + Latin render, bold visibly bolder, `_ad_text` no crash.
+2. **AI script button (AI_SCRIPT_BUTTON_V1).** `make_script()` existed but was
+   unreachable from the UI — the page only accepted hand-written scenes and
+   the JS form submit bypassed the old POST path that called it. New
+   `POST /api/ad-script` (login-gated like everything else) runs
+   fetch + AI script and returns the 5 scenes; the generate page has a new
+   "✨ AI দিয়ে স্ক্রিপ্ট লেখান" button that fills the 5 boxes for editing.
+   Needs a script API key; without one it shows the key error.
+3. **Work-dir cleanup (WORKDIR_CLEANUP_V1).** `make_video()` left
+   `output/ad_render_<job>/` (scene stills + clips + silent video) behind
+   after every video — disk would fill up. The directory is now deleted on
+   successful render (finished MP4 + narration debug copies in `output/`
+   are kept; on failure the directory is kept for debugging).
+4. **Dead code removed:** `_render_ai_scene_with_caption_v1` (188 lines,
+   never called — the only user of the old `assets/fonts/` paths).
+5. **Repo hygiene:** `job_state/` + `research_reports/` (user data) and the
+   one-shot `upgrade_*.py` scripts were in the repo despite `.gitignore`.
+   The push script now skips them, so this push removes them from git
+   (local copies untouched). `services/vexyl-tts/` is KEPT — donal actually
+   had its GPU venv installed once, and it is only used when configured.
+6. **Label fix:** Feed 4:5 option said "(1080×1350)" but the preset renders
+   864×1080 — label corrected.
+
+### Still open (needs donal, not code)
+- A script API key (Gemini free tier recommended) if he wants the AI-script
+  button to work; otherwise hand-write the 5 scenes every time.
+- Playwright Chromium install on his PC (for JS-heavy product pages).
+- `SHOP_COD_TEXT` / `SHOP_PHONE` shop-default CTA (from §4) — still undecided.
+- Duplicate v2/v3 research buttons (cosmetic).
+- NEW 2026-11-30 preference (from MEMORY.md): donal wants Bangla UI text in
+  English on website/admin/backend. NOT applied to this app yet — needs his
+  confirmation whether it covers the video app, because the ad scripts and
+  narration themselves must stay Bangla. Flagged as an open question.
+
+### Fixes in this pass (continued)
+7. **Square + Website scene rendering was CRASHING
+   (CANVAS_PROPORTIONAL_LAYOUT_V1) — the biggest find of this pass.**
+   The earlier canvas fix threaded the canvas size through, but the layout
+   inside `_render_premium_commercial_layers` still used hardcoded
+   720×1280 geometry (`_photo_top=95`, `_photo_bottom=930`, caption y=952,
+   fonts 30/25, width 648). On a 720×720 (Feed square) or 1280×720
+   (Website) canvas the caption panel rectangle had y1 < y0 and Pillow
+   raised `ValueError` — so 2 of the 4 video sizes could never render a
+   scene. Fix: all vertical metrics scale by H/1280, horizontal by W/720
+   (fonts scale with H, min 12/11px). Verified by rendering scenes 0 and 4
+   in all 4 presets — correct PNG sizes, and the square + website frames
+   were visually checked: product photo centred, Bangla title + caption
+   legible in the dark panel.
+8. **End-to-end test (this VM):** fetch_product works (title/price/images
+   from a local fixture page). Full video render could NOT be completed
+   here: this sandbox's egress proxy breaks Edge TTS TLS
+   (`SSL: WRONG_VERSION_NUMBER`) and gTTS is 429-rate-limited, so no voice
+   could be made — the fallback chain behaved correctly (each provider
+   tried, clear warnings, clean final error). On donal's PC with direct
+   internet, Edge TTS is expected to work; he must make one real video
+   there to prove it. Also note: goince.com cannot be fetched from this VM
+   (DNS returns a sandbox CGNAT address, SSRF guard refuses it) — again
+   a sandbox limit, not an app bug.

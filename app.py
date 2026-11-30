@@ -2633,7 +2633,17 @@ def load_font(size, bold=False, lang="bn"):
         return "bold" not in st and "italic" not in st and "oblique" not in st
 
     font_path = None
-    for spec in specs:
+    # BUNDLED_FONTS_V1: fonts shipped in assets/fonts/ (OFL-licensed Noto Sans
+    # Bengali + Montserrat) are tried first, so captions render on any machine
+    # — even a minimal AlmaLinux install with no system Bengali font and no
+    # fontconfig. System fonts (fc-match / standard paths) remain as fallback.
+    _bundled = Path(__file__).resolve().parent / "assets" / "fonts" / (
+        "NotoSansBengali[wdth,wght].ttf" if is_bengali else "Montserrat[wght].ttf"
+    )
+    if _bundled.is_file():
+        font_path = str(_bundled)
+
+    for spec in (specs if not font_path else []):
         try:
             result = subprocess.run(
                 ["fc-match", "-f", "%{family}|%{style}|%{file}", spec],
@@ -2669,6 +2679,21 @@ def load_font(size, bold=False, lang="bn"):
     layout = ImageFont.Layout.RAQM if features.check_feature("raqm") else ImageFont.Layout.BASIC
     if font_path:
         font = ImageFont.truetype(font_path, int(size), layout_engine=layout)
+        # Variable fonts (the bundled Noto/Montserrat): pick the weight axis
+        # explicitly, otherwise bold text renders at regular weight.
+        try:
+            axes = font.get_variation_axes()
+            if axes:
+                values = []
+                for axis in axes:
+                    axis_name = (axis.get("name") or b"").decode("utf-8", "ignore").lower()
+                    if axis_name == "weight":
+                        values.append(700 if bold else 400)
+                    else:
+                        values.append(axis.get("default", 100))
+                font.set_variation_by_axes(values)
+        except Exception:
+            pass
     elif is_bengali:
         raise RuntimeError("বাংলা ফন্ট পাওয়া যায়নি। Noto Sans Bengali ইনস্টল করুন।")
     else:
@@ -2800,8 +2825,13 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     _use_blur = _style != "black"
     if not _use_blur:
         base.paste((0, 0, 0), (0, 0, W, H))
-    _photo_top = 95  # FIXED_TEMPLATE_REDUCED_TOP_SPACE_V1
-    _photo_bottom = 930
+    # CANVAS_PROPORTIONAL_LAYOUT_V1: the photo/caption geometry was hardcoded
+    # for a 720x1280 canvas, so square (720x720) and website (1280x720)
+    # renders crashed (rectangle y1 < y0) — 2 of the 4 video sizes could never
+    # render a scene. Scale every vertical metric by H/1280 and every
+    # horizontal metric by W/720 so the design keeps its proportions.
+    _photo_top = max(8, round(95 * H / 1280))  # FIXED_TEMPLATE_REDUCED_TOP_SPACE_V1
+    _photo_bottom = round(930 * H / 1280)
     _photo_w = W if _use_blur else W - 36
     _photo_h = _photo_bottom - _photo_top
     try:
@@ -2897,19 +2927,21 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     if len(_caption) > 105:
         _caption = _caption[:102].rsplit(' ', 1)[0] + '…'
     # PRO_AD_CAPTIONS_SAFE_V1: show concise title and scene copy in the safe panel.
-    _caption_y = 952
-    _title_font = font(30, True, 'bn')
-    _caption_font = font(25, False, 'bn')
+    _caption_y = round(952 * H / 1280)
+    _caption_x = round(36 * W / 720)
+    _caption_w = round(648 * W / 720)
+    _title_font = font(max(12, round(30 * H / 1280)), True, 'bn')
+    _caption_font = font(max(11, round(25 * H / 1280)), False, 'bn')
     _safe_text = globals().get('_ad_text')
     if _title and callable(_safe_text):
         _caption_y = _safe_text(
-            od, _title, 36, _caption_y, _title_font,
-            (250, 250, 252), 648, max_lines=2, gap=4, align="center"
+            od, _title, _caption_x, _caption_y, _title_font,
+            (250, 250, 252), _caption_w, max_lines=2, gap=4, align="center"
         ) + 10
     if _caption and callable(_safe_text):
         _caption_y = _safe_text(
-            od, _caption, 36, _caption_y, _caption_font,
-            (255, 255, 255), 648, max_lines=3, gap=5, align="center"
+            od, _caption, _caption_x, _caption_y, _caption_font,
+            (255, 255, 255), _caption_w, max_lines=3, gap=5, align="center"
         ) + 8
 
     filepath = _Path(filepath)
@@ -3299,194 +3331,6 @@ def _generate_cloudflare_ad_scene_image_v1(product, scene_label, caption, refere
         try: temp.unlink()
         except OSError: pass
     return target
-
-
-def _render_ai_scene_with_caption_v1(product, scenes, index, ai_image_path, filepath, canvas=(720, 1280)):
-    """Render English with Montserrat and Bengali with Noto Sans Bengali."""
-    # MIXED_SCRIPT_GOOGLE_FONTS_V2
-    from PIL import Image, ImageDraw, ImageOps, ImageFont, features
-
-    W, H = int(canvas[0]), int(canvas[1])
-    root = Path(__file__).resolve().parent
-    font_dir = root / "assets" / "fonts"
-    latin_path = font_dir / "Montserrat[wght].ttf"
-    bengali_path = font_dir / "NotoSansBengali[wdth,wght].ttf"
-    use_raqm = bool(features.check("raqm"))
-
-    def is_bn(ch):
-        code = ord(ch)
-        return 0x0980 <= code <= 0x09FF or code in (0x200C, 0x200D)
-
-    def get_font(size, bold, bengali):
-        font_path = bengali_path if bengali else latin_path
-        try:
-            font = ImageFont.truetype(
-                str(font_path),
-                int(size),
-                layout_engine=(
-                    ImageFont.Layout.RAQM if use_raqm
-                    else ImageFont.Layout.BASIC
-                ),
-            )
-            try:
-                axes = font.get_variation_axes()
-                if bengali and len(axes) >= 2:
-                    font.set_variation_by_axes([100, 700 if bold else 400])
-                elif not bengali and axes:
-                    font.set_variation_by_axes([700 if bold else 400])
-            except Exception:
-                pass
-            return font
-        except Exception:
-            # Fallback to existing project font if a font file cannot load.
-            return load_font(int(size), bool(bold), "bn")
-
-    image = Image.open(ai_image_path).convert("RGBA")
-    image = ImageOps.fit(image, (W, H), method=Image.Resampling.LANCZOS)
-
-    # Smooth transition into a solid panel. This hides old text in the lower
-    # portion of source frames and keeps new captions crisp.
-    panel = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    pd = ImageDraw.Draw(panel)
-    for y in range(805, 895):
-        alpha = int(255 * (y - 805) / 90)
-        pd.line((0, y, W - 1, y), fill=(7, 14, 26, alpha))
-    pd.rectangle((0, 895, W - 1, 1230), fill=(7, 14, 26, 255))
-    image = Image.alpha_composite(image, panel)
-
-    text_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(text_layer)
-
-    def get_runs(text, size, bold):
-        # Keep each contiguous Bengali sequence intact for conjunct shaping.
-        runs = []
-        current = ""
-        current_bn = None
-
-        for ch in str(text or ""):
-            script_bn = is_bn(ch)
-            if current and script_bn != current_bn:
-                runs.append((current, get_font(size, bold, current_bn), current_bn))
-                current = ""
-            current += ch
-            current_bn = script_bn
-
-        if current:
-            runs.append((current, get_font(size, bold, current_bn), current_bn))
-        return runs
-
-    def measure(text, size, bold):
-        total = 0.0
-        for value, font, bn in get_runs(text, size, bold):
-            try:
-                total += draw.textlength(
-                    value, font=font, language="bn" if bn else "en"
-                )
-            except Exception:
-                total += draw.textlength(value, font=font)
-        return total
-
-    def wrap(text, size, bold, max_width, max_lines):
-        words = " ".join(str(text or "").split()).split(" ")
-        lines = []
-        current = ""
-
-        for word in words:
-            candidate = word if not current else current + " " + word
-            if measure(candidate, size, bold) <= max_width:
-                current = candidate
-            else:
-                if current:
-                    lines.append(current)
-                current = word
-
-                # Long Latin SKU/URLs can be broken safely if needed.
-                if measure(current, size, bold) > max_width and not any(is_bn(c) for c in current):
-                    pieces = []
-                    piece = ""
-                    for ch in current:
-                        if piece and measure(piece + ch, size, bold) > max_width:
-                            pieces.append(piece)
-                            piece = ch
-                        else:
-                            piece += ch
-                    if pieces:
-                        lines.extend(pieces)
-                    current = piece
-
-        if current:
-            lines.append(current)
-
-        if len(lines) > max_lines:
-            lines = lines[:max_lines]
-            last = lines[-1]
-            while last and measure(last + "…", size, bold) > max_width:
-                last = last[:-1]
-            lines[-1] = last.rstrip() + "…"
-
-        return lines
-
-    def draw_mixed_line(text, size, bold, center_y, color):
-        runs = get_runs(text, size, bold)
-        measured = []
-
-        for value, font, bn in runs:
-            try:
-                width = draw.textlength(
-                    value, font=font, language="bn" if bn else "en"
-                )
-            except Exception:
-                width = draw.textlength(value, font=font)
-
-            try:
-                ascent, descent = font.getmetrics()
-            except Exception:
-                ascent, descent = size, max(2, size // 4)
-
-            measured.append((value, font, bn, width, ascent, descent))
-
-        total_width = sum(item[3] for item in measured)
-        x = round((W - total_width) / 2)
-        max_ascent = max((item[4] for item in measured), default=size)
-        max_descent = max((item[5] for item in measured), default=4)
-        baseline = round(center_y + (max_ascent - max_descent) / 2)
-
-        for value, font, bn, width, ascent, descent in measured:
-            y = baseline - ascent
-            kwargs = {"language": "bn" if bn else "en"} if use_raqm else {}
-            try:
-                draw.text((round(x), y), value, font=font, fill=color, **kwargs)
-            except Exception:
-                draw.text((round(x), y), value, font=font, fill=color)
-            x += width
-
-    def centered_block(value, size, bold, top, max_width, max_lines, line_step, color):
-        for row, line in enumerate(wrap(value, size, bold, max_width, max_lines)):
-            draw_mixed_line(
-                line, size, bold, top + row * line_step + size // 2, color
-            )
-
-    _label, caption = scenes[index]
-    title = clean(str(product.get("title") or ""))
-    caption = clean(str(caption or ""))
-
-    # PRO_AD_CAPTIONS_SAFE_V1: scene copy appears in the lower safe area.
-    title = title[:72]
-    caption = caption[:140]
-    _caption_font_size = 28
-    centered_block(title, _caption_font_size, True, 920, 640, 2, 36, (255, 255, 255, 255))
-    centered_block(caption, 23, False, 996, 640, 3, 31, (224, 233, 244, 255))
-
-
-    # Hard bounds for every caption/button pixel.
-    bounds = (20, 896, 700, 1180)
-    safe = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    safe.paste(text_layer.crop(bounds), (bounds[0], bounds[1]))
-    image = Image.alpha_composite(image, safe).convert("RGB")
-
-    destination = Path(filepath)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    image.save(destination, format="PNG", optimize=True)
 
 
 def _bdt_speech_text_v1(text):
@@ -4373,6 +4217,15 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
 
     # Keep the render directory until narration diagnostics are inspected.
     # Do not delete the original master narration during this diagnostic test.
+    # WORKDIR_CLEANUP_V1: the render directory (scene stills, clips, silent
+    # video) is only needed while rendering. Delete it on success so the disk
+    # does not fill up — the finished MP4 + narration debug copies in output/
+    # are kept. On failure the directory is kept for debugging.
+    try:
+        shutil.rmtree(work, ignore_errors=True)
+    except Exception:
+        pass
+
     _AD_VIDEO_PROGRESS_LOCAL.voice_provider = voice_session.provider
     return outfile.name
 
@@ -4822,6 +4675,39 @@ def _ad_video_generate_api():
     )
     worker.start()
     return _ad_video_json({"job_id": job_id}, 202)
+
+# AI_SCRIPT_BUTTON_V1: generate the 5-scene script with AI and let the user
+# edit it before making the video. make_script() used to be unreachable from
+# the UI (the page only accepted hand-written scenes), so automation stopped
+# at the script step. This endpoint fills the 5 manual boxes on the page.
+@app.route("/api/ad-script", methods=["POST"])
+def _ad_script_api():
+    payload = request.get_json(silent=True) or request.form
+    url = clean(payload.get("url") or "")
+    if not url:
+        return _ad_video_json({"error": "আগে প্রোডাক্ট URL দিন।"}, 400)
+    if not re.match(r"^https?://", url, re.I):
+        return _ad_video_json({"error": "http:// অথবা https:// দিয়ে শুরু হওয়া সঠিক URL দিন।"}, 400)
+    try:
+        _check_public_url(url)
+    except ValueError as exc:
+        return _ad_video_json({"error": str(exc)}, 400)
+    _load_script_api_env()
+    script_provider = str(payload.get("script_provider") or "auto").strip().lower()
+    if script_provider not in ("auto", "gemini", "groq", "openrouter", "cerebras") and not script_provider.startswith("custom_script_"):
+        return _ad_video_json({"error": "সঠিক Script Provider নির্বাচন করুন।"}, 400)
+    try:
+        product = fetch_product(url)
+        scenes = make_script(product, script_provider=script_provider)
+    except Exception as exc:
+        return _ad_video_json({"error": str(exc)[:400]}, 400)
+    return _ad_video_json({
+        "ok": True,
+        "title": product.get("title", ""),
+        "price": product.get("price", ""),
+        "image": product.get("image", ""),
+        "scenes": [{"label": label, "text": text} for label, text in scenes],
+    })
 
 @app.route("/api/ad-progress/<job_id>", methods=["GET"])
 def _ad_video_progress_api(job_id):
