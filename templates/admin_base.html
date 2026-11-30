@@ -50,6 +50,7 @@ footer{color:#8193ad;font-size:12px;margin-top:28px}
 <div class="brand">AI VIDEO STUDIO<small>Admin workspace</small></div>
 <div class="navlabel">Workspace</div>
 <nav>
+<a href="/admin/generate" class="{% if request.path == '/admin/generate' %}active{% endif %}">🎬 ভিডিও বানান</a>
 <a href="/admin/control" class="{% if request.path == '/admin/control' %}active{% endif %}">▦ Dashboard</a>
 <a href="/admin" class="{% if request.path == '/admin' %}active{% endif %}">⌘ API Management</a>
 <a href="/admin/script-settings" class="{% if request.path == '/admin/script-settings' %}active{% endif %}">▤ Script Settings</a>
@@ -64,7 +65,7 @@ footer{color:#8193ad;font-size:12px;margin-top:28px}
 <a href="/admin/backup" class="{% if request.path == '/admin/backup' %}active{% endif %}">↻ Backup &amp; Restore</a>
 <a href="/admin/security" class="{% if request.path == '/admin/security' %}active{% endif %}">♙ Security</a>
 </nav>
-<hr><div class="actions"><a class="btn secondary" href="/">Open Website</a></div>
+<hr><div class="actions"><a class="btn secondary" href="/admin/generate">🎬 ভিডিও বানান</a></div>
 </aside>
 <main class="main">
 <div class="top"><div><h1>{% block heading %}Admin{% endblock %}</h1><div class="muted">{% block subtitle %}Manage your AI video workflow{% endblock %}</div></div></div>

@@ -4376,8 +4376,14 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
     _AD_VIDEO_PROGRESS_LOCAL.voice_provider = voice_session.provider
     return outfile.name
 
-@app.route("/", methods=["GET", "POST"])
+@app.route("/")
 def index():
+    # ADMIN_ONLY_V1: the root IS the admin panel — logged-in users land on
+    # the admin dashboard; logged-out users are sent to login by the guard.
+    return redirect(url_for("_admin_panel"))
+
+@app.route("/admin/generate", methods=["GET", "POST"])
+def admin_generate():
     """Explicit POST does work; GET never creates a product video.
 
     Result data is displayed once after a redirect. Its one-time state file is
@@ -4394,7 +4400,7 @@ def index():
         url = clean(request.form.get("url") or "")
         if not url:
             flash("আগে একটি প্রোডাক্ট URL দিন।")
-            return redirect(url_for("index"), code=303)
+            return redirect(url_for("admin_generate"), code=303)
         try:
             product = fetch_product(url)
             product["preview_images"] = list(product.get("images") or [])[:10]
@@ -4406,20 +4412,20 @@ def index():
             with open(state_path, "w", encoding="utf-8") as state_file:
                 json.dump({"product": product, "scenes": scenes, "video": video},
                           state_file, ensure_ascii=False)
-            return redirect(url_for("index", job=job_id), code=303)
+            return redirect(url_for("admin_generate", job=job_id), code=303)
         except Exception as exc:
             flash(str(exc))
-            return redirect(url_for("index"), code=303)
+            return redirect(url_for("admin_generate"), code=303)
 
     # GET with no job is always the blank default page. A result token is
     # one-time only; reloading it cannot trigger work and shows the blank page.
     job_id = clean(request.args.get("job") or "")
     if job_id:
         if not re.fullmatch(r"[a-f0-9]{32}", job_id):
-            return redirect(url_for("index"), code=303)
+            return redirect(url_for("admin_generate"), code=303)
         state_path = os.path.join(state_dir, job_id + ".json")
         if not os.path.isfile(state_path):
-            return redirect(url_for("index"), code=303)
+            return redirect(url_for("admin_generate"), code=303)
         try:
             with open(state_path, "r", encoding="utf-8") as state_file:
                 saved = json.load(state_file)
@@ -4977,6 +4983,17 @@ def _admin_csrf_ok():
 
 def _admin_logged_in():
     return session.get("admin_logged_in") is True
+
+@app.before_request
+def _admin_login_required():
+    # ADMIN_ONLY_V1: no public page — every route except login/static/health
+    # needs admin login. Opening http://127.0.0.1:8787 asks for login first.
+    path = request.path
+    if path == "/admin/login" or path == "/health" or path.startswith("/static/"):
+        return None
+    if not _admin_logged_in():
+        return redirect(url_for("_admin_login"))
+    return None
 
 def _admin_key_status(name):
     _load_script_api_env()

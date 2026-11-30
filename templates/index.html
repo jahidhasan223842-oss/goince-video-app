@@ -15,7 +15,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 <section class="hero"><div class="accent">LOCAL WEB APP · ALMALINUX</div><h1>AI Product Video Studio</h1>
 <p>প্রোডাক্ট URL দিন। অ্যাপটি পণ্যের তথ্য থেকে 9:16 বিজ্ঞাপনধর্মী ভিডিও, বাংলা-ইংরেজি ভয়েসওভার, অ্যানিমেশন, সাবটাইটেল এবং অর্ডার করার লেখা তৈরি করবে।</p></section>
 {% with messages = get_flashed_messages() %}{% if messages %}{% for msg in messages %}<div class="error">{{msg}}</div>{% endfor %}{% endif %}{% endwith %}
-<p style="text-align:right;margin:8px 0"><a href="/admin/login">Admin Panel</a></p>
+<p style="text-align:right;margin:8px 0"><a href="/admin">Admin Panel</a></p>
 <section class="panel"><form method="post"><label for="url">Product URL</label><input id="url" type="url" name="url" placeholder="https://example.com/product" autocomplete="off" autocapitalize="none" spellcheck="false" required>
 <div class="row" style="margin-top:8px"><button type="button" id="product-research-preview" class="secondary">প্রোডাক্টের তথ্য আগে যাচাই করুন</button><button type="button" id="product-research-v2" class="secondary">বাইরের উৎসসহ বিস্তারিত রিসার্চ</button></div>
 <!-- PRODUCT_RESEARCH_V3_UI --><div class="row" style="margin-top:8px"><button type="button" id="product-research-v3" class="secondary">বাইরের উৎসসহ বিস্তারিত রিসার্চ</button></div><div id="product-research-v3-result" class="scene" style="display:none" aria-live="polite"></div>

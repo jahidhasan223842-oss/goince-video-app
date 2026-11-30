@@ -4,7 +4,7 @@
 {% block subtitle %}সাম্প্রতিক job-গুলোর product image দেখে পছন্দের ছবি দিয়ে নতুন ভিডিও তৈরি করো{% endblock %}
 {% block content %}
 <div class="card"><h2>How to use</h2><p class="muted">এখানে শুধু পূর্ববর্তী job history-তে সংরক্ষিত image candidate দেখানো হয়। কোনো product-এর image পাওয়া না গেলে নতুন করে সেই product URL দিয়ে ভিডিও/স্ক্রিপ্ট তৈরি করো। নির্বাচিত image index মূল পেজের gallery selection-এর মতো একই fetch order ধরে ব্যবহার করা হবে।</p>
-<div class="actions"><a class="btn secondary" href="/admin/jobs">Jobs &amp; Logs</a><a class="btn secondary" href="/">Product page</a></div></div>
+<div class="actions"><a class="btn secondary" href="/admin/jobs">Jobs &amp; Logs</a><a class="btn secondary" href="/admin/generate">ভিডিও বানান</a></div></div>
 {% if images %}<div class="grid">
 {% for image in images %}
 <div class="card" style="margin:0;min-width:0">
