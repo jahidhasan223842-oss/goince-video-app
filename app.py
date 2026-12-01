@@ -299,16 +299,35 @@ def _save_bangla_voice_natural(text, output_path, bn_voice=None):
         print(f"[CONCAT] চূড়ান্ত অডিও duration={final_dur:.2f}s")
 
 
+# GEMINI_VOICE_SLOTS_V1: 8 self-service Gemini TTS key slots (accounts 1-8).
+# Slot 1 = GEMINI_TTS_API_KEY, slot N = GEMINI_TTS_API_KEY_N. Keys already
+# saved in .api_keys.json / .env keep working unchanged as slots 1-2.
+GEMINI_VOICE_SLOT_COUNT = 8
+
+def _gemini_voice_provider(slot):
+    slot = int(slot)
+    return "gemini" if slot == 1 else f"gemini{slot}"
+
+def _gemini_voice_key_env(slot):
+    slot = int(slot)
+    return "GEMINI_TTS_API_KEY" if slot == 1 else f"GEMINI_TTS_API_KEY_{slot}"
+
+GEMINI_VOICE_PROVIDERS = tuple(_gemini_voice_provider(n) for n in range(1, GEMINI_VOICE_SLOT_COUNT + 1))
+GEMINI_VOICE_KEY_ENVS = tuple(_gemini_voice_key_env(n) for n in range(1, GEMINI_VOICE_SLOT_COUNT + 1))
+
+
 def _tts_order():
     _load_script_api_env()
-    raw = (os.getenv("AD_TTS_ORDER") or "edge,vexyl,gemini,gemini2,googlecloud,elevenlabs").lower()
+    raw = (os.getenv("AD_TTS_ORDER") or "edge,vexyl,gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,googlecloud,elevenlabs").lower()
     order = []
+    allowed = {"vexyl", "googlecloud", "elevenlabs", "edge"} | set(GEMINI_VOICE_PROVIDERS)
     for name in re.split(r"[,\s]+", raw):
-        if name in ("vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge") and name not in order:
+        if name in allowed and name not in order:
             order.append(name)
     if "edge" not in order:
         order.append("edge")
-    keyed = {"gemini": "GEMINI_TTS_API_KEY", "gemini2": "GEMINI_TTS_API_KEY_2", "googlecloud": "GOOGLE_APPLICATION_CREDENTIALS", "elevenlabs": "ELEVENLABS_API_KEY"}
+    keyed = {provider: _gemini_voice_key_env(i + 1) for i, provider in enumerate(GEMINI_VOICE_PROVIDERS)}
+    keyed.update({"googlecloud": "GOOGLE_APPLICATION_CREDENTIALS", "elevenlabs": "ELEVENLABS_API_KEY"})
     return [n for n in order if n in ("vexyl", "edge") or (os.getenv(keyed[n]) or "").strip()]
 
 
@@ -730,10 +749,11 @@ def _tts_call(name, text, out_path, bn_voice=None):
                 raise RuntimeError("Custom Voice API থেকে বৈধ audio bytes পাওয়া যায়নি।")
             _CustomVoicePath(out_path).write_bytes(audio)
             result = None
-        elif name == "gemini":
-            result = _tts_gemini(text, out_path)
-        elif name == "gemini2":
-            result = _tts_gemini(text, out_path, key_env="GEMINI_TTS_API_KEY_2", quota_provider="gemini2")
+        elif name == "gemini" or re.fullmatch(r"gemini[2-8]", str(name)):
+            # GEMINI_VOICE_SLOTS_V1: any of the 8 Gemini slots; a 429/quota
+            # failure here raises and _VoiceSession moves to the next slot.
+            slot = 1 if name == "gemini" else int(str(name)[6:])
+            result = _tts_gemini(text, out_path, key_env=_gemini_voice_key_env(slot), quota_provider=name)
         elif name == "googlecloud":
             result = _tts_google_cloud(text, out_path)
         elif name == "elevenlabs":
@@ -765,12 +785,13 @@ class _VoiceSession:
         elif choice.startswith("custom_voice_"):
             _custom_api_by_provider(choice, "voice")
             self.order = [choice]
-        elif choice in ("vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+        elif choice in ("vexyl", "googlecloud", "elevenlabs", "edge") or choice in GEMINI_VOICE_PROVIDERS:
             # VOICE_EXPLICIT_PROVIDER_FALLBACK_V1:
             # Try the selected provider first, then the free Edge TTS, then the others.
-            fallback_order = [
-                "edge", "gemini", "gemini2", "vexyl", "googlecloud", "elevenlabs"
-            ]
+            # GEMINI_VOICE_SLOTS_V1: all 8 Gemini slots are tried in order 1-8.
+            fallback_order = (
+                ["edge"] + list(GEMINI_VOICE_PROVIDERS) + ["vexyl", "googlecloud", "elevenlabs"]
+            )
             configured_order = _tts_order()
             self.order = list(dict.fromkeys(
                 [choice] + fallback_order + configured_order
@@ -1650,8 +1671,10 @@ def _record_api_usage(provider, kind, characters, ok, elapsed=0.0, error=""):
             item["seconds"] = round(float(item.get("seconds", 0)) + max(0.0, float(elapsed or 0)), 3)
             item["last_time"] = time.strftime("%Y-%m-%d %H:%M:%S")
             safe_error = str(error or "")
-            secret_names = ["GEMINI_API_KEY", "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2", "GROQ_API_KEY",
-                            "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "ELEVENLABS_API_KEY"]
+            secret_names = ["GEMINI_API_KEY", "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2",
+                            "GEMINI_TTS_API_KEY_3", "GEMINI_TTS_API_KEY_4", "GEMINI_TTS_API_KEY_5",
+                            "GEMINI_TTS_API_KEY_6", "GEMINI_TTS_API_KEY_7", "GEMINI_TTS_API_KEY_8",
+                            "GROQ_API_KEY", "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "ELEVENLABS_API_KEY"]
             for secret_name in secret_names:
                 secret_value = os.environ.get(secret_name, "").strip()
                 if secret_value:
@@ -1725,6 +1748,12 @@ _API_QUOTA_PROVIDERS = [
     {"id": "script:cerebras", "kind": "script", "provider": "cerebras", "label": "Cerebras (Script)", "description": "Account/model limits vary; response headers are captured when available."},
     {"id": "voice:gemini", "kind": "voice", "provider": "gemini", "label": "Gemini TTS (Voice account 1)", "description": "Quota varies by project/model; daily Gemini quota resets at midnight Pacific when applicable."},
     {"id": "voice:gemini2", "kind": "voice", "provider": "gemini2", "label": "Gemini TTS (Voice account 2)", "description": "দ্বিতীয় Gemini TTS অ্যাকাউন্ট"},
+    {"id": "voice:gemini3", "kind": "voice", "provider": "gemini3", "label": "Gemini TTS (Voice account 3)", "description": "Gemini TTS অ্যাকাউন্ট ৩"},
+    {"id": "voice:gemini4", "kind": "voice", "provider": "gemini4", "label": "Gemini TTS (Voice account 4)", "description": "Gemini TTS অ্যাকাউন্ট ৪"},
+    {"id": "voice:gemini5", "kind": "voice", "provider": "gemini5", "label": "Gemini TTS (Voice account 5)", "description": "Gemini TTS অ্যাকাউন্ট ৫"},
+    {"id": "voice:gemini6", "kind": "voice", "provider": "gemini6", "label": "Gemini TTS (Voice account 6)", "description": "Gemini TTS অ্যাকাউন্ট ৬"},
+    {"id": "voice:gemini7", "kind": "voice", "provider": "gemini7", "label": "Gemini TTS (Voice account 7)", "description": "Gemini TTS অ্যাকাউন্ট ৭"},
+    {"id": "voice:gemini8", "kind": "voice", "provider": "gemini8", "label": "Gemini TTS (Voice account 8)", "description": "Gemini TTS অ্যাকাউন্ট ৮"},
     {"id": "voice:googlecloud", "kind": "voice", "provider": "googlecloud", "label": "Google Cloud TTS", "description": "Project request quotas vary by voice and project; configure a local app cap if desired."},
     {"id": "voice:elevenlabs", "kind": "voice", "provider": "elevenlabs", "label": "ElevenLabs (Voice)", "description": "Subscription endpoint reports character count, character limit and next reset when provided."},
     {"id": "voice:edge", "kind": "voice", "provider": "edge", "label": "Edge TTS (Local/no API key)", "description": "No API-key quota exposed; local app caps can still be configured."},
@@ -1835,7 +1864,7 @@ def _api_quota_window_counts(row_id, events=None, now=None):
 
 def _api_quota_clean_error(text):
     text = str(text or "")
-    for name in ("GEMINI_API_KEY", "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "ELEVENLABS_API_KEY"):
+    for name in ("GEMINI_API_KEY", "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2", "GEMINI_TTS_API_KEY_3", "GEMINI_TTS_API_KEY_4", "GEMINI_TTS_API_KEY_5", "GEMINI_TTS_API_KEY_6", "GEMINI_TTS_API_KEY_7", "GEMINI_TTS_API_KEY_8", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "ELEVENLABS_API_KEY"):
         secret = os.environ.get(name, "").strip()
         if secret: text = text.replace(secret, "[REDACTED]")
     text = re.sub(r"(?i)(authorization\s*[:=]\s*bearer\s+)\S+", r"\1[REDACTED]", text)
@@ -2277,6 +2306,12 @@ def _api_quota_refresh_live_unlocked():
         ("script:gemini", "Gemini Script", "GEMINI_API_KEY", "https://ai.google.dev/gemini-api/docs/rate-limits"),
         ("voice:gemini", "Gemini TTS account 1", "GEMINI_TTS_API_KEY", "https://ai.google.dev/gemini-api/docs/rate-limits"),
         ("voice:gemini2", "Gemini TTS account 2", "GEMINI_TTS_API_KEY_2", "https://ai.google.dev/gemini-api/docs/rate-limits"),
+        ("voice:gemini3", "Gemini TTS account 3", "GEMINI_TTS_API_KEY_3", "https://ai.google.dev/gemini-api/docs/rate-limits"),
+        ("voice:gemini4", "Gemini TTS account 4", "GEMINI_TTS_API_KEY_4", "https://ai.google.dev/gemini-api/docs/rate-limits"),
+        ("voice:gemini5", "Gemini TTS account 5", "GEMINI_TTS_API_KEY_5", "https://ai.google.dev/gemini-api/docs/rate-limits"),
+        ("voice:gemini6", "Gemini TTS account 6", "GEMINI_TTS_API_KEY_6", "https://ai.google.dev/gemini-api/docs/rate-limits"),
+        ("voice:gemini7", "Gemini TTS account 7", "GEMINI_TTS_API_KEY_7", "https://ai.google.dev/gemini-api/docs/rate-limits"),
+        ("voice:gemini8", "Gemini TTS account 8", "GEMINI_TTS_API_KEY_8", "https://ai.google.dev/gemini-api/docs/rate-limits"),
         ("script:groq", "Groq Script", "GROQ_API_KEY", "https://console.groq.com/docs/rate-limits"),
         ("script:cerebras", "Cerebras Script", "CEREBRAS_API_KEY", "https://inference-docs.cerebras.ai/"),
         ("voice:googlecloud", "Google Cloud TTS", "GOOGLE_APPLICATION_CREDENTIALS", "https://cloud.google.com/text-to-speech/quotas"),
@@ -3466,7 +3501,7 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         _other_voice_ready = any(
             (os.getenv(_key) or "").strip()
             for _key in (
-                "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2",
+                *GEMINI_VOICE_KEY_ENVS,
                 "GOOGLE_APPLICATION_CREDENTIALS", "ELEVENLABS_API_KEY",
                 "VEXYL_TTS_URL",
             )
@@ -4192,8 +4227,8 @@ def admin_generate():
                 if (
                     not _form_voice_provider.startswith("custom_voice_")
                     and _form_voice_provider not in (
-                        "auto", "vexyl", "gemini", "gemini2",
-                        "googlecloud", "elevenlabs", "edge",
+                        ("auto", "vexyl", "googlecloud", "elevenlabs", "edge")
+                        + GEMINI_VOICE_PROVIDERS
                     )
                 ):
                     _form_voice_provider = "auto"
@@ -4613,7 +4648,7 @@ def _ad_video_generate_api():
             _custom_api_by_provider(voice_provider, "voice")
         except Exception:
             return _ad_video_json({"error": "নির্বাচিত Custom Voice API পাওয়া যায়নি বা type ভুল।"}, 400)
-    elif voice_provider not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+    elif voice_provider not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
         return _ad_video_json({"error": "সঠিক Voice Provider নির্বাচন করুন।"}, 400)
     job_id = uuid.uuid4().hex
     now = time.time()
@@ -4675,6 +4710,12 @@ _ADMIN_KEY_FIELDS = {
     "GEMINI_API_KEY": "Gemini (Script)",
     "GEMINI_TTS_API_KEY": "Gemini TTS (Voice - Account 1)",
     "GEMINI_TTS_API_KEY_2": "Gemini TTS (Voice - Account 2)",
+    "GEMINI_TTS_API_KEY_3": "Gemini TTS (Voice - Account 3)",
+    "GEMINI_TTS_API_KEY_4": "Gemini TTS (Voice - Account 4)",
+    "GEMINI_TTS_API_KEY_5": "Gemini TTS (Voice - Account 5)",
+    "GEMINI_TTS_API_KEY_6": "Gemini TTS (Voice - Account 6)",
+    "GEMINI_TTS_API_KEY_7": "Gemini TTS (Voice - Account 7)",
+    "GEMINI_TTS_API_KEY_8": "Gemini TTS (Voice - Account 8)",
     "GROQ_API_KEY": "Groq (script)",
     "OPENROUTER_API_KEY": "OpenRouter (script)",
     "CEREBRAS_API_KEY": "Cerebras (script)",
@@ -5023,6 +5064,104 @@ def _admin_panel():
             else:
                 message = "Custom API পাওয়া যায়নি বা আগেই মুছে ফেলা হয়েছে।"
 
+        elif action == "save_gemini_key":
+            # GEMINI_VOICE_SLOTS_V1: save one Gemini voice slot (1-8) from the
+            # admin panel. Takes effect immediately — _load_admin_api_keys()
+            # reloads it into the environment, no restart needed.
+            try:
+                slot_n = int(request.form.get("gemini_slot", ""))
+            except (TypeError, ValueError):
+                slot_n = 0
+            value = request.form.get("api_key_value", "").strip()
+            if slot_n < 1 or slot_n > GEMINI_VOICE_SLOT_COUNT:
+                message = "Gemini slot ১–৮ এর মধ্যে হতে হবে।"
+            elif not value:
+                message = "আগে Gemini API key লিখুন।"
+            elif len(value) > 4096:
+                message = "API key অস্বাভাবিক দীর্ঘ।"
+            else:
+                env_name = _gemini_voice_key_env(slot_n)
+                saved[env_name] = value
+                _admin_os.environ[env_name] = value
+                _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
+                _ADMIN_KEYS_FILE.write_text(
+                    _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
+                _load_admin_api_keys()
+                message = f"Gemini TTS অ্যাকাউন্ট {slot_n}-এর key সংরক্ষণ হয়েছে।"
+
+        elif action == "remove_key":
+            # GEMINI_VOICE_SLOTS_V1: delete a saved key (admin store + runtime
+            # environment) so it leaves the voice fallback order at once.
+            env_name = request.form.get("key_name", "").strip()
+            if env_name not in _ADMIN_KEY_FIELDS:
+                message = "এই key মুছে ফেলা যাবে না।"
+            elif env_name not in saved and not (_admin_os.environ.get(env_name) or "").strip():
+                message = "এই key আগে থেকেই বসানো নেই।"
+            else:
+                label = _ADMIN_KEY_FIELDS.get(env_name, env_name)
+                saved.pop(env_name, None)
+                _admin_os.environ.pop(env_name, None)
+                _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
+                _ADMIN_KEYS_FILE.write_text(
+                    _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
+                _load_admin_api_keys()
+                message = f"{label} মুছে ফেলা হয়েছে।"
+
+        elif action == "test_gemini_key":
+            # GEMINI_VOICE_SLOTS_V1: test one Gemini voice slot with a tiny
+            # real TTS call. Tests the pasted key if given, otherwise the
+            # saved key — the pasted key is NOT saved. Full key is never
+            # shown or logged; errors pass through _admin_clean_log.
+            try:
+                slot_n = int(request.form.get("gemini_slot", ""))
+            except (TypeError, ValueError):
+                slot_n = 0
+            pasted = request.form.get("api_key_value", "").strip()
+            if slot_n < 1 or slot_n > GEMINI_VOICE_SLOT_COUNT:
+                message = "Gemini slot ১–৮ এর মধ্যে হতে হবে।"
+            else:
+                env_name = _gemini_voice_key_env(slot_n)
+                provider = _gemini_voice_provider(slot_n)
+                saved_key = str(saved.get(env_name, "") or "").strip() or _admin_os.environ.get(env_name, "").strip()
+                key_to_test = pasted or saved_key
+                if not key_to_test:
+                    message = f"অ্যাকাউন্ট {slot_n}-এর key বসানো নেই — ঘরে key লিখে Test চাপুন, অথবা Save করে তারপর Test করুন।"
+                elif len(key_to_test) > 4096:
+                    message = "API key অস্বাভাবিক দীর্ঘ।"
+                else:
+                    previous = _admin_os.environ.get(env_name)
+                    _admin_os.environ[env_name] = key_to_test
+                    fd, temp_name = _admin_tempfile.mkstemp(prefix="ai-video-gemini-test-", suffix=".mp3")
+                    _admin_os.close(fd)
+                    try:
+                        _tts_call(provider, "This is a Gemini voice test.", temp_name)
+                        if not Path(temp_name).is_file() or Path(temp_name).stat().st_size < 100:
+                            raise RuntimeError("No valid audio output was produced.")
+                        message = f"SUCCESS: Gemini TTS অ্যাকাউন্ট {slot_n} কাজ করছে।"
+                    except Exception as exc:
+                        err = _admin_clean_log(f"{type(exc).__name__}: {str(exc)}")
+                        if "429" in err or "সীমা শেষ" in err or "quota" in err.lower():
+                            message = f"Gemini TTS অ্যাকাউন্ট {slot_n}-এর quota শেষ (429)। অন্য অ্যাকাউন্টের key ব্যবহার করুন।"
+                        elif "400" in err or "401" in err or "403" in err or "API key not valid" in err:
+                            message = f"Gemini TTS অ্যাকাউন্ট {slot_n}-এর key সঠিক নয় (authentication ব্যর্থ)।"
+                        else:
+                            message = f"Gemini TTS অ্যাকাউন্ট {slot_n} test ব্যর্থ: " + err[:200]
+                    finally:
+                        try:
+                            Path(temp_name).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        if previous is None:
+                            _admin_os.environ.pop(env_name, None)
+                        else:
+                            _admin_os.environ[env_name] = previous
+
         elif action == "upload_google_json":
             upload = request.files.get("google_json")
             if not upload or not upload.filename:
@@ -5084,9 +5223,23 @@ def _admin_panel():
                 "masked_key": ("••••••" + custom_key[-4:]) if custom_key else "Not set",
             })
 
+    # GEMINI_VOICE_SLOTS_V1: the 8 Gemini voice slots, in order, for the panel.
+    gemini_slots = []
+    for slot_n in range(1, GEMINI_VOICE_SLOT_COUNT + 1):
+        env_name = _gemini_voice_key_env(slot_n)
+        slot_row = next((r for r in rows if r["name"] == env_name), None)
+        gemini_slots.append({
+            "slot": slot_n,
+            "name": env_name,
+            "label": f"Gemini TTS (Voice - Account {slot_n})",
+            "configured": bool(slot_row and slot_row["configured"]),
+            "masked_key": (slot_row["masked_key"] if slot_row else "—"),
+        })
+
     return render_template(
         "admin_panel.html",
         keys=rows,
+        gemini_slots=gemini_slots,
         custom_apis=custom_apis,
         cloud_configured=cloud_configured,
         settings_cloudflare_enabled=(str(_admin_os.environ.get("CLOUDFLARE_AI_ENABLED", "0")).lower() in ("1", "true", "yes", "on")),
@@ -5120,7 +5273,7 @@ _ADMIN_MODEL_FIELDS = {
     "SCRIPT_API_TIMEOUT": ("Script API Timeout (seconds)", "35"),
     "GEMINI_TTS_MAX_WAIT": ("Gemini TTS Max Wait (seconds)", "60"),
     "SCRIPT_API_ORDER": ("Auto Script Fallback Order", "gemini,groq,openrouter,cerebras"),
-    "AD_TTS_ORDER": ("Auto Voice Fallback Order", "edge,vexyl,gemini,gemini2,googlecloud,elevenlabs"),
+    "AD_TTS_ORDER": ("Auto Voice Fallback Order", "edge,vexyl,gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,googlecloud,elevenlabs"),
     "EDGE_TTS_VOICE_BN": ("Edge TTS Bangla Voice", "bn-BD-NabanitaNeural"),
     "VIDEO_ASPECT_RATIO": ("Video Aspect Ratio", "9:16"),
     "VIDEO_RESOLUTION": ("Video Resolution", "720"),
@@ -5230,7 +5383,7 @@ def _admin_control_center():
             voice_default = request.form.get("default_voice_provider", settings.get("default_voice_provider", "auto")).strip().lower()
             if script_default not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
                 message = "Invalid Script Provider."
-            elif voice_default not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+            elif voice_default not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
                 message = "Invalid Voice Provider."
             else:
                 models = settings.get("models", {})
@@ -5299,9 +5452,9 @@ def _admin_control_center():
                             break
                     if key == "AD_TTS_ORDER":
                         values = [part.strip().lower() for part in value.split(",") if part.strip()]
-                        allowed = {"vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"}
+                        allowed = {"vexyl", "googlecloud", "elevenlabs", "edge"} | set(GEMINI_VOICE_PROVIDERS)
                         if not values or any(part not in allowed for part in values):
-                            message = "Fallback order accepts vexyl, gemini, gemini2, googlecloud, elevenlabs, edge."
+                            message = "Fallback order accepts " + ", ".join(["vexyl"] + list(GEMINI_VOICE_PROVIDERS) + ["googlecloud", "elevenlabs", "edge"]) + "."
                             valid = False
                             break
                         value = ",".join(dict.fromkeys(values))
@@ -5340,7 +5493,7 @@ def _admin_control_center():
                     except Exception as test_exc:
                         _record_api_usage(provider, "script", len(test_prompt), False, time.monotonic() - started, str(test_exc))
                         raise
-                elif kind == "voice" and provider in ("vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+                elif kind == "voice" and provider in (("vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
                     fd, temp_name = _admin_tempfile.mkstemp(prefix="ai-video-admin-test-", suffix=".mp3")
                     _admin_os.close(fd)
                     try:
@@ -5402,7 +5555,7 @@ def _admin_control_center():
                     voice_default = data.get("default_voice_provider", "auto")
                     if script_default not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
                         raise ValueError("Invalid script provider.")
-                    if voice_default not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+                    if voice_default not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
                         raise ValueError("Invalid voice provider.")
                     settings = {
                         "models": models,
@@ -5643,7 +5796,7 @@ def _admin_voice_preview():
         abort(400)
     provider = request.form.get("preview_provider", "").strip().lower()
     text = request.form.get("preview_text", "").strip()
-    allowed = ("gemini", "gemini2", "googlecloud", "elevenlabs", "edge")
+    allowed = ("googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS
     if provider not in allowed:
         session["_admin_flash_message"] = "Voice provider সঠিকভাবে নির্বাচন করুন।"
         return redirect(url_for("_admin_voice_settings"))
@@ -5866,7 +6019,7 @@ def _admin_batch_page():
             pass
         elif not urls or len(urls) > 10:
             message = "একবারে ১–১০টি product URL দিন।"
-        elif voice not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+        elif voice not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
             message = "Voice provider সঠিক নয়।"
         else:
             specs=[]
@@ -6199,7 +6352,7 @@ def _admin_image_manager_use():
     voice = str(request.form.get("voice_provider") or settings.get("default_voice_provider") or "auto").strip().lower()
     if script not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
         abort(400)
-    if voice not in ("auto", "vexyl", "gemini", "gemini2", "googlecloud", "elevenlabs", "edge"):
+    if voice not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
         abort(400)
 
     job_id = uuid.uuid4().hex

@@ -123,6 +123,12 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     <option value="vexyl" {% if voice_default_provider == "vexyl" %}selected{% endif %}>Vexyl (local server)</option>
     <option value="gemini" {% if voice_default_provider == "gemini" %}selected{% endif %}>Gemini (Account 1)</option>
     <option value="gemini2" {% if voice_default_provider == "gemini2" %}selected{% endif %}>Gemini (Account 2)</option>
+    <option value="gemini3" {% if voice_default_provider == "gemini3" %}selected{% endif %}>Gemini (Account 3)</option>
+    <option value="gemini4" {% if voice_default_provider == "gemini4" %}selected{% endif %}>Gemini (Account 4)</option>
+    <option value="gemini5" {% if voice_default_provider == "gemini5" %}selected{% endif %}>Gemini (Account 5)</option>
+    <option value="gemini6" {% if voice_default_provider == "gemini6" %}selected{% endif %}>Gemini (Account 6)</option>
+    <option value="gemini7" {% if voice_default_provider == "gemini7" %}selected{% endif %}>Gemini (Account 7)</option>
+    <option value="gemini8" {% if voice_default_provider == "gemini8" %}selected{% endif %}>Gemini (Account 8)</option>
     <option value="elevenlabs" {% if voice_default_provider == "elevenlabs" %}selected{% endif %}>ElevenLabs</option>
     <option value="googlecloud" {% if voice_default_provider == "googlecloud" %}selected{% endif %}>Google Cloud TTS</option>
     <option value="edge" {% if voice_default_provider == "edge" %}selected{% endif %}>Edge TTS (ফ্রি — কোনো API key লাগে না, সুপারিশকৃত)</option>
@@ -279,7 +285,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
       }
       if(data.voice_provider){
         const vp=document.createElement('p');
-        const names={vexyl:'Vexyl',gemini:'Gemini (Account 1)',gemini2:'Gemini (Account 2)',googlecloud:'Google Cloud TTS',elevenlabs:'ElevenLabs',edge:'Edge TTS'};
+        const names={vexyl:'Vexyl',gemini:'Gemini (Account 1)',gemini2:'Gemini (Account 2)',gemini3:'Gemini (Account 3)',gemini4:'Gemini (Account 4)',gemini5:'Gemini (Account 5)',gemini6:'Gemini (Account 6)',gemini7:'Gemini (Account 7)',gemini8:'Gemini (Account 8)',googlecloud:'Google Cloud TTS',elevenlabs:'ElevenLabs',edge:'Edge TTS'};
         vp.textContent='ভয়েস তৈরি করেছে: '+(names[data.voice_provider]||data.voice_provider);
         vp.className='async-result-muted';
         result.appendChild(vp);

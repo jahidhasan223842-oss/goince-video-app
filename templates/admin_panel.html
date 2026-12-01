@@ -24,9 +24,20 @@
 <input type="password" id="api_{{ item.name }}" name="api_{{ item.name }}" autocomplete="new-password" placeholder="New key; leave blank to keep current"></div>
 {% endfor %}<button type="submit">Save Script API Keys</button></form></div></details>
 
-<details class="section"><summary><span class="num">03</span><span>Voice API Keys <span class="sdesc">Gemini TTS, ElevenLabs</span></span></summary>
-<div class="content"><form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_keys">
-{% for item in keys if item.name in ['GEMINI_TTS_API_KEY','GEMINI_TTS_API_KEY_2','ELEVENLABS_API_KEY'] %}
+<details class="section"><summary><span class="num">03</span><span>Voice API Keys <span class="sdesc">Gemini TTS (৮টি অ্যাকাউন্ট), ElevenLabs</span></span></summary>
+<div class="content">
+<!-- GEMINI_VOICE_SLOTS_V1: 8 self-service Gemini voice slots. Each card has its own form: paste a key, Save it, Test it (tests the pasted key if given, otherwise the saved one — Test never saves), or Remove it. Saved keys take effect immediately, no restart. -->
+<p class="muted">Gemini Voice-এর জন্য ৮টি আলাদা Google অ্যাকাউন্টের key বসাতে পারবেন। ভিডিও বানানোর সময় অ্যাকাউন্ট ১ থেকে ৮ পর্যন্ত ক্রমে চেষ্টা করা হবে — একটার quota শেষ হলে পরেরটা ব্যবহার হবে। key শুধু এই সার্ভারেই থাকে।</p>
+{% for s in gemini_slots %}
+<div class="card"><strong>Gemini TTS — অ্যাকাউন্ট {{ s.slot }}</strong> <span class="status {{ 'off' if not s.configured else '' }}">{{ 'Configured' if s.configured else 'Not set' }}</span>{% if s.masked_key and s.masked_key != '—' %} · {{ s.masked_key }}{% endif %}
+<form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="gemini_slot" value="{{ s.slot }}"><input type="hidden" name="key_name" value="{{ s.name }}">
+<label for="gemini_key_{{ s.slot }}">API key (অ্যাকাউন্ট {{ s.slot }})</label>
+<input type="password" id="gemini_key_{{ s.slot }}" name="api_key_value" autocomplete="new-password" maxlength="4096" placeholder="নতুন key লিখুন; খালি রাখলে আগের key দিয়েই Test হবে">
+<div class="actions"><button type="submit" name="action" value="save_gemini_key">Save</button><button type="submit" name="action" value="test_gemini_key" class="secondary">Test</button><button type="submit" name="action" value="remove_key" class="danger" onclick="return confirm('অ্যাকাউন্ট {{ s.slot }}-এর key মুছে ফেলবেন?')">Remove</button></div></form></div>
+{% endfor %}
+<hr><h3>ElevenLabs</h3>
+<form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_keys">
+{% for item in keys if item.name in ['ELEVENLABS_API_KEY'] %}
 <div class="formfield"><label for="api_{{ item.name }}">{{ item.label }} <span class="status {{ 'off' if not item.configured else '' }}">{{ 'Configured' if item.configured else 'Not set' }}</span>{% if item.masked_key %} · {{ item.masked_key }}{% endif %}</label>
 <input type="password" id="api_{{ item.name }}" name="api_{{ item.name }}" autocomplete="new-password" placeholder="New key; leave blank to keep current"></div>
 {% endfor %}<button type="submit">Save Voice API Keys</button></form></div></details>

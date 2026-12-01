@@ -10,7 +10,7 @@
 <script>
 const k=document.getElementById('test-kind'),p=document.getElementById('test-provider');
 const script=[['gemini','Gemini'],['groq','Groq'],['openrouter','OpenRouter'],['cerebras','Cerebras']];
-const voice=[['gemini','Gemini TTS (Account 1)'],['gemini2','Gemini TTS (Account 2)'],['elevenlabs','ElevenLabs'],['googlecloud','Google Cloud TTS'],['edge','Edge TTS']];
+const voice=[['gemini','Gemini TTS (Account 1)'],['gemini2','Gemini TTS (Account 2)'],['gemini3','Gemini TTS (Account 3)'],['gemini4','Gemini TTS (Account 4)'],['gemini5','Gemini TTS (Account 5)'],['gemini6','Gemini TTS (Account 6)'],['gemini7','Gemini TTS (Account 7)'],['gemini8','Gemini TTS (Account 8)'],['elevenlabs','ElevenLabs'],['googlecloud','Google Cloud TTS'],['edge','Edge TTS']];
 function refresh(){let old=p.value,src=k.value==='script'?script:voice;p.replaceChildren(...src.map(([v,t])=>{let o=document.createElement('option');o.value=v;o.textContent=t;return o}));if(src.some(i=>i[0]===old))p.value=old}
 k.addEventListener('change',refresh);refresh();
 </script>

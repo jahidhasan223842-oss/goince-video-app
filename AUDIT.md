@@ -537,3 +537,72 @@ onto the §13 code, not the other way round.
   `edge_voice=male`.
 - NOT live-verified (needs donal's PC): real Edge TTS voice, real
   goince.com scrape, Playwright Chromium, batch render end-to-end.
+
+## §15 — Gemini voice API keys: 8 self-service slots (2026-12-01)
+
+Decision: EXTEND, not rebuild. The existing key system was sound — keys live
+in `.api_keys.json` (chmod 600, gitignored), are loaded into the environment
+on every render via `_load_script_api_env()` (so a saved key works at once,
+no restart), are shown only masked (`••••••` + last 4), and all admin forms
+are CSRF-protected. Only the slot count (2 → 8), per-key remove, and per-key
+test were missing.
+
+### What was built (`GEMINI_VOICE_SLOTS_V1`)
+- 8 slots: account 1 = provider `gemini` / env `GEMINI_TTS_API_KEY`, accounts
+  2–8 = providers `gemini2`…`gemini8` / env `GEMINI_TTS_API_KEY_2`…`_8`
+  (helpers `_gemini_voice_provider()` / `_gemini_voice_key_env()`,
+  tuples `GEMINI_VOICE_PROVIDERS` / `GEMINI_VOICE_KEY_ENVS`).
+- Existing keys keep working unchanged as slots 1–2 — no migration, nothing
+  lost. `.env` keys also still load (admin-saved keys take precedence, as
+  before).
+- Fallback: `_tts_order()` tries configured Gemini slots in order 1→8 inside
+  the normal auto order (Edge → Vexyl → Gemini 1–8 → Google Cloud →
+  ElevenLabs by default; `AD_TTS_ORDER` can reorder them). A 429/quota
+  failure on one slot raises inside `_tts_gemini()` and `_VoiceSession`
+  moves to the next slot (verified live with a mocked 429 on slot 1 → slot 2
+  rendered the audio). Explicit provider choice also falls back through all
+  8 slots before Edge/others.
+- Per-slot tracking: usage (`voice:geminiN` in `.api_usage.json`) and quota
+  state/cooldowns (`.api_quotas.json`) already key off the provider name, so
+  all 8 slots are tracked separately with no new file. Quota dashboard and
+  refresh list all 8 slots.
+- Every hardcoded gemini/gemini2 list was extended: `_tts_call`,
+  `_VoiceSession`, edge-tts guard, generate/API/batch/images voice
+  validation, control-centre `default_voice_provider` + `AD_TTS_ORDER`
+  validation, API-test voice list, voice-preview allow-list, and the voice
+  dropdowns on the generate, batch, images, voice-settings and API-test
+  pages (all 8 accounts selectable everywhere).
+
+### Admin UI — API Management (`/admin`, section 03 "Voice API Keys")
+- 8 cards, one per account: status (Configured / Not set), masked key, a
+  password field, and three buttons — **Save** (stores the pasted key),
+  **Test** (real tiny TTS call; tests the pasted key if one is typed,
+  otherwise the saved key — Test never saves), **Remove** (deletes the key
+  from the store + runtime env, so it leaves the fallback order at once).
+  All three are CSRF-protected POSTs (`save_gemini_key` /
+  `test_gemini_key` / `remove_key` in `_admin_panel`).
+- Test reports: SUCCESS (audio generated), quota finished (429), or key
+  wrong (400/401/403). The full key is never shown, logged, or echoed —
+  errors pass through `_admin_clean_log()` and the new env names were added
+  to the redaction lists in `_record_api_usage()` / `_api_quota_clean_error()`
+  (literal lists, not the module constant — the quota test execs those
+  functions in isolation, so a module-global reference broke it).
+- Note: Remove deletes the admin-saved key. If the same key is ALSO written
+  in the app's `.env` file it will come back on the next load (pre-existing
+  behaviour of the whole key system, same for every key — remove it from
+  `.env` too if it is duplicated there).
+
+### Verification (this VM, /tmp copy — repo untouched by tests)
+- `py_compile` OK; `tests/smoke_test.py` PASS (new marker pinned);
+  `tests/test_api_quotas.py` PASS (after the redaction-list fix above).
+- Flask test client (logged-in): GET /admin → 200 with all 8 slot cards;
+  save dummy key to slot 3 → Configured + masked `••••••` + last 4, full key
+  never in the response; `_tts_order()` includes gemini/gemini3/gemini8 and
+  excludes empty slots; mocked 429 on slot 1 → slot 2 renders;
+  test pasted slot-5 key → SUCCESS and the key was NOT saved; test saved
+  slot-3 with mocked 429 → "quota শেষ (429)"; remove slot 3 → gone from
+  store, env and order; slot 9 rejected; bad CSRF → 400; voice-settings /
+  api-test / generate / batch all 200 and list gemini8.
+- NOT live-verified (needs donal's PC): a real Gemini TTS call with a real
+  key from a second Google account, and a real multi-slot fallback when one
+  account's daily quota is actually exhausted.

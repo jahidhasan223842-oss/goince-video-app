@@ -5,7 +5,7 @@
 <div class="card"><h2>Default Voice Provider</h2>
 <form method="post" action="/admin/control"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_settings"><input type="hidden" name="return_to" value="/admin/voice-settings">
 <label>Voice Provider</label><select name="default_voice_provider">
-{% for value,label in [('auto','Auto fallback'),('gemini','Gemini TTS (Account 1)'),('gemini2','Gemini TTS (Account 2)'),('elevenlabs','ElevenLabs'),('googlecloud','Google Cloud TTS'),('edge','Edge TTS')] %}<option value="{{ value }}" {% if settings.get('default_voice_provider','auto') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+{% for value,label in [('auto','Auto fallback'),('gemini','Gemini TTS (Account 1)'),('gemini2','Gemini TTS (Account 2)'),('gemini3','Gemini TTS (Account 3)'),('gemini4','Gemini TTS (Account 4)'),('gemini5','Gemini TTS (Account 5)'),('gemini6','Gemini TTS (Account 6)'),('gemini7','Gemini TTS (Account 7)'),('gemini8','Gemini TTS (Account 8)'),('elevenlabs','ElevenLabs'),('googlecloud','Google Cloud TTS'),('edge','Edge TTS')] %}<option value="{{ value }}" {% if settings.get('default_voice_provider','auto') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
 </select><p class="muted">Auto mode fallback order ব্যবহার করে। নির্দিষ্ট provider ব্যর্থ হলে error দেখাবে।</p>
 <h3>Voice models and options</h3>
 {% for item in model_rows %}<div class="formfield"><label for="model_{{ item.name }}">{{ item.label }}</label><input id="model_{{ item.name }}" name="model_{{ item.name }}" value="{{ item.value }}" maxlength="240"></div>{% endfor %}
@@ -19,7 +19,7 @@
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <label for="preview_provider">Voice provider</label>
 <select id="preview_provider" name="preview_provider">
-<option value="gemini">Gemini TTS (Account 1)</option><option value="gemini2">Gemini TTS (Account 2)</option><option value="elevenlabs">ElevenLabs</option><option value="googlecloud">Google Cloud TTS</option><option value="edge">Edge TTS</option>
+<option value="gemini">Gemini TTS (Account 1)</option><option value="gemini2">Gemini TTS (Account 2)</option><option value="gemini3">Gemini TTS (Account 3)</option><option value="gemini4">Gemini TTS (Account 4)</option><option value="gemini5">Gemini TTS (Account 5)</option><option value="gemini6">Gemini TTS (Account 6)</option><option value="gemini7">Gemini TTS (Account 7)</option><option value="gemini8">Gemini TTS (Account 8)</option><option value="elevenlabs">ElevenLabs</option><option value="googlecloud">Google Cloud TTS</option><option value="edge">Edge TTS</option>
 </select>
 <label for="preview_text">Preview text</label>
 <textarea id="preview_text" name="preview_text" maxlength="700" required rows="4" style="width:100%;padding:10px;border-radius:8px;background:#0c1628;color:#edf3ff;border:1px solid #354b69">এটি একটি বাংলা ভয়েস টেস্ট।</textarea>
