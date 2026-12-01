@@ -315,6 +315,17 @@ def _gemini_voice_key_env(slot):
 GEMINI_VOICE_PROVIDERS = tuple(_gemini_voice_provider(n) for n in range(1, GEMINI_VOICE_SLOT_COUNT + 1))
 GEMINI_VOICE_KEY_ENVS = tuple(_gemini_voice_key_env(n) for n in range(1, GEMINI_VOICE_SLOT_COUNT + 1))
 
+# GEMINI_SELECTION_AUDIT_V1: display names for the voice that actually
+# spoke (same wording as the async result UI in templates/index.html).
+_VOICE_PROVIDER_LABELS = {
+    "gemini": "Gemini (Account 1)", "gemini2": "Gemini (Account 2)",
+    "gemini3": "Gemini (Account 3)", "gemini4": "Gemini (Account 4)",
+    "gemini5": "Gemini (Account 5)", "gemini6": "Gemini (Account 6)",
+    "gemini7": "Gemini (Account 7)", "gemini8": "Gemini (Account 8)",
+    "googlecloud": "Google Cloud TTS", "elevenlabs": "ElevenLabs",
+    "edge": "Edge TTS", "vexyl": "Vexyl",
+}
+
 
 def _tts_order():
     _load_script_api_env()
@@ -1651,6 +1662,8 @@ def _load_script_api_env():
             if key and (value or key not in values):
                 values[key] = value
         for key, value in values.items():
+            if key in _ADMIN_REMOVED_ENV_KEYS:
+                continue
             current = os.environ.get(key)
             if current is None or (not current.strip() and value):
                 os.environ[key] = value
@@ -2007,7 +2020,7 @@ def _api_quota_handle_response_unlocked(provider, kind, response):
         limit_state = "quota_exhausted" if quota_exhausted else "rate_limited"
 
         # Provider-specific reset information, where documented, is used instead of inventing a daily count.
-        if seconds is None and provider == "gemini" and any(x in body for x in ("perday", "per_day", "requests per day", "per day", "daily quota")):
+        if seconds is None and (provider == "gemini" or re.fullmatch(r"gemini[2-8]", str(provider))) and any(x in body for x in ("perday", "per_day", "requests per day", "per day", "daily quota")):
             reset_at = _api_quota_next_pacific_midnight(now)
             reset_is_estimated = False
             source = "Gemini daily quota reset; midnight Pacific (documented daily reset window)"
@@ -4647,6 +4660,7 @@ def admin_generate():
     scenes = None
     video = None
     variation = None
+    voice_provider = None
     state_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job_state")
     os.makedirs(state_dir, exist_ok=True)
 
@@ -4667,6 +4681,7 @@ def admin_generate():
                     return redirect(url_for("admin_generate"), code=303)
                 scenes.append((_label, _text))
             _form_variation_plan = None
+            _form_voice_used = None
             if request.form.get("make_video") == "yes":
                 # PLAIN_POST_SIZE_V1: the plain form POST used to ignore the
                 # size/voice/motion choices and always rendered 720x1280.
@@ -4714,10 +4729,15 @@ def admin_generate():
                     variation=_form_variation,
                 )
                 _form_variation_plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
+                # GEMINI_SELECTION_AUDIT_V1: record the voice that actually
+                # spoke, so a silent Gemini -> Edge fallback stays visible
+                # on the result page instead of looking like Gemini worked.
+                _form_voice_used = getattr(_AD_VIDEO_PROGRESS_LOCAL, "voice_provider", None)
             job_id = os.urandom(16).hex()
             state_path = os.path.join(state_dir, job_id + ".json")
             with open(state_path, "w", encoding="utf-8") as state_file:
                 json.dump({"product": product, "scenes": scenes, "video": video,
+                           "voice_provider": _form_voice_used,
                            "variation": _form_variation_plan if isinstance(_form_variation_plan, dict) else None},
                           state_file, ensure_ascii=False)
             return redirect(url_for("admin_generate", job=job_id), code=303)
@@ -4741,6 +4761,7 @@ def admin_generate():
             scenes = saved.get("scenes")
             video = saved.get("video")
             variation = saved.get("variation")
+            voice_provider = saved.get("voice_provider")
         except (OSError, ValueError, TypeError):
             flash("ফলাফল পড়া যায়নি। নতুন করে প্রোডাক্ট URL দিন।")
         finally:
@@ -4760,6 +4781,7 @@ def admin_generate():
     ]
     return render_template(
         "index.html", product=product, scenes=scenes, video=video, variation=variation,
+        voice_provider_label=_VOICE_PROVIDER_LABELS.get(str(voice_provider or ""), ""),
         script_default_provider=settings.get("default_script_provider", "auto"),
         voice_default_provider=settings.get("default_voice_provider", "auto"),
         custom_script_providers=custom_script_providers,
@@ -5228,6 +5250,9 @@ def _load_admin_api_keys():
     for name in (*_ADMIN_KEY_FIELDS.keys(), "GOOGLE_APPLICATION_CREDENTIALS"):
         value = saved.get(name)
         if isinstance(value, str) and value.strip():
+            # GEMINI_SELECTION_AUDIT_V1: a key saved here is an explicit
+            # admin choice, so it clears any earlier Remove marker for it.
+            _ADMIN_REMOVED_ENV_KEYS.discard(name)
             # Admin-saved credentials intentionally take precedence over .env.
             _admin_os.environ[name] = value.strip()
     enabled = saved.get("CLOUDFLARE_AI_ENABLED")
@@ -5236,6 +5261,32 @@ def _load_admin_api_keys():
     model = saved.get("CLOUDFLARE_AI_MODEL")
     if isinstance(model, str) and model.strip():
         _admin_os.environ["CLOUDFLARE_AI_MODEL"] = model.strip()
+
+# GEMINI_SELECTION_AUDIT_V1: env names the admin explicitly Removed from
+# the panel. _load_script_api_env() must not resurrect them from .env in
+# the same process run — without this, Remove was undone on the very next
+# render (the route tail reloads .env). A restart still restores a .env
+# key, which is why Remove also warns about .env in the UI.
+_ADMIN_REMOVED_ENV_KEYS = set()
+
+
+def _dotenv_value(name):
+    """Value of one key in the app's .env file ("" if absent). Read-only;
+    only used to tell the admin honestly that a removed key still lives there."""
+    try:
+        for raw in (BASE / ".env").read_text(encoding="utf-8-sig").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            key, value = line.split("=", 1)
+            if key.strip() == name:
+                return value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
 
 # Load saved server-side API settings at startup.
 _load_admin_api_keys()
@@ -5577,6 +5628,9 @@ def _admin_panel():
                 label = _ADMIN_KEY_FIELDS.get(env_name, env_name)
                 saved.pop(env_name, None)
                 _admin_os.environ.pop(env_name, None)
+                # GEMINI_SELECTION_AUDIT_V1: stop .env resurrecting this key
+                # in the running process (see _ADMIN_REMOVED_ENV_KEYS).
+                _ADMIN_REMOVED_ENV_KEYS.add(env_name)
                 _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
                 _ADMIN_KEYS_FILE.write_text(
                     _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
@@ -5585,6 +5639,9 @@ def _admin_panel():
                 _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
                 _load_admin_api_keys()
                 message = f"{label} মুছে ফেলা হয়েছে।"
+                if _dotenv_value(env_name):
+                    message += (" একই key .env ফাইলেও আছে — .env থেকে না মুছলে "
+                                "রিস্টার্টের পর আবার ফিরে আসবে।")
 
         elif action == "test_gemini_key":
             # GEMINI_VOICE_SLOTS_V1: test one Gemini voice slot with a tiny
@@ -5619,7 +5676,13 @@ def _admin_panel():
                         message = f"SUCCESS: Gemini TTS অ্যাকাউন্ট {slot_n} কাজ করছে।"
                     except Exception as exc:
                         err = _admin_clean_log(f"{type(exc).__name__}: {str(exc)}")
-                        if "429" in err or "সীমা শেষ" in err or "quota" in err.lower():
+                        if "cooldown active" in err:
+                            # GEMINI_SELECTION_AUDIT_V1: the slot is on
+                            # cooldown from an earlier 429 — the key was not
+                            # even tried, so say that instead of "test failed".
+                            message = (f"Gemini TTS অ্যাকাউন্ট {slot_n} এখন cooldown-এ আছে "
+                                       "(আগের 429-এর পর)। কিছুক্ষণ পরে আবার Test করুন।")
+                        elif "429" in err or "সীমা শেষ" in err or "quota" in err.lower():
                             message = f"Gemini TTS অ্যাকাউন্ট {slot_n}-এর quota শেষ (429)। অন্য অ্যাকাউন্টের key ব্যবহার করুন।"
                         elif "400" in err or "401" in err or "403" in err or "API key not valid" in err:
                             message = f"Gemini TTS অ্যাকাউন্ট {slot_n}-এর key সঠিক নয় (authentication ব্যর্থ)।"

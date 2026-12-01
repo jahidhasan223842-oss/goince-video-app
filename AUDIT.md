@@ -947,3 +947,67 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
 - NOT live-verified (needs donal's PC): a real render with a real product
   photo + real Edge/Gemini voice after `git pull`, and his eyes on the new
   light frames.
+
+## §21 — Gemini voice selection audit (2026-12-01)
+
+- **Ask:** donal — "check whether the Gemini API I select will actually
+  work; if not, fix it; don't say everything is fine."
+- **Verified working (mocked HTTP, dummy keys — no live Google call from
+  the VM):** the Gemini call itself is correctly formed — model
+  `gemini-2.5-flash-preview-tts` is a real current TTS model (web-checked
+  2026-12-01: still available; `gemini-2.5-pro-preview-tts` and
+  `gemini-3.1-flash-tts-preview` also exist), endpoint
+  `generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`,
+  `x-goog-api-key` header, `responseModalities: ["AUDIO"]` +
+  `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName`, voice `Kore`
+  is valid, raw PCM `audio/L16` response parsing is right. Explicit slot
+  choice is honoured (slot 3's key is sent for slot 3); a 429 moves to
+  the next Gemini slot, not straight to Edge; all 8 slots failing falls
+  back to Edge and the session records `edge`; auto order is Gemini
+  1→8 then Edge; Test button makes a real TTS call with the slot's key
+  (same `_tts_call` path as rendering) and reports 401 as a bad key;
+  a failed narration chunk raises instead of dropping sentences; quota
+  counters are per-slot (`voice:gemini3` etc.).
+- **Bug 1 — Remove was a lie when the key was also in `.env` (FIXED):**
+  `remove_key` deleted the key from `.api_keys.json` + environ, but the
+  route tail calls `_load_script_api_env()`, which re-read the `.env`
+  file and put the key straight back — in the same request, not just on
+  the next restart — and the panel showed "Configured" again right after
+  "মুছে ফেলা হয়েছে।" Fix (`GEMINI_SELECTION_AUDIT_V1`): a
+  `_ADMIN_REMOVED_ENV_KEYS` marker set — `.env` reload skips removed
+  keys for the process run (saving a key clears its marker) — plus the
+  remove message now warns when the key also lives in `.env`, and the
+  API panel's Voice section carries the same warning. A restart still
+  restores a `.env` key (only editing `.env` can prevent that), which
+  is why the warning exists.
+- **Bug 2 — daily-quota cooldown only applied to slot 1 (FIXED):** in
+  `_api_quota_handle_response_unlocked` the Pacific-midnight reset
+  branch was `provider == "gemini"`; slots 2–8 with a daily-quota 429
+  got only a 60-second estimated cooldown, so every later render wasted
+  a call on the exhausted slot. Now matches all 8 slots
+  (`gemini` / `gemini[2-8]`).
+- **Bug 3 — generate page lied about fallback (FIXED):** the Auto option
+  said "ফ্রি Edge TTS আগে চেষ্টা করবে" although Gemini keys are tried
+  first when set, and the help text said "নির্দিষ্ট provider ব্যর্থ হলে
+  অন্য provider-এ যাবে না।" although an explicit choice DOES fall back
+  through the chain. Both strings corrected in `templates/index.html`.
+- **Bug 4 — silent fallback was invisible on the plain-form path
+  (FIXED):** the plain POST result state saved no voice, so a render
+  that fell back Gemini → Edge looked exactly like Gemini had spoken.
+  The state now records the voice that actually spoke and the result
+  page shows "ভয়েস তৈরি করেছে: …" (same labels as the async UI).
+- **Bug 5 — Test on a cooling-down slot reported generic failure
+  (FIXED):** `_tts_call` hits the quota guard before any HTTP call, so
+  a valid key on cooldown was reported as "test ব্যর্থ". The handler now
+  reports the cooldown explicitly.
+- **Verification (scratch copy, mocked HTTP, dummy keys only):** new
+  `tests/test_gemini_selection.py` (13 tests) — all PASS, plus
+  `tests/smoke_test.py` PASS (marker `GEMINI_SELECTION_AUDIT_V1`
+  pinned) and `tests/test_api_quotas.py` PASS. Before the fixes, 5 of
+  the 13 tests failed, each reproducing one bug above; the other 8
+  passed on the unfixed code. `py_compile` OK. Logged-in GET `/admin`
+  (API Management, 8 slots) → 200 via the test client.
+- NOT live-verified (needs donal's PC + a real key): press Test on each
+  of the 8 slots, and make one video with a Gemini voice selected —
+  the VM cannot reach Google's APIs (Edge TTS TLS is blocked from the
+  VM; gTTS got 429), so no live Gemini call was made here.

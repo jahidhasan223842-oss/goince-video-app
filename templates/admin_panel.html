@@ -28,6 +28,7 @@
 <div class="content">
 <!-- GEMINI_VOICE_SLOTS_V1: 8 self-service Gemini voice slots. Each card has its own form: paste a key, Save it, Test it (tests the pasted key if given, otherwise the saved one — Test never saves), or Remove it. Saved keys take effect immediately, no restart. -->
 <p class="muted">Gemini Voice-এর জন্য ৮টি আলাদা Google অ্যাকাউন্টের key বসাতে পারবেন। ভিডিও বানানোর সময় অ্যাকাউন্ট ১ থেকে ৮ পর্যন্ত ক্রমে চেষ্টা করা হবে — একটার quota শেষ হলে পরেরটা ব্যবহার হবে। key শুধু এই সার্ভারেই থাকে।</p>
+<p class="muted">⚠️ Remove শুধু এখানে সংরক্ষিত key মুছবে — একই key <code>.env</code> ফাইলেও থাকলে সেখান থেকে আবার ফিরে আসবে; পুরোপুরি মুছতে <code>.env</code> থেকেও সরাতে হবে।</p>
 {% for s in gemini_slots %}
 <div class="card"><strong>Gemini TTS — অ্যাকাউন্ট {{ s.slot }}</strong> <span class="status {{ 'off' if not s.configured else '' }}">{{ 'Configured' if s.configured else 'Not set' }}</span>{% if s.masked_key and s.masked_key != '—' %} · {{ s.masked_key }}{% endif %}
 <form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="gemini_slot" value="{{ s.slot }}"><input type="hidden" name="key_name" value="{{ s.name }}">

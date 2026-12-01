@@ -157,7 +157,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 
   <label for="tts-provider"><strong>Voice Provider</strong></label>
   <select id="tts-provider" name="voice_provider" style="display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px">
-    <option value="auto" {% if voice_default_provider == "auto" %}selected{% endif %}>Auto — ফ্রি Edge TTS আগে চেষ্টা করবে</option>
+    <option value="auto" {% if voice_default_provider == "auto" %}selected{% endif %}>Auto — Gemini (key থাকলে) আগে, তারপর ফ্রি Edge TTS</option>
     <option value="vexyl" {% if voice_default_provider == "vexyl" %}selected{% endif %}>Vexyl (local server)</option>
     <option value="gemini" {% if voice_default_provider == "gemini" %}selected{% endif %}>Gemini (Account 1)</option>
     <option value="gemini2" {% if voice_default_provider == "gemini2" %}selected{% endif %}>Gemini (Account 2)</option>
@@ -174,7 +174,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     <option value="{{ provider.id }}" {% if voice_default_provider == provider.id %}selected{% endif %}>{{ provider.name }} (Custom Voice API)</option>
     {% endfor %}
   </select>
-  <small>নির্দিষ্ট provider ব্যর্থ হলে অন্য provider-এ যাবে না।</small>
+  <small>নির্দিষ্ট provider ব্যর্থ হলে পরের provider চেষ্টা করা হবে — Gemini অ্যাকাউন্ট ১–৮ ক্রমে, তারপর ফ্রি Edge।</small>
 </div>
 <div class="row"><button name="make_video" value="no" type="submit">প্রোডাক্ট রিসার্চ ও স্ক্রিপ্ট</button><button class="secondary" name="make_video" value="yes" type="submit">স্ক্রিপ্ট + MP4 ভিডিও তৈরি</button></div>
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p></form></section>
@@ -184,7 +184,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 <h3>{{product.title}}</h3><p>{{product.description or 'ওয়েবসাইট থেকে বিবরণ পাওয়া যায়নি।'}}</p><p><b>দাম:</b> {{product.price or 'দাম পাওয়া যায়নি'}}</p><p class="muted">{{product.url}}</p>
 <h2>Marketing script / Scene plan</h2>
 {% for label,caption in scenes %}<div class="scene"><div class="accent"><b>{{label}}</b></div>{{caption}}</div>{% endfor %}
-{% if video %}<h2>ভিডিও তৈরি হয়েছে</h2><video controls style="width:min(100%,360px);border-radius:14px" src="{{url_for('output_file',filename=video)}}"></video><br><a class="button" href="{{url_for('output_file',filename=video)}}">MP4 ডাউনলোড</a>{% endif %}
+{% if video %}<h2>ভিডিও তৈরি হয়েছে</h2><video controls style="width:min(100%,360px);border-radius:14px" src="{{url_for('output_file',filename=video)}}"></video><br><a class="button" href="{{url_for('output_file',filename=video)}}">MP4 ডাউনলোড</a>{% if voice_provider_label %}<p class="muted">ভয়েস তৈরি করেছে: {{ voice_provider_label }}</p>{% endif %}{% endif %}
 {% if variation %}<p class="muted">ভিন্নতা: seed {{ variation.seed }}{% if variation.palette_name %} • রং: {{ variation.palette_name }}{% endif %}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}</p>{% endif %}
 </section>{% endif %}
 <section class="panel"><h3>আরও বাস্তব বিজ্ঞাপনের জন্য</h3><p>নিজের লাইসেন্সপ্রাপ্ত ব্যাকগ্রাউন্ড মিউজিক <code>assets/background.mp3</code> নামে রাখলে ভিডিওতে কম ভলিউমে মিশবে। বাস্তব AI presenter, পণ্য হাতে নিয়ে অভিনয়, এবং lip-sync-এর জন্য আলাদা AI video service বা নিজের ভিডিও ফুটেজ প্রয়োজন।</p></section>
