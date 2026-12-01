@@ -872,3 +872,78 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   black panel anywhere. Panel-area pixels sampled 232–240 (near-white)
   on every flattened still. Logged-in GET `/admin/generate`,
   `/admin/batch`, `/admin` → 200; anonymous → 302 login.
+
+## §20 — Frame audit: dead space, caption size, price/CTA on every scene (2026-12-01, user request)
+
+- **Why:** donal said "you have the code, check it properly yourself" after
+  looking at a rendered Mini Bag Sealer frame (Before/After "WHY CHOOSE
+  ME?" graphic) and finding 5 faults. The black panel (#2) was already
+  fixed in §19. This section audits and fixes the other 4 in code.
+- **Fault 1 — top/bottom empty dark space: FIXED.** Cause found in code:
+  `_render_premium_commercial_layers` fits the photo with `ImageOps.contain`
+  into a 1253px-tall zone, but a landscape-ish graphic (aspect ~1.15–1.26)
+  rendered at full width is only ~880px tall, so ~500px of the 9:16 frame
+  was backdrop — and the backdrop was dark: the blurred copy was darkened
+  to 0.38 brightness and the gradient mode used the dark palette colours,
+  so the slack read as murky navy-black bars (measured 93/255 brightness).
+  Fix (`FRAME_FILL_LIGHT_BG_V1`): blur brightness 0.38 → 0.62; gradient
+  mode lightens the palette toward white (62%) for photo scenes only; the
+  photo starts nearer the top (`_photo_top` 95 → 64 at 1280-scale). The
+  end card keeps its dark gradient (white CTA text needs it). Measured
+  after the fix: backdrop brightness 153 (blur) / 168–175 (gradient) — the
+  bands now read as a soft light backdrop, not dead space. The photo
+  itself cannot be made taller without cropping it (see fault 2), so some
+  light backdrop above/below a wide graphic is inherent — it no longer
+  looks like black bars.
+- **Fault 2 — small Before/After bullet text ("Prone to dampness"...):
+  HONESTLY NOT FIXABLE IN CODE.** That text is baked into the product's
+  own marketing photo; the app cannot redraw it. What the app controls is
+  the photo's scale — and it already renders the photo at 1064/1080px =
+  98.5% of frame width, i.e. as large as the frame allows. Any zoom would
+  crop real content: the bullets start ~4% from the left edge and the
+  "WHY CHOOSE ME?" header and bottom bullets touch the top/bottom edges,
+  so even a 5% zoom cuts the Before/After labels. No fake fix was applied.
+  The real fix is a different source image (a version of the graphic with
+  larger text) or a different photo for that scene.
+- **Fault 3 — long cramped Bangla caption: FIXED.** Cause: caption type
+  was 25 (× short-side scale) with 5px line gaps, 3 tight lines under the
+  title. Fix (`CAPTION_AUTOFIT_V1`): caption font 25 → 28, title gap 4 →
+  6, caption gap 5 → 8. His words are never rewritten — only the size
+  changes. Because type scales with the short side while panel height
+  scales with H, a long title + long caption could overflow the panel on
+  square/website frames, so the text is now drawn on a scratch overlay
+  first and the type shrinks (never below 70%) until title + caption +
+  brand all fit inside the panel. Verified with a worst case (2-line
+  title + over-105-char caption on square): everything fits, brand line
+  shows, nothing is cut at the frame edge.
+- **Fault 4 — no price / no CTA in that frame: FIXED (mostly per-scene
+  design, now strengthened).** Verified in code: the PRICE scene (idx 3)
+  already showed the real price as a gold pill, and the CTA end card
+  (scene 5) already showed his CTA words big + the real price pill +
+  goince.com — the DETAILS frame he looked at simply had no price because
+  the pill was PRICE-scene-only. Fix: the gold pill (real stored price
+  only, nothing invented) now shows on EVERY photo scene (idx 0–3), and
+  the end card now adds a "ক্যাশ অন ডেলিভারি" line under the price pill
+  (`END_CARD_COD_V1`). No phone number is shown: the app has no
+  configured shop phone and none is invented. New defect found while
+  doing this: the old zone-top pill position covered the graphic's own
+  "WHY CHOOSE ME?" header text on 4:5 frames. Fix
+  (`PRICE_BADGE_ANCHOR_V1`): the pill now anchors to the rendered photo
+  rect (top-right, just below the photo's top edge, clear of any centred
+  header band); `_photo_rect` is captured from the normal and fallback
+  photo paths.
+- **Verification (scratch copy, mocked Bag Sealer Before/After graphic +
+  donal's Bangla captions):** `py_compile` OK; `tests/smoke_test.py`
+  PASS (new markers `FRAME_FILL_LIGHT_BG_V1`, `CAPTION_AUTOFIT_V1`,
+  `END_CARD_COD_V1`, `PRICE_BADGE_ANCHOR_V1` pinned);
+  `tests/test_api_quotas.py` PASS. 22 frames rendered and visually
+  inspected — all 4 sizes × both panel styles × blur/gradient backgrounds
+  (DETAILS scene), plus 4 end cards and 2 worst-case long-text square
+  frames: light backdrop everywhere, gold ৳850 pill on every photo scene
+  without covering the header, caption bigger with more air, "ক্যাশ অন
+  ডেলিভারি" on the end card, no overflow anywhere. Logged-in GET
+  `/admin/generate`, `/admin/batch` → 200; anonymous `/admin/generate` →
+  302 `/admin/login` (wall intact).
+- NOT live-verified (needs donal's PC): a real render with a real product
+  photo + real Edge/Gemini voice after `git pull`, and his eyes on the new
+  light frames.

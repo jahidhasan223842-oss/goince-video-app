@@ -2631,11 +2631,21 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     _palette_name, top, bottom, accent = VARIATION_PALETTES[
         (idx + int(palette_offset or 0)) % len(VARIATION_PALETTES)
     ]
-    base = Image.new('RGB', (W, H), top)
+    # FRAME_FILL_LIGHT_BG_V1: photo scenes get a LIGHT backdrop — the dark
+    # palette gradient left murky navy bars above/below every landscape
+    # photo (fault #1 on donal's frame). Mix the palette toward white for
+    # photo scenes only; the end card keeps the dark gradient because its
+    # white CTA text needs it.
+    if end_card:
+        _grad_top, _grad_bottom = top, bottom
+    else:
+        _grad_top = tuple(int(255 * 0.62 + c * 0.38) for c in top)
+        _grad_bottom = tuple(int(255 * 0.62 + c * 0.38) for c in bottom)
+    base = Image.new('RGB', (W, H), _grad_top)
     bd = ImageDraw.Draw(base)
     for yy in range(H):
         t = yy / max(1, H - 1)
-        color = tuple(int(top[k] * (1-t) + bottom[k] * t) for k in range(3))
+        color = tuple(int(_grad_top[k] * (1-t) + _grad_bottom[k] * t) for k in range(3))
         bd.line((0, yy, W, yy), fill=color)
     # PHOTO_FIRST_NO_ABSTRACT_DECOR_V1:
     # Keep the background clean; never draw decorative circles or polygons.
@@ -2679,7 +2689,10 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     # renders crashed (rectangle y1 < y0) — 2 of the 4 video sizes could never
     # render a scene. Scale every vertical metric by H/1280 and every
     # horizontal metric by W/720 so the design keeps its proportions.
-    _photo_top = max(8, round(95 * H / 1280))  # FIXED_TEMPLATE_REDUCED_TOP_SPACE_V1
+    # FRAME_FILL_LIGHT_BG_V1: photo starts nearer the top (was 95) so the
+    # empty band above it shrinks; the backdrop is light now, so what
+    # remains reads as breathing room, not dead space.
+    _photo_top = max(8, round(64 * H / 1280))
     _photo_bottom = round(930 * H / 1280)
     if end_card:
         # VARIATION_END_CARD_V1: photo sits in the upper half; the lower half
@@ -2688,6 +2701,9 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         _photo_bottom = round(640 * H / 1280)
     _photo_w = W if _use_blur else W - 36
     _photo_h = _photo_bottom - _photo_top
+    # FRAME_FILL_LIGHT_BG_V1: the rendered photo rect, so the price badge can
+    # anchor to the photo itself (below) instead of the photo zone.
+    _photo_rect = None
     try:
         if product_img is not None:
             _photo = ImageOps.exif_transpose(product_img)
@@ -2702,7 +2718,7 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
                 try:
                     _small = ImageOps.fit(_photo, (W // 4, H // 4), method=Image.Resampling.LANCZOS)
                     _small = _small.filter(ImageFilter.GaussianBlur(9))
-                    _small = _IE.Brightness(_small).enhance(0.38)
+                    _small = _IE.Brightness(_small).enhance(0.62)  # FRAME_FILL_LIGHT_BG_V1: was 0.38 — the blurred backdrop read as near-black bars; 0.62 keeps it a soft light backdrop behind the photo.
                     base.paste(_small.resize((W, H), Image.Resampling.BICUBIC), (0, 0))
                 except Exception:
                     pass
@@ -2742,6 +2758,7 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
                 base.paste(_fg, (_px, _py), _fg)
             else:
                 base.paste(_fg.convert("RGB"), (_px, _py))
+            _photo_rect = (_px, _py, _fg.width, _fg.height)
     except Exception as photo_exc:
         print(
             f"[PRODUCT-PHOTO-RENDER-ERROR] scene={idx}: "
@@ -2765,6 +2782,7 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             _fallback_x = (W - _fallback_photo.width) // 2
             _fallback_y = _photo_top + (_photo_h - _fallback_photo.height) // 2
             base.paste(_fallback_photo, (_fallback_x, _fallback_y))
+            _photo_rect = (_fallback_x, _fallback_y, _fallback_photo.width, _fallback_photo.height)
             print(f"[PRODUCT-PHOTO-FALLBACK-OK] scene={idx}", flush=True)
         except Exception as fallback_exc:
             raise RuntimeError(
@@ -2805,11 +2823,12 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         od.rectangle((0, _photo_bottom, W, H), fill=(248, 250, 252, 232 if _use_blur else 255))
         # PRO_FRAME_ACCENT_V1: thin accent divider between the photo and the caption panel.
         od.rectangle((0, _photo_bottom, W, _photo_bottom + _divider_h), fill=accent + (255,))
-    # PRO_FRAME_PRICE_BADGE_V1: on the PRICE scene show the real stored product
-    # price as a pill badge over the photo (top-right). Only the product's own
-    # price is ever shown — nothing is invented.
+    # PRO_FRAME_PRICE_BADGE_V1: show the real stored product price as a pill
+    # badge over the photo (top-right) on EVERY photo scene — donal's DETAILS
+    # frame had no price at all. Only the product's own price is ever shown
+    # — nothing is invented.
     _price_text = str(p.get('price') or '').strip()
-    if idx == 3 and _price_text and not end_card:
+    if _price_text and not end_card:
         _badge_font = font(max(12, round(26 * min(W, H) / 720.0)), True, 'bn')
         try:
             _badge_tw = od.textlength(_price_text, font=_badge_font)
@@ -2819,9 +2838,19 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         _badge_pad_y = max(6, round(10 * H / 1280))
         _badge_w = int(_badge_tw + _badge_pad_x * 2)
         _badge_h = int(_badge_font.size + _badge_pad_y * 2)
-        _badge_x2 = W - max(10, round(16 * W / 720))
+        # PRICE_BADGE_ANCHOR_V1: anchor the pill to the rendered photo, not
+        # the photo zone — the zone-top position floated in the backdrop on
+        # tall frames and covered the graphic's own header text on short
+        # frames (4:5). Sit it just below the photo's top edge, clear of any
+        # centred header band, right-aligned to the photo.
+        if _photo_rect:
+            _pr_x, _pr_y, _pr_w, _pr_h = _photo_rect
+            _badge_x2 = _pr_x + _pr_w - max(10, round(16 * W / 720))
+            _badge_y1 = _pr_y + max(6, round(0.10 * _pr_h))
+        else:
+            _badge_x2 = W - max(10, round(16 * W / 720))
+            _badge_y1 = _photo_top + max(6, round(10 * H / 1280))
         _badge_x1 = _badge_x2 - _badge_w
-        _badge_y1 = _photo_top + max(6, round(10 * H / 1280))
         _badge_y2 = _badge_y1 + _badge_h
         od.rounded_rectangle(
             (_badge_x1, _badge_y1, _badge_x2, _badge_y2),
@@ -2844,19 +2873,48 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     # square / 16:9 frames get the same readable size as Reels instead of
     # shrinking with height alone (title was 17px on a 1280-wide frame).
     _type_scale = min(W, H) / 720.0
-    _title_font = font(max(12, round(30 * _type_scale)), True, 'bn')
-    _caption_font = font(max(11, round(25 * _type_scale)), False, 'bn')
     _safe_text = globals().get('_ad_text')
-    if not end_card and _title and callable(_safe_text):
-        _caption_y = _safe_text(
-            od, _title, _caption_x, _caption_y, _title_font,
-            (26, 26, 46), _caption_w, max_lines=2, gap=4, align="center"
-        ) + 10
-    if not end_card and _caption and callable(_safe_text):
-        _caption_y = _safe_text(
-            od, _caption, _caption_x, _caption_y, _caption_font,
-            (55, 55, 75), _caption_w, max_lines=3, gap=5, align="center"
-        ) + 8
+    # CAPTION_AUTOFIT_V1: caption type is bigger now (28, was 25) with more
+    # line spacing — donal's caption looked small and cramped. But type
+    # scales with the short side while the panel height scales with H, so
+    # on square/website frames a long title + long caption could overflow
+    # the panel. Draw the text on a scratch overlay first and shrink the
+    # type (never below 70%) until title + caption + brand all fit. His
+    # words are never rewritten — only the size changes.
+    if not end_card and callable(_safe_text):
+        if panel_style == "card":
+            _card_bottom = H - round(14 * H / 1280)
+            _text_budget_y = (
+                _card_bottom - round(8 * H / 1280)
+                - max(10, round(15 * _type_scale)) - round(6 * H / 1280)
+            )
+        else:
+            _text_budget_y = H - round(32 * H / 1280)
+        _fit_scale = 1.0
+        _tmp_overlay = None
+        _tmp_end_y = _caption_y
+        for _attempt in range(4):
+            _tmp_overlay = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+            _td = ImageDraw.Draw(_tmp_overlay)
+            _fit_title_font = font(max(12, round(30 * _type_scale * _fit_scale)), True, 'bn')
+            _fit_caption_font = font(max(11, round(28 * _type_scale * _fit_scale)), False, 'bn')
+            _ty = _caption_y
+            if _title:
+                _ty = _safe_text(
+                    _td, _title, _caption_x, _ty, _fit_title_font,
+                    (26, 26, 46), _caption_w, max_lines=2, gap=6, align="center"
+                ) + 10
+            if _caption:
+                _ty = _safe_text(
+                    _td, _caption, _caption_x, _ty, _fit_caption_font,
+                    (55, 55, 75), _caption_w, max_lines=3, gap=8, align="center"
+                ) + 8
+            _tmp_end_y = _ty
+            if _ty <= _text_budget_y or _fit_scale <= 0.70:
+                break
+            _fit_scale = max(0.70, _fit_scale * 0.88)
+        overlay.alpha_composite(_tmp_overlay)
+        _caption_y = _tmp_end_y
     if end_card:
         # VARIATION_END_CARD_V1: clean CTA end card — product title in the
         # accent colour, his CTA words big and centred, the REAL product
@@ -2898,6 +2956,15 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
                 _price_text, font=_pill_font, fill=(20, 26, 42, 255), anchor='mm',
             )
             _ec_y = _pill_y1 + _pill_h + 10
+        # END_CARD_COD_V1: the shop sells Cash on Delivery — say so plainly
+        # under the price pill. No phone number is shown: the app has no
+        # configured shop phone and none is invented here.
+        if callable(_safe_text):
+            _cod_font = font(max(11, round(20 * _type_scale)), False, 'bn')
+            _ec_y = _safe_text(
+                od, "ক্যাশ অন ডেলিভারি", _ec_x, _ec_y + 2, _cod_font,
+                (220, 225, 235), _ec_w, max_lines=1, gap=4, align="center"
+            ) + 6
         _caption_y = _ec_y  # brand line placement below uses this.
     # PRO_FRAME_BRAND_V1: discreet shop address at the bottom of the caption
     # panel — only when the caption leaves room, so text never overlaps.
