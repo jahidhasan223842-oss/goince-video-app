@@ -705,3 +705,135 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   all 6 preset values present. Render with preset value `orbit_360` →
   valid 1080×1920, 10.00s video (value unchanged works). 0 leftover
   `ad_render_*` dirs.
+
+## §18 — Variation engine + professional polish + anti-suspension safety (2026-12-01)
+
+### What was built (`VARIATION_V1`, `VARIATION_END_CARD_V1`, `VARIATION_XFADE_V1`)
+- **Variation engine** (`_resolve_variation`, `_parse_variation_request`,
+  `_variation_display`, `_ken_burns_exprs`, `_collect_bgm_tracks` in `app.py`,
+  before `make_video`): every render gets a seeded plan. Random seed by
+  default (1–999999); an optional seed field reproduces a variation exactly.
+  Each Auto render varies, within professional bounds:
+  - motion preset per scene (4 scenes, ≥2 distinct presets, from the 6 honest
+    presets; Ken Burns expressions rebuilt by `_ken_burns_exprs` — verified
+    byte-identical to the old literal preset table at default jitter)
+  - accent palette (8 curated dark professional palettes; 5 pre-existing + 3
+    new: নেভি টিল, গভীর সোনালি, বেগুনি টিল, উষ্ণ সোনালি, সাগর টিল,
+    সবুজ সোনালি, চারকোল প্লাম, স্টিল নীল)
+  - caption panel style (`panel` full-width vs `card` rounded inset card with
+    centred accent bar), background treatment (`blur` blurred photo vs
+    `gradient` soft tint), transition (`crossfade` / `dip` / `cut`),
+    caption animation (`slide` vs `fade`), zoom jitter 0.85–1.15 and pan
+    jitter ±0.08 per scene
+  - optional toggles, default OFF: vary voice (Edge female/male, Gemini
+    Kore/Puck/Fenrir/Aoede) and vary BGM track (only with >1 track)
+  - `mode=off` keeps the user's own motion settings (no variation).
+- **Renderer** (`_render_premium_commercial_layers`, `_render_ad_scene`,
+  `make_video`): palette/panel/background threaded through; CTA scene (5th)
+  renders as a clean end card — photo upper half on gradient, title in accent,
+  his CTA words big and centred, REAL product price as a centred gold pill,
+  brand line at the bottom. Crossfade joins via ffmpeg `xfade` (each clip
+  except the last rendered 0.4s longer, so total stays narration-locked);
+  any xfade failure falls back to the plain concat join with a
+  `[XFADE-FALLBACK]` log line. Dip fades stay per-clip; `cut`/`crossfade`
+  use no per-clip fades. BGM is picked from the plan (`_collect_bgm_tracks`:
+  legacy `background.mp3/wav`, `music.mp3/wav` first, then sorted
+  `assets/bgm/*.mp3|*.wav`).
+- **Plumbing**: `_ad_video_worker(..., variation=None)` passes the plan to
+  `make_video` and records the resolved plan on the job; API
+  `_ad_video_generate_api` parses `variation` from the JSON body; plain-POST
+  `admin_generate` reads `variation_mode`/`variation_seed`/`vary_voice`/
+  `vary_bgm` from the form and stores the plan in the one-time state file;
+  batch handler reads the same fields, `_admin_batch_worker` derives a
+  per-job seed (base seed + job position) so one batch's videos all differ.
+  The plan is stored on the job (`_job_summary`, `_admin_control_data`,
+  `_ad_video_progress_api` all return `variation`).
+- **UI**: "ভিন্নতা (Variation)" section on `/admin/generate`
+  (`templates/index.html`) and `/admin/batch` (`templates/admin_batch.html`):
+  Auto (default) / Off, seed field, "নতুন ভিন্নতা" re-roll button, the two
+  toggles, and the 2–3 line Bangla re-posting guidance note (do not upload the
+  same file repeatedly; do not post the same product back-to-back; vary the
+  script too). The result view and the jobs tables
+  (`admin_jobs.html`, batch Recent jobs) show the applied variation
+  (seed + palette + transition/motions).
+- **Honesty fix found during the build**: the batch template's PRICE label
+  said "PRICE — দাম ও অফার" ("offer" implies a discount that does not exist)
+  → changed to "PRICE — দাম".
+- **Bug fixed during verification**: the rounded `card` caption's brand line
+  was top-anchored at H−24 while the card's bottom edge is at H−14, so the
+  text straddled the card edge. The brand line is now bottom-anchored inside
+  the card (8px above its bottom edge, skipped if the caption leaves no room);
+  the full-width panel and end card are unchanged. Re-rendered seed 954100
+  and visually confirmed the fix.
+- **Incidental test fix**: `tests/smoke_test.py` required marker
+  `MOTION_LABELS_HONEST_V1` in `app.py`, but the marker only existed in the
+  templates (from §17) — added the marker comment above
+  `VARIATION_MOTION_LABELS` in `app.py`. No behaviour change.
+- **Markers pinned in `tests/smoke_test.py`**: `VARIATION_V1`,
+  `VARIATION_END_CARD_V1`, `VARIATION_XFADE_V1`; functions
+  `_resolve_variation`, `_ken_burns_exprs`, `_collect_bgm_tracks` required.
+
+### Safety audits (measured, not claimed)
+- **CTA/price/discount audit**: narration is only his 5 manual scene texts
+  (no AI script, §12); the price badge and end-card pill read only
+  `p.get('price')` — the real stored product price. All 7 rendered narration
+  debug files were scanned for ছাড় / % / ফ্রি গিফট / অফার / hurry /
+  limited — zero hits. No discount, free-gift or urgency claim is invented
+  anywhere. The only "offer" wording in the UI was the batch PRICE label,
+  fixed above.
+- **BGM audit**: no audio file exists anywhere under `assets/` (0 .mp3/.wav).
+  BGM is user-provided only. `assets/MUSIC_README.txt` now documents the
+  `assets/bgm/` folder for multiple tracks and the royalty-free / own-licensed
+  only rule, with a warning that copyrighted music can get a video muted or
+  an account in trouble. Nothing bundled, nothing removed (nothing to remove).
+
+### Verification (this VM, scratch copy `/tmp/variation-verify` — repo untouched by tests)
+- `py_compile` OK; `tests/smoke_test.py` PASS; `tests/test_api_quotas.py`
+  PASS; all templates compile under Jinja2 (checked with the verify venv —
+  system Python has no Jinja2, so the smoke test skips that step there).
+- Renders used a mocked product photo + silent 12s narration (no network):
+  same product, same 5 scenes, same price ৳৪,৫০০.
+  - **Auto A1 vs A2 (must differ)**: seeds 169324 vs 954100; motions
+    [sewing_demo, default, sewing_demo, hand_interaction] vs
+    [product_rotate, sewing_demo, default, product_rotate]; palettes
+    উষ্ণ সোনালি vs নেভি টিল; A1 panel/dip/fade vs A2 card/crossfade/slide.
+    Per-frame mean absolute pixel difference (160×160, 7 sampled frames):
+    [10.8, 5.4, 7.3, 4.2, 10.0, 4.1, 4.3], mean **6.6 / 255**. File hashes
+    differ (sha256… cdce0b0145b30a2e vs 328d06852efb2ecf; 370,991 vs 477,688
+    bytes). Both 720×1280, 12.00s, audio present.
+  - **Fixed seed B1 vs B2 (must reproduce)**: seed 424242 both; identical
+    plans (motions [hand_interaction, camera_push, orbit_360, sewing_demo],
+    palette সাগর টিল, crossfade). Per-frame difference **0.0 at all 7
+    frames**; file hashes **byte-identical**
+    (sha256… eac60d1bf2464d89, 472,157 bytes both).
+  - **All 4 sizes with variation on**: Reels 720×1280, Feed 1:1 1080×1080,
+    Feed 4:5 864×1080, Website 1280×720 — all 12.00s, audio present.
+    Frames visually inspected: captions readable, price badge visible,
+    no overflow, professional look on all four; end card correct
+    (title + big CTA + gold ৳৪,৫০০ pill + goince.com); card variant
+    visibly distinct from the full-width panel.
+  - **Flask test client** (logged in via first-time setup): GET
+    `/admin/generate` and `/admin/batch` → 200, Variation section +
+    re-roll button + guidance note present. POST `/api/ad-generate` with
+    `variation: {mode: auto, seed: 777001}` → 202; job finished `done`;
+    progress API returned the applied variation (seed 777001, palette
+    বেগুনি টিল, motions [default, orbit_360, hand_interaction,
+    hand_interaction], crossfade). Note: the first API attempt returned 400
+    because goince.com is unreachable from this VM, so the app's URL safety
+    check treated it as non-public — that is the check working as designed,
+    not a variation bug; the test used `AD_ALLOW_PRIVATE_URLS=1`.
+  - 0 leftover `ad_render_*` dirs in the repo copy (renders ran in the
+    scratch copy; the repo copy was never rendered into).
+
+### Honest limits
+- Variation makes each render measurably different (different pixels,
+  motions, palette, seed), which reduces the reused-content / duplicate
+  detection risk — but it **cannot guarantee** a platform will never flag an
+  account. Posting behaviour matters too (same file re-uploaded, same product
+  back-to-back, same script) — that is why the guidance note is on the page.
+- Motion is still only zoom/pan of the still photo (FFmpeg Ken Burns);
+  variation changes the zoom/pan/palette/panel, it does not add real movement.
+  NiftyVid stays OFF by default and was not touched.
+- NOT live-verified (needs donal's PC): a real render with a real product
+  photo + real Edge/Gemini voice, the Variation section in his browser, and
+  a real re-post check on Facebook/Instagram.

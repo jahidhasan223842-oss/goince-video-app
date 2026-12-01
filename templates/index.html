@@ -117,6 +117,44 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
   })();
   </script>
 
+  <!-- VARIATION_V1 -->
+  <div style="margin:18px 0;padding:16px;border:1px solid #36516f;border-radius:12px;background:#101b2c;color:#f5f8fc">
+    <h3 style="margin:0 0 6px">ভিন্নতা (Variation) — প্রতিবার আলাদা ভিডিও</h3>
+    <p style="margin:0 0 12px;color:#b7c7da">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, রং, প্যানেল, ট্রানজিশন নিজে থেকে বদলে যাবে। Seed একই রাখলে একই ভিন্নতা আবার পাবেন।</p>
+    <label for="variation-mode" style="display:block;margin-top:9px">ভিন্নতা</label>
+    <select id="variation-mode" name="variation_mode" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
+      <option value="auto" selected>Auto — প্রতিবার নতুন ভিন্নতা</option>
+      <option value="off">Off — নিজের Motion সেটিংসই ব্যবহার হবে</option>
+    </select>
+    <label for="variation-seed" style="display:block;margin-top:9px">Seed (ঐচ্ছিক — একই ভিন্নতা আবার চাইলে)</label>
+    <div class="row" style="align-items:center">
+      <input id="variation-seed" name="variation_seed" type="number" min="1" max="999999999" placeholder="খালি রাখলে নতুন seed" style="flex:1;min-width:180px;padding:11px;border-radius:8px;border:1px solid #49627f;background:#0b1423;color:white">
+      <button type="button" id="variation-reroll" class="secondary">নতুন ভিন্নতা</button>
+    </div>
+    <label style="display:block;margin-top:12px;font-weight:400"><input type="checkbox" id="vary-voice" name="vary_voice" style="width:auto"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
+    <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="vary-bgm" name="vary_bgm" style="width:auto"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
+    <p class="muted" style="margin:12px 0 0">পরামর্শ: একই ভিডিও ফাইল বারবার আপলোড করবেন না, আর একই প্রোডাক্ট পরপর পোস্ট করবেন না — স্ক্রিপ্টের কথাও একটু বদলে নিন। ভিন্নতা ঝুঁকি কমায়, তবে কোনো প্ল্যাটফর্মের সিদ্ধান্তের নিশ্চয়তা দেয় না।</p>
+  </div>
+  <script>
+  window.collectVariation = function(){
+    var seedEl = document.getElementById('variation-seed');
+    return {
+      mode: (document.getElementById('variation-mode')||{}).value || 'auto',
+      seed: seedEl && seedEl.value ? Number(seedEl.value) : null,
+      vary_voice: !!(document.getElementById('vary-voice')||{}).checked,
+      vary_bgm: !!(document.getElementById('vary-bgm')||{}).checked
+    };
+  };
+  (function(){
+    var btn = document.getElementById('variation-reroll');
+    if(!btn) return;
+    btn.addEventListener('click', function(){
+      var seedEl = document.getElementById('variation-seed');
+      if(seedEl) seedEl.value = String(1 + Math.floor(Math.random()*999999));
+    });
+  })();
+  </script>
+
   <label for="tts-provider"><strong>Voice Provider</strong></label>
   <select id="tts-provider" name="voice_provider" style="display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px">
     <option value="auto" {% if voice_default_provider == "auto" %}selected{% endif %}>Auto — ফ্রি Edge TTS আগে চেষ্টা করবে</option>
@@ -147,6 +185,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 <h2>Marketing script / Scene plan</h2>
 {% for label,caption in scenes %}<div class="scene"><div class="accent"><b>{{label}}</b></div>{{caption}}</div>{% endfor %}
 {% if video %}<h2>ভিডিও তৈরি হয়েছে</h2><video controls style="width:min(100%,360px);border-radius:14px" src="{{url_for('output_file',filename=video)}}"></video><br><a class="button" href="{{url_for('output_file',filename=video)}}">MP4 ডাউনলোড</a>{% endif %}
+{% if variation %}<p class="muted">ভিন্নতা: seed {{ variation.seed }}{% if variation.palette_name %} • রং: {{ variation.palette_name }}{% endif %}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}</p>{% endif %}
 </section>{% endif %}
 <section class="panel"><h3>আরও বাস্তব বিজ্ঞাপনের জন্য</h3><p>নিজের লাইসেন্সপ্রাপ্ত ব্যাকগ্রাউন্ড মিউজিক <code>assets/background.mp3</code> নামে রাখলে ভিডিওতে কম ভলিউমে মিশবে। বাস্তব AI presenter, পণ্য হাতে নিয়ে অভিনয়, এবং lip-sync-এর জন্য আলাদা AI video service বা নিজের ভিডিও ফুটেজ প্রয়োজন।</p></section>
 </main>
@@ -267,7 +306,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
         result.style.display='none';displayed=1;reported=1;stage='';ended=false;startedAt=Date.now();
         headingEl.textContent='সম্পাদিত স্ক্রিপ্ট দিয়ে ভিডিও তৈরি হচ্ছে';stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
         try{
-          const body={url:p.url,make_video:'yes',voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edge_voice:document.getElementById('edge-voice').value,edited_scenes:editedScenes,product_image_index:Number(result.dataset.productImageIndex||0),motion_scenes:window.collectMotionScenes?window.collectMotionScenes():[]};
+          const body={url:p.url,make_video:'yes',voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edge_voice:document.getElementById('edge-voice').value,edited_scenes:editedScenes,product_image_index:Number(result.dataset.productImageIndex||0),motion_scenes:window.collectMotionScenes?window.collectMotionScenes():[],variation:window.collectVariation?window.collectVariation():{mode:'auto'}};
           const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),cache:'no-store'});
           const out=await response.json();if(!response.ok)throw new Error(out.error||'ভিডিও তৈরি শুরু করা যায়নি।');poll(out.job_id);
         }catch(err){ended=true;hideProgress();restoreButtons();renderError(err.message||String(err));}
@@ -289,6 +328,16 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
         vp.textContent='ভয়েস তৈরি করেছে: '+(names[data.voice_provider]||data.voice_provider);
         vp.className='async-result-muted';
         result.appendChild(vp);
+      }
+      if(data.variation){
+        const vp2=document.createElement('p');
+        vp2.className='async-result-muted';
+        var vtxt='ভিন্নতা: seed '+(data.variation.seed||'—');
+        if(data.variation.palette_name) vtxt+=' • রং: '+data.variation.palette_name;
+        if(data.variation.transition) vtxt+=' • ট্রানজিশন: '+data.variation.transition;
+        if(Array.isArray(data.variation.motions)&&data.variation.motions.length) vtxt+=' • মোশন: '+data.variation.motions.join(', ');
+        vp2.textContent=vtxt;
+        result.appendChild(vp2);
       }
       const v=document.createElement('video'); v.controls=true; v.playsInline=true; v.preload='metadata'; v.src=data.video_url; result.appendChild(v);
       const a=document.createElement('a'); a.className='async-download'; a.href=data.video_url; a.download=(data.video||'product-ad.mp4').split('/').pop(); a.textContent='MP4 ডাউনলোড'; result.appendChild(a);
@@ -350,7 +399,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     headingEl.textContent=action==='no'?'প্রোডাক্ট রিসার্চ চলছে':'ভিডিও তৈরি হচ্ছে';
     stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
     try{
-      const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,make_video:action,voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edge_voice:document.getElementById('edge-voice').value,edited_scenes:action==='no'?undefined:['HOOK','PRODUCT','DETAILS','PRICE','CTA'].map(label=>({label:label,text:(document.getElementById('manual-scene-'+label).value||'').trim()})),motion_scenes:action==='no'?undefined:(window.collectMotionScenes?window.collectMotionScenes():[])}),cache:'no-store'});
+      const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,make_video:action,voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edge_voice:document.getElementById('edge-voice').value,edited_scenes:action==='no'?undefined:['HOOK','PRODUCT','DETAILS','PRICE','CTA'].map(label=>({label:label,text:(document.getElementById('manual-scene-'+label).value||'').trim()})),motion_scenes:action==='no'?undefined:(window.collectMotionScenes?window.collectMotionScenes():[]),variation:window.collectVariation?window.collectVariation():{mode:'auto'}}),cache:'no-store'});
       const data=await response.json();
       if(!response.ok) throw new Error(data.error||'কাজ শুরু করা যায়নি।');
       poll(data.job_id);

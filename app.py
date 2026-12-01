@@ -393,12 +393,13 @@ def _tts_gemini_audio(js):
     return None
 
 
-def _tts_gemini(text, out_path, key_env="GEMINI_TTS_API_KEY", quota_provider="gemini"):
+def _tts_gemini(text, out_path, key_env="GEMINI_TTS_API_KEY", quota_provider="gemini", gemini_voice=None):
     key = (os.getenv(key_env) or "").strip()
     if not key:
         raise RuntimeError(f"{key_env} configured নয়")
     models = [m.strip() for m in (os.getenv("GEMINI_TTS_MODEL") or "gemini-2.5-flash-preview-tts").split(",") if m.strip()]
-    voice = (os.getenv("GEMINI_TTS_VOICE") or "Kore").strip()
+    # VARIATION_V1: a per-render voice override; falls back to the env default.
+    voice = (gemini_voice or os.getenv("GEMINI_TTS_VOICE") or "Kore").strip()
     max_wait = float(os.getenv("GEMINI_TTS_MAX_WAIT") or 60)
     style = ("Read the following aloud as a warm, clear, friendly Bangla voice-over for a product ad, at a calm and slightly "
              "slow pace. Pronounce English words and model numbers in English. Read exactly the text, add nothing:\n\n")
@@ -732,7 +733,7 @@ def _tts_vexyl(text, out_path):
         f"bytes={target.stat().st_size}"
     )
 
-def _tts_call(name, text, out_path, bn_voice=None):
+def _tts_call(name, text, out_path, bn_voice=None, gemini_voice=None):
     started = time.monotonic()
     try:
         _api_quota_guard(name, "voice", len(str(text or "")))
@@ -757,7 +758,7 @@ def _tts_call(name, text, out_path, bn_voice=None):
             # GEMINI_VOICE_SLOTS_V1: any of the 8 Gemini slots; a 429/quota
             # failure here raises and _VoiceSession moves to the next slot.
             slot = 1 if name == "gemini" else int(str(name)[6:])
-            result = _tts_gemini(text, out_path, key_env=_gemini_voice_key_env(slot), quota_provider=name)
+            result = _tts_gemini(text, out_path, key_env=_gemini_voice_key_env(slot), quota_provider=name, gemini_voice=gemini_voice)
         elif name == "googlecloud":
             result = _tts_google_cloud(text, out_path)
         elif name == "elevenlabs":
@@ -778,11 +779,13 @@ def _tts_call(name, text, out_path, bn_voice=None):
 class _VoiceSession:
     # Picks the first working voice service and keeps it for the whole video (re-does earlier scenes if it has to switch).
 
-    def __init__(self, provider_choice="auto", edge_voice=None):
+    def __init__(self, provider_choice="auto", edge_voice=None, gemini_voice=None):
         _load_script_api_env()
         # EDGE_BANGLA_VOICES: "female" -> bn-BD-NabanitaNeural, "male" -> bn-BD-PradeepNeural.
         self.edge_voice = EDGE_BANGLA_VOICES.get(
             str(edge_voice or "").strip().lower(), EDGE_BANGLA_VOICES["female"])
+        # VARIATION_V1: per-render Gemini voice override (None = env default).
+        self.gemini_voice = (str(gemini_voice).strip() if gemini_voice else None) or None
         choice = str(provider_choice or "auto").strip().lower()
         if choice == "auto":
             self.order = _tts_order()
@@ -824,8 +827,8 @@ class _VoiceSession:
             try:
                 if idx != self.idx:
                     for t, o in self.done:
-                        _tts_call(name, t, o, bn_voice=self.edge_voice)
-                _tts_call(name, text, out_path, bn_voice=self.edge_voice)
+                        _tts_call(name, t, o, bn_voice=self.edge_voice, gemini_voice=self.gemini_voice)
+                _tts_call(name, text, out_path, bn_voice=self.edge_voice, gemini_voice=self.gemini_voice)
                 self.idx = idx
                 self.done.append((text, out_path))
                 print(f"ভয়েস সেবা: {name}")
@@ -2607,7 +2610,7 @@ def load_font(size, bold=False, lang="bn"):
     return font
 # PREMIUM_PRODUCT_COMMERCIAL_V1
 # Layered ad visuals: independently animated product/background and typography.
-def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280)):
+def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280), palette_offset=0, panel_style="panel", background=None, end_card=False):
     # PRODUCT_FOCUS_COUNTER_REMOVED_V2: no scene counter; photo-first composition
     from PIL import Image, ImageDraw, ImageOps, ImageFilter
     from pathlib import Path as _Path
@@ -2623,14 +2626,11 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         product_img = ImageOps.exif_transpose(product_img).copy()
 
     W, H = int(canvas[0]), int(canvas[1])
-    palettes = [
-        ((7, 17, 38), (28, 29, 72), (87, 243, 218)),
-        ((6, 28, 43), (11, 74, 82), (255, 193, 84)),
-        ((22, 15, 46), (63, 28, 77), (117, 244, 226)),
-        ((20, 26, 42), (61, 39, 28), (255, 199, 96)),
-        ((5, 24, 39), (19, 61, 80), (117, 244, 226)),
+    # VARIATION_V1: the palette is picked by scene + per-render offset, so the
+    # same product gets a different colour identity on every render.
+    _palette_name, top, bottom, accent = VARIATION_PALETTES[
+        (idx + int(palette_offset or 0)) % len(VARIATION_PALETTES)
     ]
-    top, bottom, accent = palettes[idx % len(palettes)]
     base = Image.new('RGB', (W, H), top)
     bd = ImageDraw.Draw(base)
     for yy in range(H):
@@ -2662,9 +2662,17 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     # AD_BACKGROUND_BLUR_V1: product photo full width over a blurred, darkened copy of itself.
     # The photo is never cropped or stretched. Set AD_BACKGROUND=black for the old solid-black look.
     from PIL import ImageEnhance as _IE
-    _style = (os.getenv("AD_BACKGROUND") or "blur").strip().lower()
-    _use_blur = _style != "black"
-    if not _use_blur:
+    # VARIATION_V1: background mode — "blur" (photo blurred behind),
+    # "gradient" (clean vertical gradient), "black" (old solid look, env
+    # AD_BACKGROUND). background=None falls back to the env setting.
+    _bg_mode = (background or (os.getenv("AD_BACKGROUND") or "blur")).strip().lower()
+    if _bg_mode not in ("blur", "gradient", "black"):
+        _bg_mode = "blur"
+    if end_card:
+        # VARIATION_END_CARD_V1: the end card is always a clean gradient.
+        _bg_mode = "gradient"
+    _use_blur = _bg_mode == "blur"
+    if _bg_mode == "black":
         base.paste((0, 0, 0), (0, 0, W, H))
     # CANVAS_PROPORTIONAL_LAYOUT_V1: the photo/caption geometry was hardcoded
     # for a 720x1280 canvas, so square (720x720) and website (1280x720)
@@ -2673,6 +2681,11 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     # horizontal metric by W/720 so the design keeps its proportions.
     _photo_top = max(8, round(95 * H / 1280))  # FIXED_TEMPLATE_REDUCED_TOP_SPACE_V1
     _photo_bottom = round(930 * H / 1280)
+    if end_card:
+        # VARIATION_END_CARD_V1: photo sits in the upper half; the lower half
+        # is the CTA text, price pill and brand.
+        _photo_top = max(8, round(70 * H / 1280))
+        _photo_bottom = round(640 * H / 1280)
     _photo_w = W if _use_blur else W - 36
     _photo_h = _photo_bottom - _photo_top
     try:
@@ -2760,15 +2773,39 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             ) from fallback_exc
 
     # Bottom caption area: dark panel (nearly opaque with blur background, solid black otherwise).
-    od.rectangle((0, _photo_bottom, W, H), fill=(0, 0, 0, 215 if _use_blur else 255))
-    # PRO_FRAME_ACCENT_V1: thin accent divider between the photo and the caption panel.
+    # VARIATION_V1: "card" style is a rounded inset card instead of a
+    # full-width panel; the end card draws its own layout below.
     _divider_h = max(3, round(4 * H / 1280))
-    od.rectangle((0, _photo_bottom, W, _photo_bottom + _divider_h), fill=accent + (255,))
+    _caption_y = round(952 * H / 1280)
+    _caption_x = round(36 * W / 720)
+    _caption_w = round(648 * W / 720)
+    if end_card:
+        pass  # layout is drawn in the VARIATION_END_CARD_V1 block below.
+    elif panel_style == "card":
+        _card_mx = round(24 * W / 720)
+        _card_my = round(14 * H / 1280)
+        od.rounded_rectangle(
+            (_card_mx, _photo_bottom + _card_my, W - _card_mx, H - _card_my),
+            radius=max(10, round(18 * min(W, H) / 720.0)), fill=(0, 0, 0, 228),
+        )
+        _bar_w = round(120 * W / 720)
+        od.rounded_rectangle(
+            ((W - _bar_w) // 2, _photo_bottom + _card_my,
+             (W + _bar_w) // 2, _photo_bottom + _card_my + _divider_h),
+            radius=max(1, _divider_h // 2), fill=accent + (255,),
+        )
+        _caption_y = _photo_bottom + _card_my + round(26 * H / 1280)
+        _caption_x = _card_mx + round(28 * W / 720)
+        _caption_w = W - 2 * _card_mx - round(56 * W / 720)
+    else:
+        od.rectangle((0, _photo_bottom, W, H), fill=(0, 0, 0, 215 if _use_blur else 255))
+        # PRO_FRAME_ACCENT_V1: thin accent divider between the photo and the caption panel.
+        od.rectangle((0, _photo_bottom, W, _photo_bottom + _divider_h), fill=accent + (255,))
     # PRO_FRAME_PRICE_BADGE_V1: on the PRICE scene show the real stored product
     # price as a pill badge over the photo (top-right). Only the product's own
     # price is ever shown — nothing is invented.
     _price_text = str(p.get('price') or '').strip()
-    if idx == 3 and _price_text:
+    if idx == 3 and _price_text and not end_card:
         _badge_font = font(max(12, round(26 * min(W, H) / 720.0)), True, 'bn')
         try:
             _badge_tw = od.textlength(_price_text, font=_badge_font)
@@ -2797,9 +2834,8 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     if len(_caption) > 105:
         _caption = _caption[:102].rsplit(' ', 1)[0] + '…'
     # PRO_AD_CAPTIONS_SAFE_V1: show concise title and scene copy in the safe panel.
-    _caption_y = round(952 * H / 1280)
-    _caption_x = round(36 * W / 720)
-    _caption_w = round(648 * W / 720)
+    # (Caption geometry was set in the panel/card branch above; the end card
+    # draws its own layout in the VARIATION_END_CARD_V1 block below.)
     # FRAME_TYPE_SCALE_V1: caption type scales with the frame's short side, so
     # square / 16:9 frames get the same readable size as Reels instead of
     # shrinking with height alone (title was 17px on a 1280-wide frame).
@@ -2807,16 +2843,58 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     _title_font = font(max(12, round(30 * _type_scale)), True, 'bn')
     _caption_font = font(max(11, round(25 * _type_scale)), False, 'bn')
     _safe_text = globals().get('_ad_text')
-    if _title and callable(_safe_text):
+    if not end_card and _title and callable(_safe_text):
         _caption_y = _safe_text(
             od, _title, _caption_x, _caption_y, _title_font,
             (250, 250, 252), _caption_w, max_lines=2, gap=4, align="center"
         ) + 10
-    if _caption and callable(_safe_text):
+    if not end_card and _caption and callable(_safe_text):
         _caption_y = _safe_text(
             od, _caption, _caption_x, _caption_y, _caption_font,
             (255, 255, 255), _caption_w, max_lines=3, gap=5, align="center"
         ) + 8
+    if end_card:
+        # VARIATION_END_CARD_V1: clean CTA end card — product title in the
+        # accent colour, his CTA words big and centred, the REAL product
+        # price as a centred gold pill, brand at the bottom. No invented
+        # discount, no urgency claim — only his own CTA text and the price.
+        _ec_y = round(690 * H / 1280)
+        _ec_x = round(36 * W / 720)
+        _ec_w = round(648 * W / 720)
+        _ec_title_font = font(max(12, round(22 * _type_scale)), True, 'bn')
+        _ec_cta_font = font(max(14, round(38 * _type_scale)), True, 'bn')
+        if _title and callable(_safe_text):
+            _ec_y = _safe_text(
+                od, _title, _ec_x, _ec_y, _ec_title_font,
+                accent, _ec_w, max_lines=1, gap=4, align="center"
+            ) + 12
+        if _caption and callable(_safe_text):
+            _ec_y = _safe_text(
+                od, _caption, _ec_x, _ec_y, _ec_cta_font,
+                (255, 255, 255), _ec_w, max_lines=3, gap=6, align="center"
+            ) + 14
+        if _price_text:
+            _pill_font = font(max(12, round(28 * _type_scale)), True, 'bn')
+            try:
+                _pill_tw = od.textlength(_price_text, font=_pill_font)
+            except Exception:
+                _pill_tw = len(_price_text) * 15
+            _pill_pad_x = max(12, round(22 * W / 720))
+            _pill_pad_y = max(8, round(12 * H / 1280))
+            _pill_w = int(_pill_tw + _pill_pad_x * 2)
+            _pill_h = int(_pill_font.size + _pill_pad_y * 2)
+            _pill_x1 = (W - _pill_w) // 2
+            _pill_y1 = _ec_y
+            od.rounded_rectangle(
+                (_pill_x1, _pill_y1, _pill_x1 + _pill_w, _pill_y1 + _pill_h),
+                radius=_pill_h // 2, fill=(255, 193, 84, 255),
+            )
+            od.text(
+                ((_pill_x1 + _pill_x1 + _pill_w) // 2, (_pill_y1 + _pill_y1 + _pill_h) // 2),
+                _price_text, font=_pill_font, fill=(20, 26, 42, 255), anchor='mm',
+            )
+            _ec_y = _pill_y1 + _pill_h + 10
+        _caption_y = _ec_y  # brand line placement below uses this.
     # PRO_FRAME_BRAND_V1: discreet shop address at the bottom of the caption
     # panel — only when the caption leaves room, so text never overlaps.
     try:
@@ -2825,10 +2903,22 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         _host = ''
     if _host and (H - _caption_y) >= round(30 * H / 1280):
         _brand_font = font(max(10, round(15 * _type_scale)), False, 'en')
-        od.text(
-            (W // 2, H - round(24 * H / 1280)), _host,
-            font=_brand_font, fill=(170, 180, 195, 255), anchor='mt',
-        )
+        if panel_style == "card" and not end_card:
+            # VARIATION_V1: keep the brand line inside the rounded card —
+            # its bottom edge is H - 14*H/1280, and the old fixed position
+            # (H-24, top-anchored) straddled that edge.
+            _card_bottom = H - round(14 * H / 1280)
+            _brand_bottom = _card_bottom - round(8 * H / 1280)
+            if _caption_y <= _brand_bottom - _brand_font.size - round(4 * H / 1280):
+                od.text(
+                    (W // 2, _brand_bottom), _host,
+                    font=_brand_font, fill=(170, 180, 195, 255), anchor='mb',
+                )
+        else:
+            od.text(
+                (W // 2, H - round(24 * H / 1280)), _host,
+                font=_brand_font, fill=(170, 180, 195, 255), anchor='mt',
+            )
 
     filepath = _Path(filepath)
     base_path = filepath.with_name(filepath.stem + '_base.png')
@@ -2844,9 +2934,13 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     flat.save(filepath, format='PNG')
 
 
-def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280)):
+def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280), palette_offset=0, panel_style="panel", background=None, end_card=False):
     # PREMIUM_PRODUCT_COMMERCIAL_V1: last definition wins in Python.
-    return _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=canvas)
+    return _render_premium_commercial_layers(
+        p, scenes, idx, product_img, filepath, canvas=canvas,
+        palette_offset=palette_offset, panel_style=panel_style,
+        background=background, end_card=end_card,
+    )
 
 
 # MIXED_LANGUAGE_AD_TEXT_V2
@@ -3497,7 +3591,223 @@ def _resolve_video_size(video_size=None):
     return target_w, target_h, canvas_w, canvas_h, aspect, resolution
 
 
-def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None):
+# VARIATION_V1: every render of the same product comes out visibly different,
+# automatically. A deterministic per-seed plan drives motion, palette, panel,
+# background, transition, caption animation, zoom/pan jitter and (optionally)
+# voice/BGM. Same seed -> same plan; different seed -> a different-looking
+# video. No NiftyVid, no extra downloads.
+VARIATION_PALETTES = [
+    # (name, top, bottom, accent) — dark and professional; white text stays readable.
+    ("নেভি টিল", (7, 17, 38), (28, 29, 72), (87, 243, 218)),
+    ("গভীর সোনালি", (6, 28, 43), (11, 74, 82), (255, 193, 84)),
+    ("বেগুনি টিল", (22, 15, 46), (63, 28, 77), (117, 244, 226)),
+    ("উষ্ণ সোনালি", (20, 26, 42), (61, 39, 28), (255, 199, 96)),
+    ("সাগর টিল", (5, 24, 39), (19, 61, 80), (117, 244, 226)),
+    ("সবুজ সোনালি", (16, 32, 24), (28, 58, 38), (255, 213, 128)),
+    ("চারকোল প্লাম", (26, 20, 30), (54, 38, 52), (240, 200, 120)),
+    ("স্টিল নীল", (10, 30, 36), (18, 52, 66), (140, 220, 255)),
+]
+VARIATION_MOTION_PRESETS = (
+    "default", "camera_push", "orbit_360",
+    "product_rotate", "hand_interaction", "sewing_demo",
+)
+VARIATION_TRANSITIONS = ("crossfade", "dip", "cut")
+VARIATION_PANELS = ("panel", "card")
+VARIATION_BACKGROUNDS = ("blur", "gradient")
+# Gemini TTS prebuilt voices (male/female) — an unknown name fails the call
+# and _VoiceSession falls through to the next provider, so a bad pick is safe.
+VARIATION_GEMINI_VOICES = ("Kore", "Puck", "Fenrir", "Aoede")
+# MOTION_LABELS_HONEST_V1: these labels describe only what the preset does
+# (zoom/pan of the still photo) — no hand, no rotation, no orbit, no sewing.
+VARIATION_MOTION_LABELS = {
+    "default": "Gentle Zoom In", "camera_push": "Camera Push-in",
+    "orbit_360": "Diagonal Pan", "product_rotate": "Zoom Out",
+    "hand_interaction": "Slow Zoom In (Low)", "sewing_demo": "Zoom In + Drift",
+}
+
+# MOTION_PRESET_TO_KEN_BURNS_V1 data table: z is ("in"|"out", rate, cap);
+# x/y are (anchor, drift) with drift*on/frame_count. _ken_burns_exprs builds
+# the exact zoompan strings the old literal table produced when
+# zoom_jitter=1.0 and pan_jitter=0.0.
+_KEN_BURNS_PRESETS = {
+    "default": {"z": ("in", 0.00070, 1.075), "x": (0.20, 0.50), "y": (0.65, -0.30)},
+    "camera_push": {"z": ("in", 0.00120, 1.140), "x": (0.50, 0.0), "y": (0.50, 0.0)},
+    "orbit_360": {"z": ("in", 0.00030, 1.030), "x": (0.75, -0.50), "y": (0.30, 0.35)},
+    "product_rotate": {"z": ("out", 0.00070, 1.075), "x": (0.50, 0.0), "y": (0.35, 0.30)},
+    "hand_interaction": {"z": ("in", 0.00055, 1.060), "x": (0.35, 0.30), "y": (0.62, 0.0)},
+    "sewing_demo": {"z": ("in", 0.00070, 1.075), "x": (0.50, 0.0), "y": (0.30, 0.35)},
+}
+
+
+def _ken_burns_exprs(preset, frame_count, zoom_jitter=1.0, pan_jitter=0.0):
+    """Build the zoompan (z, x, y) expressions for a motion preset.
+
+    zoom_jitter scales the zoom speed; pan_jitter shifts the pan anchor.
+    With zoom_jitter=1.0 and pan_jitter=0.0 the output is byte-identical to
+    the old literal preset table.
+    """
+    spec = _KEN_BURNS_PRESETS.get(str(preset or "default").strip().lower())
+    if spec is None:
+        spec = _KEN_BURNS_PRESETS["default"]
+    mode, rate, cap = spec["z"]
+    rate = max(0.00005, rate * float(zoom_jitter or 1.0))
+    if mode == "out":
+        z_expr = f"max({cap:.3f}-on*{rate:.5f},1.0)"
+    else:
+        z_expr = f"min(1+on*{rate:.5f},{cap:.3f})"
+
+    def _axis(axis, size):
+        anchor, drift = spec[axis]
+        a = min(0.95, max(0.05, anchor + float(pan_jitter or 0.0)))
+        if drift == 0:
+            return f"({size}-{size}/zoom)*{a:.2f}"
+        sign = "+" if drift >= 0 else "-"
+        return f"({size}-{size}/zoom)*({a:.2f}{sign}{abs(drift):.2f}*on/{frame_count})"
+
+    return z_expr, _axis("x", "iw"), _axis("y", "ih")
+
+
+def _collect_bgm_tracks():
+    """User-provided BGM only. Legacy single files first (today's behaviour),
+    then every track in assets/bgm/ (sorted). No bundled music exists in the
+    repo — nothing copyrighted is ever mixed in by default."""
+    assets_dir = Path(__file__).resolve().parent / "assets"
+    tracks = []
+    for name in ("background.mp3", "background.wav", "music.mp3", "music.wav"):
+        p = assets_dir / name
+        if p.is_file():
+            tracks.append(str(p))
+    bgm_dir = assets_dir / "bgm"
+    if bgm_dir.is_dir():
+        for p in sorted(bgm_dir.iterdir()):
+            if p.is_file() and p.suffix.lower() in (".mp3", ".wav") and str(p) not in tracks:
+                tracks.append(str(p))
+    return tracks
+
+
+def _resolve_variation(variation=None, bgm_tracks=None):
+    """Resolve a variation request into a full deterministic plan.
+
+    variation may be None (auto, random seed) or a dict with mode/seed/toggles.
+    Optional explicit overrides (transition/panel/background/palette/motions)
+    are honoured when valid — used by tests; the UI does not send them.
+    """
+    req = variation if isinstance(variation, dict) else {}
+    mode = str(req.get("mode") or "auto").strip().lower()
+    if mode not in ("auto", "off"):
+        mode = "auto"
+    seed = req.get("seed")
+    try:
+        seed = int(seed) if seed not in (None, "") else None
+    except (TypeError, ValueError):
+        seed = None
+    if seed is None:
+        seed = random.SystemRandom().randint(1, 999999)
+    seed = max(1, min(999999999, int(seed)))
+    vary_voice = bool(req.get("vary_voice"))
+    vary_bgm = bool(req.get("vary_bgm"))
+    if mode == "off":
+        return {
+            "mode": "off", "seed": seed,
+            "motions": None, "palette": 0,
+            "palette_name": VARIATION_PALETTES[0][0],
+            "panel": "panel", "background": None,
+            "transition": "dip", "caption_anim": "slide",
+            "zoom_jitter": 1.0, "pan_jitter": [0.0, 0.0, 0.0, 0.0],
+            "edge_voice": None, "gemini_voice": None,
+            "bgm": None, "bgm_varied": False,
+            "vary_voice": False, "vary_bgm": False,
+        }
+    rng = random.Random(seed)
+    motions = [rng.choice(VARIATION_MOTION_PRESETS) for _ in range(4)]
+    while len(set(motions)) < 2:
+        motions[rng.randrange(4)] = rng.choice(VARIATION_MOTION_PRESETS)
+    palette = rng.randrange(len(VARIATION_PALETTES))
+    plan = {
+        "mode": "auto", "seed": seed,
+        "motions": motions, "palette": palette,
+        "palette_name": VARIATION_PALETTES[palette][0],
+        "panel": rng.choice(["panel", "panel", "card"]),
+        "background": rng.choice(["blur", "blur", "gradient"]),
+        "transition": rng.choice(["crossfade", "crossfade", "dip", "cut"]),
+        "caption_anim": rng.choice(["slide", "fade"]),
+        "zoom_jitter": round(rng.uniform(0.85, 1.15), 3),
+        "pan_jitter": [round(rng.uniform(-0.08, 0.08), 3) for _ in range(4)],
+        "edge_voice": rng.choice(["female", "male"]) if vary_voice else None,
+        "gemini_voice": rng.choice(VARIATION_GEMINI_VOICES) if vary_voice else None,
+        "bgm": None, "bgm_varied": False,
+        "vary_voice": vary_voice, "vary_bgm": vary_bgm,
+    }
+    if req.get("transition") in VARIATION_TRANSITIONS:
+        plan["transition"] = req["transition"]
+    if req.get("panel") in VARIATION_PANELS:
+        plan["panel"] = req["panel"]
+    if req.get("background") in VARIATION_BACKGROUNDS:
+        plan["background"] = req["background"]
+    if isinstance(req.get("palette"), int) and 0 <= req["palette"] < len(VARIATION_PALETTES):
+        plan["palette"] = req["palette"]
+        plan["palette_name"] = VARIATION_PALETTES[req["palette"]][0]
+    if (
+        isinstance(req.get("motions"), list) and len(req["motions"]) == 4
+        and all(m in VARIATION_MOTION_PRESETS for m in req["motions"])
+    ):
+        plan["motions"] = list(req["motions"])
+    tracks = list(bgm_tracks or [])
+    if tracks:
+        if vary_bgm and len(tracks) > 1:
+            plan["bgm"] = tracks[rng.randrange(len(tracks))]
+            plan["bgm_varied"] = True
+        else:
+            plan["bgm"] = tracks[0]
+    return plan
+
+
+def _parse_variation_request(raw):
+    """Validate a variation request from the API / form. Returns a small dict
+    that _resolve_variation() turns into the full plan."""
+    if not isinstance(raw, dict):
+        return {"mode": "auto"}
+    mode = str(raw.get("mode") or "auto").strip().lower()
+    if mode not in ("auto", "off"):
+        mode = "auto"
+    seed = raw.get("seed")
+    try:
+        seed = int(seed) if seed not in (None, "") else None
+    except (TypeError, ValueError):
+        seed = None
+    if seed is not None:
+        seed = max(1, min(999999999, seed))
+    return {
+        "mode": mode, "seed": seed,
+        "vary_voice": bool(raw.get("vary_voice")),
+        "vary_bgm": bool(raw.get("vary_bgm")),
+    }
+
+
+def _variation_display(plan):
+    """One-line Bangla summary of the applied variation, for job pages."""
+    if not isinstance(plan, dict):
+        return ""
+    if plan.get("mode") == "off":
+        return f"ভিন্নতা বন্ধ • seed {plan.get('seed')}"
+    motions = plan.get("motions") or []
+    motion_txt = " / ".join(
+        VARIATION_MOTION_LABELS.get(m, m) for m in motions
+    )
+    parts = [
+        f"seed {plan.get('seed')}",
+        motion_txt,
+        f"রং: {plan.get('palette_name', '')}",
+        f"ট্রানজিশন: {plan.get('transition', '')}",
+    ]
+    if plan.get("vary_voice"):
+        parts.append("ভয়েস বদলেছে")
+    if plan.get("bgm_varied") and plan.get("bgm"):
+        parts.append(f"BGM: {Path(plan['bgm']).name}")
+    return " • ".join(p for p in parts if p)
+
+
+def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None):
     """Render a phone-first animated ad with synced Bangla narration and optional licensed BGM."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("FFmpeg ইনস্টল নেই। MP4 তৈরির জন্য FFmpeg ইনস্টল করুন।")
@@ -3597,7 +3907,21 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
     if not scenes:
         raise RuntimeError("ভিডিওর জন্য বৈধ narration scene পাওয়া যায়নি।")
 
-    voice_session = _VoiceSession(voice_provider, edge_voice=edge_voice)
+    # VARIATION_V1: resolve the per-render variation plan (seeded, reproducible).
+    _variation_plan = _resolve_variation(variation, bgm_tracks=_collect_bgm_tracks())
+    _AD_VIDEO_PROGRESS_LOCAL.variation = _variation_plan
+    print(
+        f"[VARIATION] mode={_variation_plan['mode']} seed={_variation_plan['seed']} "
+        f"motions={_variation_plan.get('motions')} palette={_variation_plan.get('palette_name')} "
+        f"transition={_variation_plan.get('transition')} panel={_variation_plan.get('panel')} "
+        f"background={_variation_plan.get('background')}",
+        flush=True,
+    )
+    _eff_edge_voice = _variation_plan.get("edge_voice") or edge_voice
+    voice_session = _VoiceSession(
+        voice_provider, edge_voice=_eff_edge_voice,
+        gemini_voice=_variation_plan.get("gemini_voice"),
+    )
     clips, voice_files, durations = [], [], []
 
     # PHASE 1: Generate a single unified master audio track for the entire video
@@ -3840,6 +4164,20 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         for visual_index in visual_indices:
             visual_durations[visual_index] = per_visual_duration
 
+    # VARIATION_V1: crossfade overlaps eat xf seconds per join, so each clip
+    # except the last renders xf longer — the joined video still ends exactly
+    # on the narration length.
+    _XF_DURATION = 0.4
+    _render_durations = list(visual_durations)
+    _use_crossfade = (
+        _variation_plan.get("transition") == "crossfade"
+        and total_visuals > 1
+        and all(d > 1.0 for d in visual_durations)
+    )
+    if _use_crossfade:
+        for _ri in range(total_visuals - 1):
+            _render_durations[_ri] = visual_durations[_ri] + _XF_DURATION
+
     # PHASE 3: Render every prepared visual while keeping each narration segment
     # NIFTYVID_FOUR_SCENE_MOTION_V1:
     # One independent motion attempt per eligible scene among scenes 1-4.
@@ -3850,7 +4188,7 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
     for visual_index, (visual_kind, visual_asset) in enumerate(visual_plan):
         scene_index = scene_for_visual[visual_index]
         label, caption = scenes[scene_index]
-        duration = visual_durations[visual_index]
+        duration = _render_durations[visual_index]
 
         try:
             _ad_video_progress_current(
@@ -3881,6 +4219,14 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         }
         if scene_preset not in motion_preset_prompts:
             scene_preset = "default"
+
+        # VARIATION_V1: Auto mode randomises the motion preset per scene 1-4.
+        if (
+            _variation_plan.get("mode") == "auto"
+            and _variation_plan.get("motions")
+            and 0 <= scene_index < 4
+        ):
+            scene_preset = _variation_plan["motions"][scene_index]
 
         # Only the first eligible visual for each of scenes 1-4 gets a clip,
         # and only when NiftyVid is explicitly enabled (NIFTYVID_ENABLED=1).
@@ -3937,74 +4283,48 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
 
         still = work / f"scene_{visual_index:03d}.png"
 
-        if visual_kind == "ai":
-            # AI images use the same product-ad template, drawn on the
-            # preset canvas so the aspect ratio matches the output.
-            _render_ad_scene(p, scenes, scene_index, visual_asset, still, canvas=(W, H))
-        elif visual_kind == "original":
-            _render_ad_scene(
-                p, scenes, scene_index, visual_asset, still, canvas=(W, H)
-            )
-        else:
-            _render_ad_scene(p, scenes, scene_index, None, still, canvas=(W, H))
-
-        frame_count = max(1, int(duration * fps))
-        # MOTION_PRESET_TO_KEN_BURNS_V1: the user's Motion Direction preset
-        # drives the built-in FFmpeg zoom/pan, so it has a REAL visible
-        # effect even with NiftyVid off (the default).
-        # MOTION_LABELS_HONEST_V1: UI labels describe zoom/pan only —
-        # default "Gentle Zoom In", camera_push "Camera Push-in",
-        # orbit_360 "Diagonal Pan", product_rotate "Zoom Out",
-        # hand_interaction "Slow Zoom In (Low)", sewing_demo "Zoom In + Drift".
-        # Preset VALUES are unchanged, so validation/API/batch keep working. The old code computed
-        # four motion variants and then never used them — the zoompan filter
-        # below was always the same fixed centre zoom.
-        # Each preset is (z, x, y) zoompan expressions; `on` is the output
-        # frame number, `frame_count` the frames in this scene's clip.
-        _ken_burns_by_preset = {
-            # Gentle zoom-in, drifting down-right.
-            "default": (
-                "min(1+on*0.00070,1.075)",
-                f"(iw-iw/zoom)*(0.20+0.50*on/{frame_count})",
-                f"(ih-ih/zoom)*(0.65-0.30*on/{frame_count})",
-            ),
-            # Stronger centred push-in toward the product.
-            "camera_push": (
-                "min(1+on*0.00120,1.140)",
-                "(iw-iw/zoom)*0.50",
-                "(ih-ih/zoom)*0.50",
-            ),
-            # Slow pan across, almost no zoom — reads as an orbit.
-            "orbit_360": (
-                "min(1+on*0.00030,1.030)",
-                f"(iw-iw/zoom)*(0.75-0.50*on/{frame_count})",
-                f"(ih-ih/zoom)*(0.30+0.35*on/{frame_count})",
-            ),
-            # Gentle zoom-out from a close framing, centred.
-            "product_rotate": (
-                "max(1.075-on*0.00070,1.0)",
-                "(iw-iw/zoom)*0.50",
-                f"(ih-ih/zoom)*(0.35+0.30*on/{frame_count})",
-            ),
-            # Slow zoom-in, low framing (hand/product interaction zone).
-            "hand_interaction": (
-                "min(1+on*0.00055,1.060)",
-                f"(iw-iw/zoom)*(0.35+0.30*on/{frame_count})",
-                "(ih-ih/zoom)*0.62",
-            ),
-            # Slow zoom-in drifting down (sewing / close-up work).
-            "sewing_demo": (
-                "min(1+on*0.00070,1.075)",
-                "(iw-iw/zoom)*0.50",
-                f"(ih-ih/zoom)*(0.30+0.35*on/{frame_count})",
-            ),
-        }
-        z_expr, x_expr, y_expr = _ken_burns_by_preset.get(
-            scene_preset, _ken_burns_by_preset["default"]
+        # VARIATION_V1: the last scene is the CTA end card — clean centred
+        # layout with his CTA words and the real price pill.
+        _render_ad_scene(
+            p, scenes, scene_index,
+            visual_asset if visual_kind in ("ai", "original") else None,
+            still, canvas=(W, H),
+            palette_offset=_variation_plan.get("palette", 0),
+            panel_style=_variation_plan.get("panel", "panel"),
+            background=_variation_plan.get("background"),
+            end_card=(scene_index == len(scenes) - 1),
         )
 
-        fade_len = min(0.18, max(0.06, duration * 0.06))
+        frame_count = max(1, int(duration * fps))
+        # MOTION_PRESET_TO_KEN_BURNS_V1: the scene's Motion Direction preset
+        # drives the built-in FFmpeg zoom/pan (see _ken_burns_exprs).
+        # VARIATION_V1: Auto mode jitters the zoom speed and pan anchor per
+        # render, so the same preset never moves exactly the same way twice.
+        _pan_jitter = 0.0
+        if _variation_plan.get("mode") == "auto" and 0 <= scene_index < 4:
+            _pan_jitter = (_variation_plan.get("pan_jitter") or [0.0, 0.0, 0.0, 0.0])[scene_index]
+        z_expr, x_expr, y_expr = _ken_burns_exprs(
+            scene_preset, frame_count,
+            zoom_jitter=_variation_plan.get("zoom_jitter", 1.0) if _variation_plan.get("mode") == "auto" else 1.0,
+            pan_jitter=_pan_jitter,
+        )
+
+        # VARIATION_V1: transition style — "dip" fades in/out of each clip,
+        # "cut" has no fades, "crossfade" joins clips with xfade below (so no
+        # per-clip fades here).
+        _transition = _variation_plan.get("transition", "dip")
+        if _transition in ("cut", "crossfade"):
+            fade_len = 0.0
+        else:
+            fade_len = min(0.18, max(0.06, duration * 0.06))
         fade_out_start = max(0.0, duration - fade_len)
+        if fade_len > 0:
+            _clip_fades = (
+                f",fade=t=in:st=0:d={fade_len:.3f},"
+                f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f}"
+            )
+        else:
+            _clip_fades = ""
 
         # PHOTO_TO_MOTION_KEN_BURNS_V1:
         # Gentle continuous zoom on the real product photograph; no diagonal shine.
@@ -4028,7 +4348,12 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         # square / 4:5 the caption panel floated mid-frame with empty
         # background below it (only 16:9 matched, because canvas == target
         # there). Scale overlay + shine to the target frame first.
-        _overlay_slide = max(0, int(round(28 * target_h / max(1, H))))
+        # VARIATION_V1: caption animation — "slide" slides the caption up
+        # as it fades in; "fade" only fades it in.
+        if _variation_plan.get("caption_anim") == "fade":
+            _overlay_slide = 0
+        else:
+            _overlay_slide = max(0, int(round(28 * target_h / max(1, H))))
         _shine_speed = target_w + 430
         motion_clip = niftyvid_clips.get(visual_index)
         if (
@@ -4044,9 +4369,8 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
                 f"[1:v]scale={target_w}:{target_h},setsar=1[shine_in];"
                 f"[base][shine_in]overlay=x='-{target_w}+t*{_shine_speed}':y=0:eval=frame:format=auto[shine];"
                 f"[2:v]scale={target_w}:{target_h},setsar=1,format=rgba,fade=t=in:st=0:d=0.28:alpha=1[text];"
-                f"[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,{_overlay_slide}*(1-t/0.28)\\,0)':eval=frame:format=auto,"
-                f"fade=t=in:st=0:d={fade_len:.3f},"
-                f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f},format=yuv420p[v]"
+                f"[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,{_overlay_slide}*(1-t/0.28)\\,0)':eval=frame:format=auto{_clip_fades},"
+                f"format=yuv420p[v]"
             )
             args = [
                 "ffmpeg", "-y", "-stream_loop", "-1", "-i", str(motion_clip),
@@ -4062,9 +4386,8 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
                 f"[1:v]scale={target_w}:{target_h},setsar=1[shine_in];"
                 f"[base][shine_in]overlay=x='-{target_w}+t*{_shine_speed}':y=0:eval=frame:format=auto[shine];"
                 f"[2:v]scale={target_w}:{target_h},setsar=1,format=rgba,fade=t=in:st=0:d=0.28:alpha=1[text];"
-                f"[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,{_overlay_slide}*(1-t/0.28)\\,0)':eval=frame:format=auto,"
-                f"fade=t=in:st=0:d={fade_len:.3f},"
-                f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f},format=yuv420p[v]"
+                f"[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,{_overlay_slide}*(1-t/0.28)\\,0)':eval=frame:format=auto{_clip_fades},"
+                f"format=yuv420p[v]"
             )
             args = [
                 "ffmpeg", "-y",
@@ -4076,10 +4399,7 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
                 "-pix_fmt", "yuv420p", "-r", str(fps), str(clip),
             ]
         else:
-            vf = (
-                f"{zoom_filter},fade=t=in:st=0:d={fade_len:.3f},"
-                f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f},format=yuv420p"
-            )
+            vf = f"{zoom_filter}{_clip_fades},format=yuv420p"
             args = [
                 "ffmpeg", "-y", "-loop", "1", "-framerate", str(fps), "-i", str(still),
                 "-vf", vf, "-t", f"{duration:.3f}", "-an",
@@ -4094,17 +4414,64 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             )
         clips.append(clip)
 
-    concat_file = work / "concat.txt"
-    def ffconcat_quote(path):
-        return str(path.resolve()).replace("'", "'\\''")
-    concat_file.write_text("".join("file '" + ffconcat_quote(path) + "'\n" for path in clips), encoding="utf-8")
     silent = work / "video_only.mp4"
-    result = subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file),
-                             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-                             "-pix_fmt", "yuv420p", "-r", str(fps), str(silent)],
-                            capture_output=True, text=True, timeout=300)
-    if result.returncode:
-        raise RuntimeError("দৃশ্যগুলো একত্র করা যায়নি: " + result.stderr[-900:])
+    # VARIATION_XFADE_V1: "crossfade" joins clips with xfade (total length
+    # stays narration-locked because each clip except the last rendered xf
+    # longer). Any failure falls back to the plain concat join.
+    _joined = False
+    if _use_crossfade and len(clips) > 1:
+        try:
+            _xf_inputs = ["ffmpeg", "-y"]
+            for _clip in clips:
+                _xf_inputs += ["-i", str(_clip)]
+            _xf_parts = []
+            _acc = _render_durations[0] + _render_durations[1] - _XF_DURATION
+            _xf_parts.append(
+                f"[0:v][1:v]xfade=transition=fade:duration={_XF_DURATION}:"
+                f"offset={_render_durations[0] - _XF_DURATION:.3f}[x1]"
+            )
+            for _k in range(2, len(clips)):
+                _xf_parts.append(
+                    f"[x{_k - 1}][{_k}:v]xfade=transition=fade:duration={_XF_DURATION}:"
+                    f"offset={_acc - _XF_DURATION:.3f}[x{_k}]"
+                )
+                _acc = _acc + _render_durations[_k] - _XF_DURATION
+            _xf_parts.append(
+                f"[x{len(clips) - 1}]fade=t=in:st=0:d=0.25,"
+                f"fade=t=out:st={max(0.0, _acc - 0.25):.3f}:d=0.25,format=yuv420p[v]"
+            )
+            _xf_inputs += [
+                "-filter_complex", ";".join(_xf_parts), "-map", "[v]", "-an",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                "-pix_fmt", "yuv420p", "-r", str(fps), str(silent),
+            ]
+            _xf_result = subprocess.run(
+                _xf_inputs, capture_output=True, text=True, timeout=300
+            )
+            if _xf_result.returncode == 0 and silent.is_file() and silent.stat().st_size > 0:
+                _joined = True
+            else:
+                print(
+                    "[XFADE-FALLBACK] xfade join failed; using concat: "
+                    + (_xf_result.stderr or "")[-300:],
+                    flush=True,
+                )
+        except Exception as _xf_exc:
+            print(
+                f"[XFADE-FALLBACK] xfade join failed; using concat: {_xf_exc}",
+                flush=True,
+            )
+    if not _joined:
+        concat_file = work / "concat.txt"
+        def ffconcat_quote(path):
+            return str(path.resolve()).replace("'", "'\\''")
+        concat_file.write_text("".join("file '" + ffconcat_quote(path) + "'\n" for path in clips), encoding="utf-8")
+        result = subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file),
+                                 "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                                 "-pix_fmt", "yuv420p", "-r", str(fps), str(silent)],
+                                capture_output=True, text=True, timeout=300)
+        if result.returncode:
+            raise RuntimeError("দৃশ্যগুলো একত্র করা যায়নি: " + result.stderr[-900:])
 
     outfile = OUT / f"product_ad_{job}.mp4"
     voice_duration = _probe_seconds(master_voice)
@@ -4124,14 +4491,11 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         f"apad=whole_dur={total_duration:.3f},atrim=duration={total_duration:.3f}[voice]"
     ]
 
-    assets_dir = Path(__file__).resolve().parent / "assets"
-    music_candidates = [
-        assets_dir / "background.mp3",
-        assets_dir / "background.wav",
-        assets_dir / "music.mp3",
-        assets_dir / "music.wav",
-    ]
-    bgm = next((x for x in music_candidates if x.is_file()), None)
+    # VARIATION_V1: BGM comes only from user-provided files (see
+    # assets/MUSIC_README.txt — royalty-free / own-licensed only). With the
+    # "vary BGM" toggle and several tracks, one is picked per render.
+    _bgm_name = _variation_plan.get("bgm")
+    bgm = Path(_bgm_name) if _bgm_name else None
     if bgm:
         inputs.extend(["-stream_loop", "-1", "-i", str(bgm)])
         music_input_idx = 2
@@ -4211,6 +4575,7 @@ def admin_generate():
     product = None
     scenes = None
     video = None
+    variation = None
     state_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job_state")
     os.makedirs(state_dir, exist_ok=True)
 
@@ -4230,6 +4595,7 @@ def admin_generate():
                     flash("আগে ৫টি ঘরে নিজের স্ক্রিপ্ট লিখুন।")
                     return redirect(url_for("admin_generate"), code=303)
                 scenes.append((_label, _text))
+            _form_variation_plan = None
             if request.form.get("make_video") == "yes":
                 # PLAIN_POST_SIZE_V1: the plain form POST used to ignore the
                 # size/voice/motion choices and always rendered 720x1280.
@@ -4261,17 +4627,27 @@ def admin_generate():
                     if _preset not in _allowed_presets:
                         _preset = "default"
                     _form_motion.append({"preset": _preset, "custom": ""})
+                # VARIATION_V1: read the variation choices from the form too.
+                _form_variation = _parse_variation_request({
+                    "mode": request.form.get("variation_mode"),
+                    "seed": request.form.get("variation_seed"),
+                    "vary_voice": request.form.get("vary_voice") == "on",
+                    "vary_bgm": request.form.get("vary_bgm") == "on",
+                })
                 video = make_video(
                     product, scenes,
                     voice_provider=_form_voice_provider,
                     motion_scenes=_form_motion,
                     video_size=_form_video_size,
                     edge_voice=_form_edge_voice,
+                    variation=_form_variation,
                 )
+                _form_variation_plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
             job_id = os.urandom(16).hex()
             state_path = os.path.join(state_dir, job_id + ".json")
             with open(state_path, "w", encoding="utf-8") as state_file:
-                json.dump({"product": product, "scenes": scenes, "video": video},
+                json.dump({"product": product, "scenes": scenes, "video": video,
+                           "variation": _form_variation_plan if isinstance(_form_variation_plan, dict) else None},
                           state_file, ensure_ascii=False)
             return redirect(url_for("admin_generate", job=job_id), code=303)
         except Exception as exc:
@@ -4293,6 +4669,7 @@ def admin_generate():
             product = saved.get("product")
             scenes = saved.get("scenes")
             video = saved.get("video")
+            variation = saved.get("variation")
         except (OSError, ValueError, TypeError):
             flash("ফলাফল পড়া যায়নি। নতুন করে প্রোডাক্ট URL দিন।")
         finally:
@@ -4311,7 +4688,7 @@ def admin_generate():
         for cid, item in custom_registry.items() if item.get("type") == "voice"
     ]
     return render_template(
-        "index.html", product=product, scenes=scenes, video=video,
+        "index.html", product=product, scenes=scenes, video=video, variation=variation,
         script_default_provider=settings.get("default_script_provider", "auto"),
         voice_default_provider=settings.get("default_voice_provider", "auto"),
         custom_script_providers=custom_script_providers,
@@ -4473,6 +4850,7 @@ def _job_summary(job_id, job):
         "updated_at": float(job.get("updated_at", time.time())),
         "want_video": bool(job.get("want_video", True)), "script_provider": str(job.get("script_provider", "—")),
         "voice_provider": str(job.get("voice_provider", "—")), "video": Path(str(job.get("video", ""))).name if job.get("video") else None,
+        "variation": job.get("variation") if isinstance(job.get("variation"), dict) else {},
         "product": {k: product.get(k) for k in ("title", "url", "price", "description", "domain", "image", "images", "selected_image_url") if product.get(k) is not None},
         "scenes": job.get("scenes", []),
     }
@@ -4513,7 +4891,7 @@ def _ad_video_progress_current(progress, stage):
     if job_id:
         _ad_video_job_update(job_id, progress=max(1, min(96, int(progress))), stage=str(stage)[:180])
 
-def _ad_video_worker(job_id, url, want_video, voice_provider='auto', script_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None):
+def _ad_video_worker(job_id, url, want_video, voice_provider='auto', script_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None):
     _AD_VIDEO_PROGRESS_LOCAL.job_id = job_id
     _AD_VIDEO_PROGRESS_LOCAL.voice_provider = None
     _AD_VIDEO_PROGRESS_LOCAL.script_provider = None
@@ -4544,9 +4922,14 @@ def _ad_video_worker(job_id, url, want_video, voice_provider='auto', script_prov
             video = None
             if want_video:
                 _ad_video_job_update(job_id, progress=30, stage="বিজ্ঞাপনের দৃশ্য প্রস্তুত হচ্ছে…")
-                video = make_video(product, scenes, voice_provider=voice_provider, visual_prompt=visual_prompt, motion_scenes=motion_scenes, visual_directions=visual_directions, video_size=video_size, edge_voice=edge_voice)
+                video = make_video(product, scenes, voice_provider=voice_provider, visual_prompt=visual_prompt, motion_scenes=motion_scenes, visual_directions=visual_directions, video_size=video_size, edge_voice=edge_voice, variation=variation)
                 provider = getattr(_AD_VIDEO_PROGRESS_LOCAL, "voice_provider", None)
                 _ad_video_job_update(job_id, voice_provider=provider)
+                # VARIATION_V1: record the applied variation so the job page
+                # can show how this video differs from the others.
+                _plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
+                if isinstance(_plan, dict):
+                    _ad_video_job_update(job_id, variation=_plan)
                 _ad_video_job_update(job_id, progress=97, stage="ভিডিও ফাইল চূড়ান্ত করা হচ্ছে…")
             _ad_video_job_update(job_id, status="done", progress=100, stage="সম্পন্ন! (⚠️ আপলোডের আগে নিজের কিছু কথা/এডিট যোগ করুন)", product=product, scenes=scenes, video=video, error="")
     except Exception as exc:
@@ -4584,6 +4967,8 @@ def _ad_video_generate_api():
     edge_voice = str(payload.get("edge_voice") or "female").strip().lower()
     if edge_voice not in EDGE_BANGLA_VOICES:
         edge_voice = "female"
+    # VARIATION_V1: per-render variation request (mode/seed/toggles).
+    variation = _parse_variation_request(payload.get("variation"))
     edited_scenes = payload.get("edited_scenes")
     selected_image_index = payload.get("product_image_index", 0)
     try: selected_image_index = max(0, min(9, int(selected_image_index or 0)))
@@ -4683,7 +5068,7 @@ def _ad_video_generate_api():
         args=(job_id, url, want_video, voice_provider, script_provider,
               edited_scenes, selected_image_index,
               visual_directions.get("global", ""), motion_scenes),
-        kwargs={"visual_directions": visual_directions, "video_size": video_size, "edge_voice": edge_voice},
+        kwargs={"visual_directions": visual_directions, "video_size": video_size, "edge_voice": edge_voice, "variation": variation},
         daemon=True,
     )
     worker.start()
@@ -4697,7 +5082,7 @@ def _ad_video_progress_api(job_id):
         job = _AD_VIDEO_JOBS.get(job_id)
         if job is None:
             return _ad_video_json({"error": "Job পাওয়া যায়নি বা মেয়াদ শেষ"}, 404)
-        result = {k: job.get(k) for k in ("status", "progress", "stage", "error", "product", "scenes", "video", "want_video", "voice_provider", "script_provider") if k in job}
+        result = {k: job.get(k) for k in ("status", "progress", "stage", "error", "product", "scenes", "video", "want_video", "voice_provider", "script_provider", "variation") if k in job}
     if result.get("video"):
         try:
             result["video_url"] = url_for("output_file", filename=Path(str(result["video"])).name)
@@ -5352,6 +5737,7 @@ def _admin_control_data():
                 "stage": str(job.get("stage", ""))[:160],
                 "script_provider": str(job.get("script_provider", "—")),
                 "voice_provider": str(job.get("voice_provider", "—")),
+                "variation": job.get("variation") if isinstance(job.get("variation"), dict) else {},
                 "error": _admin_clean_log(str(job.get("error", "")))[:350],
                 "product_title": str((job.get("product") or {}).get("title") or "Untitled product")[:180],
                 "scenes": job.get("scenes", []) if isinstance(job.get("scenes", []), list) else [],
@@ -5970,8 +6356,16 @@ def _admin_usage_status_json():
 # BATCH_VISUAL_PROMPT_V1: visual instructions are kept separate from spoken scenes.
 # ADMIN_BATCH_SCENE_MOTION_V1
 def _admin_batch_worker(specs):
-    for job_id, url, voice, script, edited_scenes, visual_prompt, motion_scenes, visual_directions, video_size, edge_voice in specs:
+    for _job_pos, (job_id, url, voice, script, edited_scenes, visual_prompt, motion_scenes, visual_directions, video_size, edge_voice, variation) in enumerate(specs):
         _ad_video_job_update(job_id, status="running", progress=1, stage="Queue থেকে কাজ শুরু হয়েছে…")
+        # VARIATION_V1: each job in the batch gets its own seed (base + position),
+        # so the videos in one batch all look different from each other.
+        _job_variation = dict(variation) if isinstance(variation, dict) else {"mode": "auto"}
+        if _job_variation.get("mode") == "auto" and _job_variation.get("seed"):
+            try:
+                _job_variation["seed"] = int(_job_variation["seed"]) + _job_pos
+            except (TypeError, ValueError):
+                pass
         _ad_video_worker(
             job_id, url, True,
             voice_provider=voice,
@@ -5981,7 +6375,8 @@ def _admin_batch_worker(specs):
             motion_scenes=motion_scenes,
             visual_directions=visual_directions,
             video_size=video_size,
-            edge_voice=edge_voice
+            edge_voice=edge_voice,
+            variation=_job_variation,
         )
 
 @app.route("/admin/batch", methods=["GET", "POST"])
@@ -6002,6 +6397,14 @@ def _admin_batch_page():
         edge_voice = str(request.form.get("edge_voice") or "female").strip().lower()
         if edge_voice not in EDGE_BANGLA_VOICES:
             edge_voice = "female"
+        # VARIATION_V1: one variation request for the whole batch; each job
+        # gets its own seed (base + position) in _admin_batch_worker.
+        _batch_variation = _parse_variation_request({
+            "mode": request.form.get("variation_mode"),
+            "seed": request.form.get("variation_seed"),
+            "vary_voice": request.form.get("vary_voice") == "on",
+            "vary_bgm": request.form.get("vary_bgm") == "on",
+        })
         # BATCH_VISUAL_REMOVED_V1: the batch visual-prompt / scene-visual
         # inputs were removed from the form — under default settings they
         # only fed AI-image prompts and the (disabled) NiftyVid prompt, so
@@ -6052,13 +6455,13 @@ def _admin_batch_page():
                 specs.append((
                     job_id, url, voice, "manual", edited_scenes,
                     visual_prompt, motion_scenes, visual_directions,
-                    video_size, edge_voice
+                    video_size, edge_voice, _batch_variation,
                 ))
             if error:
                 message="Batch শুরু হয়নি: "+error[:240]
             else:
                 with _AD_VIDEO_JOBS_LOCK:
-                    for job_id,url,voice_choice,script_choice,edited_scenes,visual_prompt,motion_scenes,visual_directions,video_size,edge_voice in specs:
+                    for job_id,url,voice_choice,script_choice,edited_scenes,visual_prompt,motion_scenes,visual_directions,video_size,edge_voice,variation in specs:
                         _AD_VIDEO_JOBS[job_id]={"status":"queued","progress":0,"stage":"Batch queue-তে অপেক্ষা করছে…",
                             "created_at":now,"updated_at":now,"want_video":True,"script_provider":"manual","voice_provider":voice_choice,
                             "product":{"url":url}}

@@ -76,7 +76,7 @@
   <textarea id="scene_PRODUCT" name="scene_PRODUCT" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
   <label for="scene_DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label>
   <textarea id="scene_DETAILS" name="scene_DETAILS" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
-  <label for="scene_PRICE">PRICE — দাম ও অফার</label>
+  <label for="scene_PRICE">PRICE — দাম</label>
   <textarea id="scene_PRICE" name="scene_PRICE" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
   <label for="scene_CTA">CTA — অর্ডারের আহ্বান</label>
   <textarea id="scene_CTA" name="scene_CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
@@ -110,12 +110,31 @@
   <button type="button" id="batch-apply-motion-all" class="gen-btn gen-btn-secondary">Scene 1-এর Motion সব Scene-এ প্রয়োগ করুন</button>
 </div>
 
+<!-- VARIATION_V1 -->
+<div class="gen-box">
+  <h3>ভিন্নতা (Variation) — প্রতিবার আলাদা ভিডিও</h3>
+  <p class="gen-note">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, রং, প্যানেল, ট্রানজিশন নিজে থেকে বদলে যাবে। Seed একই রাখলে একই ভিন্নতা আবার পাবেন। এই Batch-এর প্রতিটি ভিডিও আলাদা seed পাবে।</p>
+  <label for="variation-mode">ভিন্নতা</label>
+  <select id="variation-mode" name="variation_mode">
+    <option value="auto" selected>Auto — প্রতিবার নতুন ভিন্নতা</option>
+    <option value="off">Off — নিজের Motion সেটিংসই ব্যবহার হবে</option>
+  </select>
+  <label for="variation-seed">Seed (ঐচ্ছিক)</label>
+  <div class="gen-row">
+    <input id="variation-seed" name="variation_seed" type="number" min="1" max="999999999" placeholder="খালি রাখলে নতুন seed" style="flex:1;min-width:180px">
+    <button type="button" id="variation-reroll" class="gen-btn gen-btn-secondary">নতুন ভিন্নতা</button>
+  </div>
+  <label style="font-weight:400"><input type="checkbox" id="vary-voice" name="vary_voice" style="width:auto"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
+  <label style="font-weight:400"><input type="checkbox" id="vary-bgm" name="vary_bgm" style="width:auto"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
+  <p class="gen-note">পরামর্শ: একই ভিডিও ফাইল বারবার আপলোড করবেন না, আর একই প্রোডাক্ট পরপর পোস্ট করবেন না — স্ক্রিপ্টের কথাও একটু বদলে নিন। ভিন্নতা ঝুঁকি কমায়, তবে কোনো প্ল্যাটফর্মের সিদ্ধান্তের নিশ্চয়তা দেয় না।</p>
+</div>
+
 <div class="grid"><div style="display:none"><label>Script Provider</label><select name="script_provider" aria-hidden="true" tabindex="-1">{% for v,l in [('auto','Auto'),('gemini','Gemini'),('groq','Groq'),('openrouter','OpenRouter'),('cerebras','Cerebras')] %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div><div><label>Voice Provider</label><select name="voice_provider">{% for v,l in [('auto','Auto'),('gemini','Gemini TTS (Account 1)'),('gemini2','Gemini TTS (Account 2)'),('gemini3','Gemini TTS (Account 3)'),('gemini4','Gemini TTS (Account 4)'),('gemini5','Gemini TTS (Account 5)'),('gemini6','Gemini TTS (Account 6)'),('gemini7','Gemini TTS (Account 7)'),('gemini8','Gemini TTS (Account 8)'),('googlecloud','Google Cloud TTS'),('elevenlabs','ElevenLabs'),('edge','Edge TTS'),('vexyl','Vexyl (local server)')] %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
 <div class="gen-row"><button type="submit" class="gen-btn">Queue Batch Jobs</button><a class="gen-btn gen-btn-secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p>
 </form></div>
 
-<div class="card"><h2>Recent jobs</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Progress</th><th>URL</th><th>Providers</th><th>Error</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span></td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.script_provider }} / {{ j.voice_provider }}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">কোনো job নেই।</p>{% endif %}</div>
+<div class="card"><h2>Recent jobs</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Progress</th><th>URL</th><th>Providers</th><th>Error</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span></td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.script_provider }} / {{ j.voice_provider }}{% if j.variation and j.variation.seed %}<br><small>ভিন্নতা: seed {{ j.variation.seed }}{% if j.variation.palette_name %} • {{ j.variation.palette_name }}{% endif %}</small>{% endif %}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">কোনো job নেই।</p>{% endif %}</div>
 
 <script>
 document.addEventListener("DOMContentLoaded", function(){
@@ -136,6 +155,14 @@ document.addEventListener("DOMContentLoaded", function(){
     countEl.textContent = n + "টি URL" + (n > 10 ? " — সর্বোচ্চ ১০টি দেওয়া যাবে" : "");
   }
   if (urlsBox) { urlsBox.addEventListener("input", updateCount); updateCount(); }
+  // VARIATION_V1: "নতুন ভিন্নতা" picks a fresh random seed for the batch.
+  var rerollBtn = document.getElementById("variation-reroll");
+  if (rerollBtn) {
+    rerollBtn.addEventListener("click", function(){
+      var seedEl = document.getElementById("variation-seed");
+      if (seedEl) seedEl.value = String(1 + Math.floor(Math.random()*999999));
+    });
+  }
 });
 </script>
 <script>

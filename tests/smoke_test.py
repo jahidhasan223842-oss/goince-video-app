@@ -22,6 +22,7 @@ required_functions = {
     "_admin_usage_page", "_admin_library_page", "_admin_image_manager_page",
     "_admin_batch_page", "_admin_api_test_page", "_admin_backup_page",
     "_admin_security_page", "_admin_control_center",
+    "_resolve_variation", "_ken_burns_exprs", "_collect_bgm_tracks",
 }
 missing = sorted(required_functions - functions)
 if missing:
@@ -57,6 +58,7 @@ required_markers = [
     "OVERLAY_SCALE_FIX_V1", "STRICT_SCENES_API_V1", "NARRATION_FAIL_LOUD_V1",
     "PRO_FRAME_PRICE_BADGE_V1", "GEMINI_VOICE_SLOTS_V1", "GEMINI_CHAIN_FIRST_V1",
     "MOTION_LABELS_HONEST_V1",
+    "VARIATION_V1", "VARIATION_END_CARD_V1", "VARIATION_XFADE_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:
