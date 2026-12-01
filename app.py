@@ -3951,7 +3951,12 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         frame_count = max(1, int(duration * fps))
         # MOTION_PRESET_TO_KEN_BURNS_V1: the user's Motion Direction preset
         # drives the built-in FFmpeg zoom/pan, so it has a REAL visible
-        # effect even with NiftyVid off (the default). The old code computed
+        # effect even with NiftyVid off (the default).
+        # MOTION_LABELS_HONEST_V1: UI labels describe zoom/pan only —
+        # default "Gentle Zoom In", camera_push "Camera Push-in",
+        # orbit_360 "Diagonal Pan", product_rotate "Zoom Out",
+        # hand_interaction "Slow Zoom In (Low)", sewing_demo "Zoom In + Drift".
+        # Preset VALUES are unchanged, so validation/API/batch keep working. The old code computed
         # four motion variants and then never used them — the zoompan filter
         # below was always the same fixed centre zoom.
         # Each preset is (z, x, y) zoompan expressions; `on` is the output

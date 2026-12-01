@@ -72,22 +72,22 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 
 <div id="tts-provider-choice" style="margin:14px 0">
 
-  <!-- SCENE_MOTION_UI_V1 -->
+  <!-- SCENE_MOTION_UI_V1 --><!-- MOTION_LABELS_HONEST_V1 -->
   <div style="margin:18px 0;padding:16px;border:1px solid #36516f;border-radius:12px;background:#101b2c;color:#f5f8fc">
     <h3 style="margin:0 0 6px">Scene Motion Direction</h3>
-    <p style="margin:0 0 14px;color:#b7c7da">প্রথম চারটি Scene-এর জন্য আলাদা movement বেছে নিন — প্রতিটি preset ভিডিওর ভেতরে আসল ক্যামেরা মুভমেন্ট (জুম / প্যান) বদলায়।</p>
+    <p style="margin:0 0 14px;color:#b7c7da">প্রথম চারটি Scene-এর জন্য আলাদা movement বেছে নিন — প্রতিটি preset স্থির ছবির জুম / প্যান বদলায় (ছবি নড়ে না, শুধু জুম ও প্যান হয়)।</p>
     <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px">
       {% for n in range(1, 5) %}
       <div style="flex:1 1 230px;min-width:0;padding:12px;border:1px solid #36516f;border-radius:10px">
         <strong>Scene {{n}} Motion</strong>
         <label for="motion-preset-{{n}}" style="display:block;margin-top:9px">Motion preset</label>
         <select id="motion-preset-{{n}}" name="motion-preset-{{n}}" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
-          <option value="default">Natural Product Movement</option>
+          <option value="default">Gentle Zoom In</option>
           <option value="camera_push">Camera Push-in</option>
-          <option value="orbit_360">360° Camera Orbit</option>
-          <option value="product_rotate">Product Rotation</option>
-          <option value="hand_interaction">Hand Interaction</option>
-          <option value="sewing_demo">Sewing Demonstration</option>
+          <option value="orbit_360">Diagonal Pan</option>
+          <option value="product_rotate">Zoom Out</option>
+          <option value="hand_interaction">Slow Zoom In (Low)</option>
+          <option value="sewing_demo">Zoom In + Drift</option>
         </select>
       </div>
       {% endfor %}

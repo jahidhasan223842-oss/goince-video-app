@@ -652,3 +652,56 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   appeared in test output.
 - NOT live-verified (needs donal's PC): a real multi-slot fallback when one
   account's daily quota is actually exhausted.
+
+## §17 — Honest motion labels + NiftyVid live test (2026-12-01)
+
+### Fix (`MOTION_LABELS_HONEST_V1`)
+- The 6 motion presets only ever zoom/pan the still photo (FFmpeg Ken Burns),
+  but 4 of the labels promised actions the video never performs (orbit, rotation,
+  hand, sewing — measured in the motion audit, §16-note). Labels renamed in
+  `templates/index.html` and `templates/admin_batch.html`; preset VALUES are
+  unchanged, so validation, saved settings, API and batch keep working:
+  - `default`: "Natural Product Movement" → "Gentle Zoom In"
+  - `camera_push`: "Camera Push-in" (unchanged — literally true)
+  - `orbit_360`: "360° Camera Orbit" / "360° Orbit" → "Diagonal Pan"
+  - `product_rotate`: "Product Rotation" → "Zoom Out"
+  - `hand_interaction`: "Hand Interaction" → "Slow Zoom In (Low)"
+  - `sewing_demo`: "Sewing Demonstration" → "Zoom In + Drift"
+- Intro copy on both pages now says the preset changes the still photo's
+  zoom/pan (photo does not move, only zoom/pan happens). NiftyVid prompt
+  texts in `app.py` (`motion_preset_prompts`) are unchanged — they describe
+  what the AI clip is ASKED to do when NiftyVid is on. New marker pinned in
+  `tests/smoke_test.py`.
+
+### NiftyVid live test (this VM, 2026-12-01 — NiftyVid produced NOTHING)
+- Test: `NIFTYVID_ENABLED=1` in a scratch copy (repo default still OFF),
+  mocked product photo + silent 10s TTS, scenes 1–4 with presets
+  hand_interaction / product_rotate / orbit_360 / sewing_demo.
+- Raw probe first: `POST https://nifty-vid.ai-video-studio-bd.workers.dev/generate`
+  → `ReadTimeout` after 60.2s (read timeout=60). The worker ACCEPTED the
+  connection (no connect error) but returned nothing within 60s.
+- Full render: all 4 scenes attempted, all 4 failed with the identical
+  `ReadTimeout ... (read timeout=60)` and fell back cleanly to FFmpeg zoompan
+  (`[NIFTYVID-FALLBACK]` in logs). Render finished: 311.7s total
+  (~240s of NiftyVid stalling + ~66s FFmpeg render), output valid
+  1080×1920, 10.00s. Zero motion clips produced, 5 consecutive timeouts
+  (1 raw probe + 4 render attempts).
+- Conclusion: from this VM the NiftyVid worker is effectively dead right now —
+  reachable at TCP/TLS level but never answers. It may be the worker/HF Space
+  being down or overloaded, or the sandbox proxy holding the connection; the
+  VM test cannot tell those apart. NiftyVid stays OFF by default.
+- Donal's PC test (direct internet, no proxy): in the clone folder, add
+  `NIFTYVID_ENABLED=1` to `.env`, restart (`CTRL+C`, `./run.sh`), make one
+  video. If a scene log shows `[NIFTYVID] Motion clip ready: ...` the worker
+  works from his PC; if every scene shows `[NIFTYVID-FALLBACK] ... ReadTimeout`
+  the worker is dead for him too — leave it OFF and keep the FFmpeg motion.
+  Each enabled render wastes ~4 min stalling before falling back, so do not
+  leave it enabled unless clips actually arrive.
+
+### Verification (this VM, scratch copy — repo untouched by tests)
+- `py_compile` OK; `tests/smoke_test.py` PASS; `tests/test_api_quotas.py` PASS.
+- Flask test client (logged-in): GET `/admin/generate` and `/admin/batch` →
+  200; all 6 new labels present, all 6 old labels absent from rendered HTML,
+  all 6 preset values present. Render with preset value `orbit_360` →
+  valid 1080×1920, 10.00s video (value unchanged works). 0 leftover
+  `ad_render_*` dirs.
