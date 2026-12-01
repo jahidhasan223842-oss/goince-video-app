@@ -3636,6 +3636,58 @@ EDGE_BANGLA_VOICES = {
     "male": "bn-BD-PradeepNeural",
 }
 
+# SINGLE_VOICE_SELECTOR_V1: the generate/batch pages send ONE
+# "voice_provider" value that picks both the provider AND the Edge
+# gender, so there is no separate "বাংলা ভয়েস" dropdown anymore.
+# New values: auto / auto_male / edge_female / edge_male. Old values
+# (auto/edge/gemini../elevenlabs/... plus a separate edge_voice field)
+# still resolve the same way, so /api/ad-generate callers, saved
+# defaults and the images page keep working unchanged.
+_VOICE_SELECTION_MERGED = {
+    "auto_male": ("auto", "male"),
+    "edge_female": ("edge", "female"),
+    "edge_male": ("edge", "male"),
+}
+
+
+def _resolve_voice_selection(voice_provider=None, edge_voice=None):
+    """Map one voice-selector value to (provider, edge_voice).
+
+    Returns None for an unknown value so the caller can decide what to
+    do (the API answers 400; the plain form / batch fall back to Auto).
+    "auto" keeps the submitted edge_voice, so old callers that send
+    voice_provider=auto + edge_voice=male still get the male Edge
+    fallback instead of silently switching to female.
+    """
+    value = clean(voice_provider or "auto").lower()
+    if value in _VOICE_SELECTION_MERGED:
+        return _VOICE_SELECTION_MERGED[value]
+    ev = clean(edge_voice or "female").lower()
+    if ev not in EDGE_BANGLA_VOICES:
+        ev = "female"
+    if value.startswith("custom_voice_") or value in (
+        ("auto", "vexyl", "googlecloud", "elevenlabs", "edge")
+        + GEMINI_VOICE_PROVIDERS
+    ):
+        return (value, ev)
+    return None
+
+
+def _voice_default_selection(provider):
+    """Map a stored legacy default provider to the merged selector value.
+
+    The stored default never recorded an Edge gender, so "edge" maps to
+    the female Edge voice — the historic default.
+    """
+    value = clean(provider or "auto").lower()
+    if value == "edge":
+        return "edge_female"
+    if value in _VOICE_SELECTION_MERGED or value.startswith("custom_voice_") or value in (
+        ("auto", "vexyl", "googlecloud", "elevenlabs") + GEMINI_VOICE_PROVIDERS
+    ):
+        return value
+    return "auto"
+
 
 def _resolve_video_size(video_size=None):
     """Return (target_w, target_h, canvas_w, canvas_h, aspect, resolution).
@@ -4689,18 +4741,13 @@ def admin_generate():
                 _form_video_size = clean(request.form.get("video_size") or "reels")
                 if _form_video_size not in VIDEO_SIZE_PRESETS:
                     _form_video_size = "reels"
-                _form_edge_voice = clean(request.form.get("edge_voice") or "female")
-                if _form_edge_voice not in EDGE_BANGLA_VOICES:
-                    _form_edge_voice = "female"
-                _form_voice_provider = clean(request.form.get("voice_provider") or "auto")
-                if (
-                    not _form_voice_provider.startswith("custom_voice_")
-                    and _form_voice_provider not in (
-                        ("auto", "vexyl", "googlecloud", "elevenlabs", "edge")
-                        + GEMINI_VOICE_PROVIDERS
-                    )
-                ):
-                    _form_voice_provider = "auto"
+                # SINGLE_VOICE_SELECTOR_V1: one selector value carries both
+                # provider and Edge gender; old separate fields still work.
+                _resolved_voice = _resolve_voice_selection(
+                    request.form.get("voice_provider"),
+                    request.form.get("edge_voice"),
+                ) or ("auto", "female")
+                _form_voice_provider, _form_edge_voice = _resolved_voice
                 _form_motion = []
                 _allowed_presets = {
                     "default", "camera_push", "orbit_360",
@@ -4783,7 +4830,7 @@ def admin_generate():
         "index.html", product=product, scenes=scenes, video=video, variation=variation,
         voice_provider_label=_VOICE_PROVIDER_LABELS.get(str(voice_provider or ""), ""),
         script_default_provider=settings.get("default_script_provider", "auto"),
-        voice_default_provider=settings.get("default_voice_provider", "auto"),
+        voice_default_provider=_voice_default_selection(settings.get("default_voice_provider", "auto")),
         custom_script_providers=custom_script_providers,
         custom_voice_providers=custom_voice_providers,
     )
@@ -5051,15 +5098,20 @@ def _ad_video_generate_api():
     want_video = str(payload.get("make_video", "yes")).lower() not in ("no", "false", "0", "research")
     _load_script_api_env()
     admin_defaults = _load_admin_settings()
-    voice_provider = str(payload.get("voice_provider") or admin_defaults.get("default_voice_provider") or "auto").strip().lower()
+    # SINGLE_VOICE_SELECTOR_V1: one selector value carries both provider
+    # and Edge gender; old separate fields still resolve the same way.
+    _voice_resolved = _resolve_voice_selection(
+        payload.get("voice_provider") or admin_defaults.get("default_voice_provider") or "auto",
+        payload.get("edge_voice"),
+    )
+    if _voice_resolved is None:
+        return _ad_video_json({"error": "সঠিক Voice Provider নির্বাচন করুন।"}, 400)
+    voice_provider, edge_voice = _voice_resolved
     script_provider = str(payload.get("script_provider") or admin_defaults.get("default_script_provider") or "auto").strip().lower()
-    # VIDEO_SIZE_PRESETS_V1: per-video size + Edge voice choice from the main page.
+    # VIDEO_SIZE_PRESETS_V1: per-video size choice from the main page.
     video_size = str(payload.get("video_size") or "reels").strip().lower()
     if video_size not in VIDEO_SIZE_PRESETS:
         return _ad_video_json({"error": "সঠিক ভিডিও সাইজ নির্বাচন করুন (Reels / Feed / Website)।"}, 400)
-    edge_voice = str(payload.get("edge_voice") or "female").strip().lower()
-    if edge_voice not in EDGE_BANGLA_VOICES:
-        edge_voice = "female"
     # VARIATION_V1: per-render variation request (mode/seed/toggles).
     variation = _parse_variation_request(payload.get("variation"))
     edited_scenes = payload.get("edited_scenes")
@@ -5143,8 +5195,6 @@ def _ad_video_generate_api():
             _custom_api_by_provider(voice_provider, "voice")
         except Exception:
             return _ad_video_json({"error": "নির্বাচিত Custom Voice API পাওয়া যায়নি বা type ভুল।"}, 400)
-    elif voice_provider not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
-        return _ad_video_json({"error": "সঠিক Voice Provider নির্বাচন করুন।"}, 400)
     job_id = uuid.uuid4().hex
     now = time.time()
     with _AD_VIDEO_JOBS_LOCK:
@@ -6523,14 +6573,16 @@ def _admin_batch_page():
             abort(400)
         urls = [x.strip() for x in request.form.get("urls", "").splitlines() if x.strip()]
         script = "manual"
-        voice = request.form.get("voice_provider", "auto").strip().lower()
+        # SINGLE_VOICE_SELECTOR_V1: one selector value carries both
+        # provider and Edge gender; old separate fields still work.
+        voice, edge_voice = _resolve_voice_selection(
+            request.form.get("voice_provider", "auto"),
+            request.form.get("edge_voice"),
+        ) or ("auto", "female")
         # BATCH_GENERATE_DESIGN_V1: same size + voice choice as /admin/generate.
         video_size = str(request.form.get("video_size") or "reels").strip().lower()
         if video_size not in VIDEO_SIZE_PRESETS:
             video_size = "reels"
-        edge_voice = str(request.form.get("edge_voice") or "female").strip().lower()
-        if edge_voice not in EDGE_BANGLA_VOICES:
-            edge_voice = "female"
         # VARIATION_V1: one variation request for the whole batch; each job
         # gets its own seed (base + position) in _admin_batch_worker.
         _batch_variation = _parse_variation_request({
@@ -6573,8 +6625,6 @@ def _admin_batch_page():
             pass
         elif not urls or len(urls) > 10:
             message = "একবারে ১–১০টি product URL দিন।"
-        elif voice not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
-            message = "Voice provider সঠিক নয়।"
         else:
             specs=[]
             error=""

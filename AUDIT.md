@@ -1011,3 +1011,67 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   of the 8 slots, and make one video with a Gemini voice selected —
   the VM cannot reach Google's APIs (Edge TTS TLS is blocked from the
   VM; gTTS got 429), so no live Gemini call was made here.
+
+## §22 — Single voice selector (2026-12-01, user request)
+
+- **Ask:** donal (screenshot of the generate page) — remove the separate
+  "বাংলা ভয়েস — কেমন শোনাবে? (ফ্রি, Edge TTS)" dropdown and put those
+  voice options INSIDE the Voice Provider selector, so everything is
+  selectable from one place.
+- **What the code had:** two controls that had to agree — an `edge_voice`
+  dropdown (female/male, `bn-BD-NabanitaNeural` / `bn-BD-PradeepNeural`)
+  in the "ভিডিও সাইজ ও ভয়েস" box, and a separate `voice_provider`
+  select (auto / gemini 1–8 / elevenlabs / googlecloud / edge / vexyl /
+  custom) lower on the generate page — plus the same pair duplicated on
+  the batch page (edge_voice in the size box, voice_provider in a grid
+  at the bottom). The help text under the Edge dropdown pointed at the
+  other control ("ভিন্ন ভয়েস চাইলে Voice Provider থেকে …").
+- **Change (marker `SINGLE_VOICE_SELECTOR_V1`):** ONE "ভয়েস — কেমন
+  শোনাবে?" selector (`id="tts-provider"`, `name="voice_provider"`) in
+  the size box on both pages, grouped with `<optgroup>` labels:
+  Auto — `auto` (Gemini first, then free Edge, মেয়ে), `auto_male`
+  (Gemini first, then free Edge, ছেলে); ফ্রি Edge TTS — `edge_female`
+  (মেয়ে — নবনীতা, bn-BD), `edge_male` (ছেলে — প্রদীপ, bn-BD);
+  Gemini — `gemini` … `gemini8` (অ্যাকাউন্ট ১–৮, API key লাগবে);
+  অন্যান্য — `elevenlabs`, `googlecloud` (API key লাগবে); লোকাল —
+  `vexyl`; plus Custom Voice API options on the generate page. The
+  separate "বাংলা ভয়েস" dropdown + its stale help text are deleted
+  from both pages, the old standalone Voice Provider select is deleted
+  from the generate page, and the duplicate voice_provider select at
+  the bottom of the batch page is deleted (the hidden Script Provider
+  select stays). The two JS fetch bodies in `templates/index.html`
+  no longer send `edge_voice`. ElevenLabs IS included: it has a real
+  working backend path (`_tts_elevenlabs`, `_tts_eleven_voice`) — it
+  was never a dead option, only a second control away.
+- **Backend (`app.py`, `_resolve_voice_selection`):** the single value
+  is the one source of truth and resolves to `(provider, edge_voice)`:
+  `edge_female` → `("edge", "female")`, `edge_male` →
+  `("edge", "male")`, `auto_male` → `("auto", "male")`. Old values
+  still resolve the same way, so nothing breaks: `auto` + a submitted
+  `edge_voice=male` still gives the male Edge fallback, `gemini3` /
+  `elevenlabs` / `edge` / custom ids pass through, and an unknown value
+  returns None — the API answers 400 as before, the plain form and
+  batch fall back to Auto. The Gemini fallback chain itself is
+  untouched (explicit slot honoured, 429 → next slot, all 8 fail →
+  Edge, actual voice recorded on the result page). The stored settings
+  default (`default_voice_provider`, a legacy id) is mapped for
+  preselection by `_voice_default_selection` ("edge" → "edge_female",
+  the historic female default). The admin images page keeps its own
+  legacy voice_provider select — out of scope, still works.
+- **Verification (scratch copy in /tmp, mocked HTTP, dummy keys only):**
+  `py_compile` OK; `tests/smoke_test.py` PASS (marker
+  `SINGLE_VOICE_SELECTOR_V1` pinned, Jinja template compilation now
+  runs); new `tests/test_voice_selection.py` — 15 tests, all PASS:
+  resolver mapping (merged + legacy + old-style + unknown),
+  both pages return 200 with exactly one `name="voice_provider"`,
+  no `edge_voice` field, no old section, no stale help text, and all
+  7 key options present; mocked TTS proves `edge_male` speaks with
+  `bn-BD-PradeepNeural`, `edge_female` with `bn-BD-NabanitaNeural`,
+  `gemini3` sends slot 3's key; API old-style post still resolves
+  (`auto` + `male`), API merged `edge_male` resolves to
+  `("edge", "male")`, API unknown voice still 400; plain-form merged
+  value reaches `make_video`; batch merged `gemini3` queues with
+  `("gemini3", "female")`. `tests/test_gemini_selection.py` (13 tests)
+  and `tests/test_api_quotas.py` still PASS — 28 unittest tests total.
+- NOT live-verified (needs donal's PC): pick each voice from the single
+  selector and make one video — the VM cannot reach the TTS providers.

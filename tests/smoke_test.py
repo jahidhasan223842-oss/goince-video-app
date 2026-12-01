@@ -61,6 +61,7 @@ required_markers = [
     "VARIATION_V1", "VARIATION_END_CARD_V1", "VARIATION_XFADE_V1",
     "FRAME_FILL_LIGHT_BG_V1", "CAPTION_AUTOFIT_V1", "END_CARD_COD_V1",
     "PRICE_BADGE_ANCHOR_V1", "GEMINI_SELECTION_AUDIT_V1",
+    "SINGLE_VOICE_SELECTOR_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:
