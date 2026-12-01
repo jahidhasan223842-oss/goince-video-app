@@ -2772,7 +2772,11 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
                 f"{type(fallback_exc).__name__}: {fallback_exc}"
             ) from fallback_exc
 
-    # Bottom caption area: dark panel (nearly opaque with blur background, solid black otherwise).
+    # LIGHT_CAPTION_PANEL_V1: bottom caption area is a LIGHT panel (near-white,
+    # slightly translucent over a blurred background so it reads as frosted
+    # glass, solid otherwise) with dark navy text — the old solid-black panel
+    # is gone. The panel stays light in every variation palette; only the
+    # accent divider follows the palette.
     # VARIATION_V1: "card" style is a rounded inset card instead of a
     # full-width panel; the end card draws its own layout below.
     _divider_h = max(3, round(4 * H / 1280))
@@ -2786,7 +2790,7 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         _card_my = round(14 * H / 1280)
         od.rounded_rectangle(
             (_card_mx, _photo_bottom + _card_my, W - _card_mx, H - _card_my),
-            radius=max(10, round(18 * min(W, H) / 720.0)), fill=(0, 0, 0, 228),
+            radius=max(10, round(18 * min(W, H) / 720.0)), fill=(248, 250, 252, 242),
         )
         _bar_w = round(120 * W / 720)
         od.rounded_rectangle(
@@ -2798,7 +2802,7 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         _caption_x = _card_mx + round(28 * W / 720)
         _caption_w = W - 2 * _card_mx - round(56 * W / 720)
     else:
-        od.rectangle((0, _photo_bottom, W, H), fill=(0, 0, 0, 215 if _use_blur else 255))
+        od.rectangle((0, _photo_bottom, W, H), fill=(248, 250, 252, 232 if _use_blur else 255))
         # PRO_FRAME_ACCENT_V1: thin accent divider between the photo and the caption panel.
         od.rectangle((0, _photo_bottom, W, _photo_bottom + _divider_h), fill=accent + (255,))
     # PRO_FRAME_PRICE_BADGE_V1: on the PRICE scene show the real stored product
@@ -2846,12 +2850,12 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     if not end_card and _title and callable(_safe_text):
         _caption_y = _safe_text(
             od, _title, _caption_x, _caption_y, _title_font,
-            (250, 250, 252), _caption_w, max_lines=2, gap=4, align="center"
+            (26, 26, 46), _caption_w, max_lines=2, gap=4, align="center"
         ) + 10
     if not end_card and _caption and callable(_safe_text):
         _caption_y = _safe_text(
             od, _caption, _caption_x, _caption_y, _caption_font,
-            (255, 255, 255), _caption_w, max_lines=3, gap=5, align="center"
+            (55, 55, 75), _caption_w, max_lines=3, gap=5, align="center"
         ) + 8
     if end_card:
         # VARIATION_END_CARD_V1: clean CTA end card — product title in the
@@ -2912,12 +2916,12 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             if _caption_y <= _brand_bottom - _brand_font.size - round(4 * H / 1280):
                 od.text(
                     (W // 2, _brand_bottom), _host,
-                    font=_brand_font, fill=(170, 180, 195, 255), anchor='mb',
+                    font=_brand_font, fill=(100, 110, 130, 255), anchor='mb',
                 )
         else:
             od.text(
                 (W // 2, H - round(24 * H / 1280)), _host,
-                font=_brand_font, fill=(170, 180, 195, 255), anchor='mt',
+                font=_brand_font, fill=(100, 110, 130, 255), anchor='mt',
             )
 
     filepath = _Path(filepath)

@@ -837,3 +837,38 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
 - NOT live-verified (needs donal's PC): a real render with a real product
   photo + real Edge/Gemini voice, the Variation section in his browser, and
   a real re-post check on Facebook/Instagram.
+
+## §19 — Light caption panel (2026-12-01, user request)
+
+- **Why:** donal looked at a rendered Mini Bag Sealer frame and said he
+  does not like the black caption panel at the bottom
+  ("কালো প্যানেলটা পছন্দ না"). The panel is now light.
+- **Change (`LIGHT_CAPTION_PANEL_V1`, `_render_premium_commercial_layers`
+  in `app.py`):** both caption variants are now near-white
+  `#f8fafc` (panel: alpha 232 over blur / solid otherwise; rounded card:
+  alpha 242) with dark navy text — title `#1a1a2e`, caption `#37374b`,
+  brand line `#646e82`. The teal/gold accent divider still follows the
+  variation palette; the panel fill itself is a constant, so it stays
+  light in all 8 palettes. The gold price pill (gold fill, dark text)
+  is unchanged — it sits over the photo, not the panel, and stays
+  readable. Title (≤2 lines) + caption (≤3 lines), safe margins and the
+  PRICE-scene pill are unchanged; the panel/card variation choice is
+  unchanged — only colours changed. No change to narration, voice,
+  motion, sizes or photo treatment.
+- **Deliberately unchanged:** the CTA end card (scene 5) still uses its
+  dark palette-gradient background with white CTA text — it is a
+  full-screen gradient card, not the caption panel, and its accent-colour
+  title would lose contrast on a light background. If donal also wants
+  the end card light, that is a separate change (title colour would need
+  darkening per palette).
+- **Verification (scratch copy, mocked Bag Sealer photo + Bangla captions):**
+  `py_compile` OK; `tests/smoke_test.py` PASS (new
+  `LIGHT_CAPTION_PANEL_V1` marker pinned); `tests/test_api_quotas.py`
+  PASS. 20 frames rendered and visually inspected — all 4 sizes
+  (Reels 1080×1920, square 1080×1080, 4:5 864×1080, website 1280×720)
+  × both panel styles × scenes 0 and 3, plus 4 end cards: the panel
+  reads light and clean everywhere, title + Bangla caption + gold
+  ৳850 badge + goince.com brand line all readable, no overflow, no
+  black panel anywhere. Panel-area pixels sampled 232–240 (near-white)
+  on every flattened still. Logged-in GET `/admin/generate`,
+  `/admin/batch`, `/admin` → 200; anonymous → 302 login.
