@@ -606,3 +606,49 @@ test were missing.
 - NOT live-verified (needs donal's PC): a real Gemini TTS call with a real
   key from a second Google account, and a real multi-slot fallback when one
   account's daily quota is actually exhausted.
+
+## §16 — Voice fallback chain: Gemini 1–8 first, free Edge last (2026-12-01)
+
+### Required chain (donal's words)
+Gemini 1 fails → auto Gemini 2 → … → Gemini 8 → if all 8 fail → free
+voice (Edge TTS). Edge must never interrupt the Gemini chain.
+
+### What was wrong
+- Auto mode: the default `AD_TTS_ORDER` was
+  `edge,vexyl,gemini,gemini2,…,gemini8,googlecloud,elevenlabs` — the free
+  Edge voice was tried FIRST, so the 8 Gemini slots were only reached if
+  Edge failed.
+- Explicit choice: `_VoiceSession` built its fallback as
+  `["edge"] + GEMINI_VOICE_PROVIDERS + […]` — after gemini1 failed it
+  jumped to Edge BEFORE trying gemini2.
+
+### Fix (`GEMINI_CHAIN_FIRST_V1`)
+- `app.py` `_tts_order()`: default order is now
+  `gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,edge,vexyl,googlecloud,elevenlabs`.
+  Empty Gemini slots are still filtered out, so with NO Gemini key set the
+  order is `edge,vexyl` — unchanged behaviour. `AD_TTS_ORDER` can still
+  override the order (admin control centre); the settings default
+  (`_ADMIN_MODEL_FIELDS`, `AD_TTS_ORDER`) was updated to the same string.
+- `app.py` `_VoiceSession.__init__`: when the chosen provider is a Gemini
+  slot, the order is chosen slot → remaining Gemini slots in numeric order
+  1–8 → Edge → vexyl → googlecloud → elevenlabs. When the chosen provider
+  is Edge/vexyl/googlecloud/elevenlabs, behaviour is unchanged (chosen
+  first, then Edge, then the Gemini slots, then the rest).
+- Nothing else about voice changed: same providers, key storage, admin UI,
+  per-slot quota tracking. Only the ORDER changed. New marker pinned in
+  `tests/smoke_test.py`.
+
+### Verification (this VM, /tmp copy — repo untouched by tests)
+- `py_compile` OK; `tests/smoke_test.py` PASS; `tests/test_api_quotas.py` PASS.
+- Mocked `_tts_call` checks, all PASS: (a) auto + all 8 keys =
+  `gemini…gemini8,edge,vexyl`; (b) auto + no Gemini keys = `edge,vexyl`
+  (unchanged); (c) explicit gemini3 order =
+  `gemini3,gemini,gemini2,gemini4…gemini8,edge,vexyl,googlecloud,elevenlabs`
+  (Edge after gemini8); explicit edge keeps old order; (c3) explicit
+  gemini3 with slots 3,1,2,4,5 failing → gemini6, Edge never tried before
+  gemini8; (d) mocked 429 on slots 1–7 → audio from slot 8; (e) all 8
+  failing → falls back to Edge and renders; (f) earlier scenes are
+  re-rendered on provider switch (existing behaviour kept). No key value
+  appeared in test output.
+- NOT live-verified (needs donal's PC): a real multi-slot fallback when one
+  account's daily quota is actually exhausted.

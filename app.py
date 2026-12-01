@@ -318,7 +318,11 @@ GEMINI_VOICE_KEY_ENVS = tuple(_gemini_voice_key_env(n) for n in range(1, GEMINI_
 
 def _tts_order():
     _load_script_api_env()
-    raw = (os.getenv("AD_TTS_ORDER") or "edge,vexyl,gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,googlecloud,elevenlabs").lower()
+    # GEMINI_CHAIN_FIRST_V1: default order is the 8 Gemini slots first (1-8),
+    # then the free Edge voice, then vexyl/googlecloud/elevenlabs. Empty
+    # Gemini slots are filtered out below, so with no Gemini key set Edge is
+    # still first, exactly as before.
+    raw = (os.getenv("AD_TTS_ORDER") or "gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,edge,vexyl,googlecloud,elevenlabs").lower()
     order = []
     allowed = {"vexyl", "googlecloud", "elevenlabs", "edge"} | set(GEMINI_VOICE_PROVIDERS)
     for name in re.split(r"[,\s]+", raw):
@@ -787,11 +791,19 @@ class _VoiceSession:
             self.order = [choice]
         elif choice in ("vexyl", "googlecloud", "elevenlabs", "edge") or choice in GEMINI_VOICE_PROVIDERS:
             # VOICE_EXPLICIT_PROVIDER_FALLBACK_V1:
-            # Try the selected provider first, then the free Edge TTS, then the others.
-            # GEMINI_VOICE_SLOTS_V1: all 8 Gemini slots are tried in order 1-8.
-            fallback_order = (
-                ["edge"] + list(GEMINI_VOICE_PROVIDERS) + ["vexyl", "googlecloud", "elevenlabs"]
-            )
+            # Try the selected provider first, then the others.
+            # GEMINI_CHAIN_FIRST_V1: a Gemini choice runs the WHOLE Gemini
+            # chain (chosen slot, then the remaining slots 1-8) BEFORE the
+            # free Edge voice — Edge must not interrupt the chain.
+            if choice in GEMINI_VOICE_PROVIDERS:
+                fallback_order = (
+                    [p for p in GEMINI_VOICE_PROVIDERS if p != choice]
+                    + ["edge", "vexyl", "googlecloud", "elevenlabs"]
+                )
+            else:
+                fallback_order = (
+                    ["edge"] + list(GEMINI_VOICE_PROVIDERS) + ["vexyl", "googlecloud", "elevenlabs"]
+                )
             configured_order = _tts_order()
             self.order = list(dict.fromkeys(
                 [choice] + fallback_order + configured_order
@@ -5273,7 +5285,7 @@ _ADMIN_MODEL_FIELDS = {
     "SCRIPT_API_TIMEOUT": ("Script API Timeout (seconds)", "35"),
     "GEMINI_TTS_MAX_WAIT": ("Gemini TTS Max Wait (seconds)", "60"),
     "SCRIPT_API_ORDER": ("Auto Script Fallback Order", "gemini,groq,openrouter,cerebras"),
-    "AD_TTS_ORDER": ("Auto Voice Fallback Order", "edge,vexyl,gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,googlecloud,elevenlabs"),
+    "AD_TTS_ORDER": ("Auto Voice Fallback Order", "gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,edge,vexyl,googlecloud,elevenlabs"),
     "EDGE_TTS_VOICE_BN": ("Edge TTS Bangla Voice", "bn-BD-NabanitaNeural"),
     "VIDEO_ASPECT_RATIO": ("Video Aspect Ratio", "9:16"),
     "VIDEO_RESOLUTION": ("Video Resolution", "720"),
