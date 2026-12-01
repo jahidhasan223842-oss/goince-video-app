@@ -10,6 +10,29 @@ h1{margin:0 0 10px;font-size:clamp(28px,5vw,44px)}p{line-height:1.6;color:#c2d0e
 input[type=url]{width:100%;padding:15px;border-radius:12px;border:1px solid #49627f;background:#0b1423;color:white;font-size:16px}
 button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;background:#63e6d9;color:#07131c;font-weight:800;padding:13px 18px;font-size:16px;cursor:pointer;text-decoration:none}
 .secondary{background:#243852;color:#eaf4ff}.row{display:flex;gap:12px;flex-wrap:wrap}.scene{padding:14px;border:1px solid #30445f;border-radius:12px;margin:10px 0}.muted{font-size:13px;color:#a9bad1}.error{background:#5a2330;padding:12px;border-radius:10px;margin-bottom:12px}.productimg{max-width:180px;max-height:180px;object-fit:contain;border-radius:12px}.product-gallery{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.productthumb{width:76px;height:76px;object-fit:contain;background:#0b1423;border:1px solid #49627f;border-radius:10px;padding:4px}
+/* MOTION_PREVIEW_V1: live zoom/pan preview — CSS scale/translate that
+   mirrors what FFmpeg zoompan does to the still photo (zoom in/out, pan,
+   zoom+pan, or nothing for Static). Loops so the movement is visible. */
+.motion-preview{position:relative;height:110px;border-radius:8px;overflow:hidden;background:linear-gradient(135deg,#22375a,#0b1423);border:1px solid #36516f;margin:8px 0 4px}
+.motion-preview .mp-frame{position:absolute;inset:0;background-size:cover;background-position:center;display:flex;align-items:center;justify-content:center;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-direction:alternate}
+.motion-preview .mp-frame.has-photo .mp-ph{display:none}
+.motion-preview .mp-ph{color:#cfe0f5;font-size:12px;background:rgba(5,12,24,.55);padding:4px 8px;border-radius:6px}
+@keyframes mp-zoom-in{from{transform:scale(1)}to{transform:scale(1.18)}}
+@keyframes mp-zoom-in-fast{from{transform:scale(1)}to{transform:scale(1.3)}}
+@keyframes mp-zoom-in-slow{from{transform:scale(1)}to{transform:scale(1.08)}}
+@keyframes mp-zoom-out{from{transform:scale(1.18)}to{transform:scale(1)}}
+@keyframes mp-zoom-out-fast{from{transform:scale(1.3)}to{transform:scale(1)}}
+@keyframes mp-zoom-out-slow{from{transform:scale(1.08)}to{transform:scale(1)}}
+@keyframes mp-pan-left{from{transform:scale(1.18) translateX(7%)}to{transform:scale(1.18) translateX(-7%)}}
+@keyframes mp-pan-right{from{transform:scale(1.18) translateX(-7%)}to{transform:scale(1.18) translateX(7%)}}
+@keyframes mp-pan-up{from{transform:scale(1.18) translateY(7%)}to{transform:scale(1.18) translateY(-7%)}}
+@keyframes mp-pan-down{from{transform:scale(1.18) translateY(-7%)}to{transform:scale(1.18) translateY(7%)}}
+@keyframes mp-diag-ur{from{transform:scale(1.18) translate(-6%,6%)}to{transform:scale(1.18) translate(6%,-6%)}}
+@keyframes mp-diag-dl{from{transform:scale(1.18) translate(6%,-6%)}to{transform:scale(1.18) translate(-6%,6%)}}
+@keyframes mp-zin-pan-left{from{transform:scale(1.08) translateX(3%)}to{transform:scale(1.25) translateX(-3%)}}
+@keyframes mp-zin-pan-right{from{transform:scale(1.08) translateX(-3%)}to{transform:scale(1.25) translateX(3%)}}
+@keyframes mp-zout-pan{from{transform:scale(1.25) translateX(3%)}to{transform:scale(1.08) translateX(-3%)}}
+@keyframes mp-drift{from{transform:scale(1) translateY(0)}to{transform:scale(1.12) translateY(3%)}}
 </style></head>
 <body><main>
 <section class="hero"><div class="accent">LOCAL WEB APP · ALMALINUX</div><h1>AI Product Video Studio</h1>
@@ -54,16 +77,6 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
       <option value="gemini7" {% if voice_default_provider == "gemini7" %}selected{% endif %}>Gemini — অ্যাকাউন্ট ৭</option>
       <option value="gemini8" {% if voice_default_provider == "gemini8" %}selected{% endif %}>Gemini — অ্যাকাউন্ট ৮</option>
     </optgroup>
-    <optgroup label="অন্যান্য (API key লাগবে)">
-      <option value="elevenlabs" {% if voice_default_provider == "elevenlabs" %}selected{% endif %}>ElevenLabs</option>
-      <option value="googlecloud" {% if voice_default_provider == "googlecloud" %}selected{% endif %}>Google Cloud TTS</option>
-    </optgroup>
-    <optgroup label="লোকাল">
-      <option value="vexyl" {% if voice_default_provider == "vexyl" %}selected{% endif %}>Vexyl (local server)</option>
-    </optgroup>
-    {% for provider in custom_voice_providers %}
-    <option value="{{ provider.id }}" {% if voice_default_provider == provider.id %}selected{% endif %}>{{ provider.name }} (Custom Voice API)</option>
-    {% endfor %}
   </select>
   <small class="muted">নির্দিষ্ট ভয়েস ব্যর্থ হলে পরেরটি চেষ্টা করা হবে — Gemini অ্যাকাউন্ট ১–৮ ক্রমে, তারপর ফ্রি Edge।</small>
 </div>
@@ -105,23 +118,38 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     <h3 style="margin:0 0 6px">Scene Motion Direction</h3>
     <p style="margin:0 0 14px;color:#b7c7da">প্রথম চারটি Scene-এর জন্য আলাদা movement বেছে নিন — প্রতিটি preset স্থির ছবির জুম / প্যান বদলায় (ছবি নড়ে না, শুধু জুম ও প্যান হয়)।</p>
     <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px">
+      {# MOTION_EFFECTS_ALL_V1: every zoom/pan effect FFmpeg zoompan can do
+         on a still photo — honest labels only, no hand/rotation/orbit. #}
+      {% set motion_groups = [
+        ("জুম ইন", [("default","Gentle Zoom In"),("zoom_in_slow","Slow Zoom In"),("zoom_in_fast","Fast Zoom In"),("camera_push","Camera Push-in"),("hand_interaction","Slow Zoom In (Low)"),("sewing_demo","Zoom In + Drift")]),
+        ("জুম আউট", [("product_rotate","Zoom Out"),("zoom_out_slow","Slow Zoom Out"),("zoom_out_fast","Fast Zoom Out")]),
+        ("প্যান", [("pan_left","Pan Left"),("pan_right","Pan Right"),("pan_up","Pan Up"),("pan_down","Pan Down"),("orbit_360","Diagonal Pan"),("diag_up_right","Diagonal Pan (Up-Right)"),("diag_down_left","Diagonal Pan (Down-Left)")]),
+        ("জুম + প্যান", [("zoom_in_pan_left","Zoom In + Pan Left"),("zoom_in_pan_right","Zoom In + Pan Right"),("zoom_out_pan","Zoom Out + Pan")]),
+        ("স্থির", [("static","Static (No Motion)")])
+      ] %}
       {% for n in range(1, 5) %}
       <div style="flex:1 1 230px;min-width:0;padding:12px;border:1px solid #36516f;border-radius:10px">
         <strong>Scene {{n}} Motion</strong>
         <label for="motion-preset-{{n}}" style="display:block;margin-top:9px">Motion preset</label>
         <select id="motion-preset-{{n}}" name="motion-preset-{{n}}" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
-          <option value="default">Gentle Zoom In</option>
-          <option value="camera_push">Camera Push-in</option>
-          <option value="orbit_360">Diagonal Pan</option>
-          <option value="product_rotate">Zoom Out</option>
-          <option value="hand_interaction">Slow Zoom In (Low)</option>
-          <option value="sewing_demo">Zoom In + Drift</option>
+          {% for gname, gopts in motion_groups %}
+          <optgroup label="{{ gname }}">
+            {% for value, label in gopts %}
+            <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endfor %}
         </select>
+        <!-- MOTION_PREVIEW_V1: live zoom/pan preview of the selected preset -->
+        <div class="motion-preview" id="motion-preview-{{n}}" aria-label="Scene {{n}} motion preview">
+          <div class="mp-frame" id="motion-preview-frame-{{n}}"><span class="mp-ph">📦 নমুনা ফ্রেম</span></div>
+        </div>
+        <small style="color:#b7c7da">প্রিভিউ — ভিডিওতে এই movement-ই হবে (ছবি থাকলে প্রোডাক্ট ছবিসহ)।</small>
       </div>
       {% endfor %}
     </div>
     <button type="button" id="apply-motion-all" class="secondary">Scene 1-এর Motion সব Scene-এ প্রয়োগ করুন</button>
-    <small style="display:block;margin-top:8px;color:#b7c7da">Preset ভিডিওর জুম ও প্যান সরাসরি নিয়ন্ত্রণ করে।</small>
+    <small style="display:block;margin-top:8px;color:#b7c7da">Preset ভিডিওর জুম ও প্যান সরাসরি নিয়ন্ত্রণ করে। Variation Auto থাকলে ভিডিওতে মোশন আলাদা হতে পারে।</small>
   </div>
   <script>
   window.collectMotionScenes = function(){
@@ -141,7 +169,72 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
       [2,3,4].forEach(function(n){
         document.getElementById('motion-preset-'+n).value=preset;
       });
+      if(window.refreshMotionPreviews) window.refreshMotionPreviews();
     });
+  })();
+  </script>
+  <!-- MOTION_PREVIEW_V1: live zoom/pan preview of the selected preset.
+       CSS scale/translate mirrors the FFmpeg zoompan movement; the
+       product photo is used when one is loaded, otherwise a sample frame. -->
+  <script>
+  (function(){
+    var MOTION_PREVIEW_ANIM = {
+      'default':['mp-zoom-in','4s'],'camera_push':['mp-zoom-in-fast','3s'],
+      'orbit_360':['mp-diag-dl','4s'],'product_rotate':['mp-zoom-out','4s'],
+      'hand_interaction':['mp-zoom-in-slow','6s'],'sewing_demo':['mp-drift','4s'],
+      'zoom_in_slow':['mp-zoom-in-slow','6s'],'zoom_in_fast':['mp-zoom-in-fast','2.5s'],
+      'zoom_out_slow':['mp-zoom-out-slow','6s'],'zoom_out_fast':['mp-zoom-out-fast','2.5s'],
+      'pan_left':['mp-pan-left','4s'],'pan_right':['mp-pan-right','4s'],
+      'pan_up':['mp-pan-up','4s'],'pan_down':['mp-pan-down','4s'],
+      'diag_up_right':['mp-diag-ur','4s'],'diag_down_left':['mp-diag-dl','4s'],
+      'zoom_in_pan_left':['mp-zin-pan-left','4s'],'zoom_in_pan_right':['mp-zin-pan-right','4s'],
+      'zoom_out_pan':['mp-zout-pan','4s'],'static':['none','0s']
+    };
+    function motionPreviewPhoto(){
+      var gallery = document.querySelector('#async-result .async-product-images');
+      if(gallery){
+        var labels = gallery.querySelectorAll('label');
+        for(var i=0;i<labels.length;i++){
+          var radio = labels[i].querySelector('input[type="radio"]');
+          var img = labels[i].querySelector('img');
+          if(radio && radio.checked && img && img.src) return img.src;
+        }
+        var first = gallery.querySelector('img');
+        if(first && first.src) return first.src;
+      }
+      var main = document.querySelector('.productimg');
+      if(main && main.src) return main.src;
+      return '';
+    }
+    window.refreshMotionPreviews = function(){
+      var photo = motionPreviewPhoto();
+      [1,2,3,4].forEach(function(n){
+        var sel = document.getElementById('motion-preset-'+n);
+        var frame = document.getElementById('motion-preview-frame-'+n);
+        if(!sel || !frame) return;
+        var anim = MOTION_PREVIEW_ANIM[sel.value] || MOTION_PREVIEW_ANIM['default'];
+        frame.style.animationName = anim[0];
+        frame.style.animationDuration = anim[1];
+        if(photo){
+          frame.style.backgroundImage = 'url("' + photo.replace(/"/g,'') + '")';
+          frame.classList.add('has-photo');
+        }
+      });
+    };
+    [1,2,3,4].forEach(function(n){
+      var sel = document.getElementById('motion-preset-'+n);
+      if(sel) sel.addEventListener('change', window.refreshMotionPreviews);
+    });
+    var resultBox = document.getElementById('async-result');
+    if(resultBox && window.MutationObserver){
+      new MutationObserver(function(){ window.refreshMotionPreviews(); })
+        .observe(resultBox, {childList:true, subtree:true});
+    }
+    if(document.readyState === 'loading'){
+      document.addEventListener('DOMContentLoaded', window.refreshMotionPreviews);
+    } else {
+      window.refreshMotionPreviews();
+    }
   })();
   </script>
 

@@ -1075,3 +1075,92 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   and `tests/test_api_quotas.py` still PASS — 28 unittest tests total.
 - NOT live-verified (needs donal's PC): pick each voice from the single
   selector and make one video — the VM cannot reach the TTS providers.
+
+## §23 — All motion effects + live preview, sticky sidebar, removed voice providers (2026-12-01, user request)
+
+- **Ask (3 things, one screenshot of the admin Files page):** (1) "Scene
+  1–4 Motion Direction সুন্দর একটা effect দেয় না, যত effect আছে সব
+  effect এখানে add করো, and video তে দেওয়ার আগে আমি যেন সেই effect এর
+  preview দেখতে পারি" — the motion presets are not beautiful, add ALL
+  effects and let me preview an effect before it goes into the video.
+  (2) "scroll করলে এই menu টা সরে যায়। এমন করো যেন না সরে" — the
+  left sidebar scrolls away; make it stay. (3) "ElevenLabs, Google
+  Cloud, Vexyl, Custom এগুলো remove করে দাও" — remove those from the
+  voice selector.
+- **1. Motion — what the code had:** 6 presets (`default`,
+  `camera_push`, `orbit_360`, `product_rotate`, `hand_interaction`,
+  `sewing_demo`) in `_KEN_BURNS_PRESETS`, one per-scene select on the
+  generate page (`motion-preset-1..4`) and the batch page
+  (`motion_preset_1..4`), validated against the same 6-value allow-list
+  in the plain form, the API route and the batch route. All 6 are only
+  zoom/pan of the still photo (honest labels since §18).
+- **1. Motion — change (marker `MOTION_EFFECTS_ALL_V1`):** 20 presets
+  now, all wired to real FFmpeg zoompan expressions in
+  `_ken_burns_exprs` (a new `"hold"` zoom mode keeps the zoom constant
+  so pure pans have room to move; `static` holds zoom 1.0 with no
+  drift at all). Kept the 6 old ones unchanged; added Slow/Fast Zoom
+  In, Slow/Fast Zoom Out, Pan Left/Right/Up/Down, Diagonal Pan
+  (Up-Right) + (Down-Left), Zoom In + Pan Left/Right, Zoom Out + Pan,
+  Static (No Motion). Labels stay honest — zoom/pan only, no hand, no
+  rotation, no orbit, no sewing. Pan directions describe what the
+  viewer sees (the picture moves left/right/up/down; the crop window
+  moves the opposite way inside the photo). The three allow-lists are
+  now `set(_KEN_BURNS_PRESETS)` so they cannot drift from the table
+  again. Variation auto-pick draws from all 20. NiftyVid (off by
+  default) falls back to its `default` prompt for the new presets.
+- **1. Motion — preview (marker `MOTION_PREVIEW_V1`):** each scene
+  card now has a live preview box under its select. CSS keyframes
+  (`mp-zoom-in`, `mp-zoom-in-fast/slow`, `mp-zoom-out` (+ fast/slow),
+  `mp-pan-left/right/up/down`, `mp-diag-ur/dl`, `mp-zin-pan-left/right`,
+  `mp-zout-pan`, `mp-drift`) animate a frame with the same
+  scale/translate the FFmpeg zoompan will apply — slow presets animate
+  slowly (6s), fast ones quickly (2.5s), Static does not move. On the
+  generate page the preview uses the loaded product photo when one is
+  available (selected gallery image, else the main product image;
+  a `MutationObserver` refreshes it when research results render),
+  otherwise a sample frame; the batch page previews on a sample frame
+  (no product photo exists before queueing). A help line says the
+  preview shows the selected preset's movement, and that Variation
+  Auto may change the motion in the actual video.
+- **2. Sidebar (marker `SIDEBAR_STICKY_V1`, `templates/admin_base.html`):**
+  `.sidebar` is now `position:sticky; top:0; align-self:start;
+  height:100vh; overflow-y:auto` — it stays visible while the main
+  content scrolls, and scrolls internally if the menu is taller than
+  the viewport. Shared layout, so it applies to every admin page. The
+  mobile rule (≤760px, horizontal nav bar) resets it to static so the
+  small-screen layout is unchanged.
+- **3. Voice providers removed (marker `VOICE_PROVIDERS_REMOVED_V1`):**
+  ElevenLabs, Google Cloud TTS, Vexyl and the Custom Voice API options
+  are gone from the single "ভয়েস — কেমন শোনাবে?" selector on both
+  pages. What remains: Auto (female/male Edge fallback), free Edge
+  নবনীতা/প্রদীপ, Gemini অ্যাকাউন্ট ১–৮. Backend: `_resolve_voice_selection`
+  now maps `elevenlabs` / `googlecloud` / `vexyl` / `custom_voice_*`
+  to `("auto", edge_voice)` — old saved defaults and API callers keep
+  working and never crash or 500; `_voice_default_selection` maps a
+  stored removed-provider default to `auto` for preselection. The
+  underlying TTS functions were NOT deleted. Admin → API Management
+  key slots are untouched. Note: Admin → Images (`/admin/images/use`)
+  still has its own legacy voice select including those providers
+  (out of scope, still works — it validates against its own list, not
+  the resolver). The JS display-label map in `index.html` (names of
+  voices that already spoke in a finished job) is also untouched.
+- **Verification (scratch copy under ~/workspace, mocked HTTP, dummy
+  keys only):** `py_compile` OK; `tests/smoke_test.py` PASS (markers
+  `MOTION_EFFECTS_ALL_V1`, `VOICE_PROVIDERS_REMOVED_V1` pinned); new
+  `tests/test_motion_effects.py` — 10 tests, all PASS: all 20 presets
+  resolve to distinct zoompan triples, static is frozen (z=1.000, no
+  `on` in x/y), pan presets hold zoom 1.150, API + batch accept the
+  new presets (no reset to default), both pages list all 20 presets
+  with 4 preview boxes and no removed voice options, sidebar sticky
+  CSS present in rendered admin HTML, and real FFmpeg zoompan clips
+  for `static` / `zoom_in_fast` / `pan_left` render 30 frames each
+  with different last frames (pan moves across its clip, static
+  frames are byte-identical). `tests/test_voice_selection.py` (15),
+  `tests/test_gemini_selection.py` (13) and `tests/test_api_quotas.py`
+  still PASS — 38 unittest tests total. `test_voice_selection.py`
+  expectations were updated for the removal (removed providers now
+  resolve to Auto; selector must not offer them).
+- NOT live-verified (needs donal's PC / a real browser — the VM has no
+  live browser): seeing the preview animate on the generate page with
+  a real product photo, scrolling an admin page to watch the sidebar
+  stay put, and picking a motion preset + making a real video.

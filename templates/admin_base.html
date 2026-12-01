@@ -7,7 +7,10 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif}
 a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
 .shell{min-height:100vh;display:grid;grid-template-columns:240px minmax(0,1fr)}
-.sidebar{background:var(--side);border-right:1px solid var(--line);padding:20px 12px}
+/* SIDEBAR_STICKY_V1: the menu stays visible while the page scrolls —
+   sticky at the top of the viewport, with its own scroll when the menu
+   is taller than the screen. Desktop only; the mobile rule below resets it. */
+.sidebar{background:var(--side);border-right:1px solid var(--line);padding:20px 12px;position:sticky;top:0;align-self:start;height:100vh;overflow-y:auto}
 .brand{padding:8px 10px 22px;font-weight:800;font-size:18px;line-height:1.25}
 .brand small{display:block;color:var(--muted);font-size:12px;font-weight:400;margin-top:5px}
 .navlabel{padding:15px 11px 6px;color:#8193ad;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
@@ -43,7 +46,7 @@ hr{border:0;border-top:1px solid var(--line);margin:20px 0}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;background:var(--inner);padding:12px;border-radius:8px}
 footer{color:#8193ad;font-size:12px;margin-top:28px}
-@media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar{border-right:0;border-bottom:1px solid var(--line);padding:12px}.brand{padding:5px 8px 12px}nav{display:flex;overflow-x:auto;gap:5px;padding-bottom:4px}nav a{white-space:nowrap;padding:8px 10px;font-size:13px}.navlabel{display:none}.main{padding:18px 12px 40px}h1{font-size:22px}}
+@media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar{border-right:0;border-bottom:1px solid var(--line);padding:12px;position:static;height:auto;overflow:visible}.brand{padding:5px 8px 12px}nav{display:flex;overflow-x:auto;gap:5px;padding-bottom:4px}nav a{white-space:nowrap;padding:8px 10px;font-size:13px}.navlabel{display:none}.main{padding:18px 12px 40px}h1{font-size:22px}}
 </style></head><body>
 <div class="shell">
 <aside class="sidebar">

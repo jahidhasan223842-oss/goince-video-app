@@ -93,9 +93,11 @@ class VoiceSelectionTests(unittest.TestCase):
         resolve = self.app._resolve_voice_selection
         self.assertEqual(resolve("gemini3"), ("gemini3", "female"))
         self.assertEqual(resolve("gemini8"), ("gemini8", "female"))
-        self.assertEqual(resolve("elevenlabs"), ("elevenlabs", "female"))
-        self.assertEqual(resolve("googlecloud"), ("googlecloud", "female"))
-        self.assertEqual(resolve("vexyl"), ("vexyl", "female"))
+        # VOICE_PROVIDERS_REMOVED_V1: removed providers fall back to Auto
+        # (old saved defaults / API callers keep working, never crash).
+        self.assertEqual(resolve("elevenlabs"), ("auto", "female"))
+        self.assertEqual(resolve("googlecloud"), ("auto", "female"))
+        self.assertEqual(resolve("vexyl"), ("auto", "female"))
         self.assertEqual(resolve("edge"), ("edge", "female"))
 
     def test_resolver_old_style_edge_voice_kept(self):
@@ -112,16 +114,22 @@ class VoiceSelectionTests(unittest.TestCase):
         # Empty means "not provided" -> Auto, like every call site's default.
         self.assertEqual(self.app._resolve_voice_selection(""),
                          ("auto", "female"))
+        # VOICE_PROVIDERS_REMOVED_V1: custom voice ids fall back to Auto.
         self.assertEqual(
             self.app._resolve_voice_selection("custom_voice_x"),
-            ("custom_voice_x", "female"))
+            ("auto", "female"))
 
     def test_default_selection_mapping(self):
         mapping = self.app._voice_default_selection
         self.assertEqual(mapping("edge"), "edge_female")
         self.assertEqual(mapping("auto"), "auto")
         self.assertEqual(mapping("gemini3"), "gemini3")
-        self.assertEqual(mapping("elevenlabs"), "elevenlabs")
+        # VOICE_PROVIDERS_REMOVED_V1: stored removed-provider defaults
+        # preselect Auto in the selector.
+        self.assertEqual(mapping("elevenlabs"), "auto")
+        self.assertEqual(mapping("googlecloud"), "auto")
+        self.assertEqual(mapping("vexyl"), "auto")
+        self.assertEqual(mapping("custom_voice_x"), "auto")
         self.assertEqual(mapping("bogus"), "auto")
 
     # -- 2. pages: exactly one selector, old section gone ----------------
@@ -139,9 +147,16 @@ class VoiceSelectionTests(unittest.TestCase):
         self.assertNotIn("Voice Provider থেকে Gemini", html,
                          f"{path} must not have the stale help text")
         for value in ("auto", "auto_male", "edge_female", "edge_male",
-                      "gemini", "gemini8", "elevenlabs"):
+                      "gemini", "gemini8"):
             self.assertIn(f'value="{value}"', html,
                           f"{path} selector is missing option {value}")
+        # VOICE_PROVIDERS_REMOVED_V1: the removed providers must not be
+        # offered in the selector at all.
+        for value in ("elevenlabs", "googlecloud", "vexyl"):
+            self.assertNotIn(f'value="{value}"', html,
+                             f"{path} selector must not offer {value}")
+        self.assertNotIn("Custom Voice API", html,
+                         f"{path} selector must not offer Custom voices")
 
     def test_generate_page_single_selector(self):
         self._assert_single_selector_page("/admin/generate")

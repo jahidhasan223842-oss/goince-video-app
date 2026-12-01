@@ -3650,6 +3650,14 @@ _VOICE_SELECTION_MERGED = {
 }
 
 
+# VOICE_PROVIDERS_REMOVED_V1: ElevenLabs, Google Cloud, Vexyl and Custom
+# voice APIs were removed from the voice selector. The TTS functions
+# stay in the code, but a stored default / API value naming one of them
+# now resolves to Auto instead of using a removed provider — old callers
+# keep working, nothing crashes, nothing returns 500.
+_REMOVED_VOICE_PROVIDERS = ("elevenlabs", "googlecloud", "vexyl")
+
+
 def _resolve_voice_selection(voice_provider=None, edge_voice=None):
     """Map one voice-selector value to (provider, edge_voice).
 
@@ -3665,10 +3673,9 @@ def _resolve_voice_selection(voice_provider=None, edge_voice=None):
     ev = clean(edge_voice or "female").lower()
     if ev not in EDGE_BANGLA_VOICES:
         ev = "female"
-    if value.startswith("custom_voice_") or value in (
-        ("auto", "vexyl", "googlecloud", "elevenlabs", "edge")
-        + GEMINI_VOICE_PROVIDERS
-    ):
+    if value.startswith("custom_voice_") or value in _REMOVED_VOICE_PROVIDERS:
+        return ("auto", ev)
+    if value in (("auto", "edge") + GEMINI_VOICE_PROVIDERS):
         return (value, ev)
     return None
 
@@ -3682,8 +3689,12 @@ def _voice_default_selection(provider):
     value = clean(provider or "auto").lower()
     if value == "edge":
         return "edge_female"
-    if value in _VOICE_SELECTION_MERGED or value.startswith("custom_voice_") or value in (
-        ("auto", "vexyl", "googlecloud", "elevenlabs") + GEMINI_VOICE_PROVIDERS
+    if value.startswith("custom_voice_") or value in _REMOVED_VOICE_PROVIDERS:
+        # VOICE_PROVIDERS_REMOVED_V1: a stored default naming a removed
+        # provider preselects Auto in the selector.
+        return "auto"
+    if value in _VOICE_SELECTION_MERGED or value in (
+        ("auto",) + GEMINI_VOICE_PROVIDERS
     ):
         return value
     return "auto"
@@ -3746,6 +3757,11 @@ VARIATION_PALETTES = [
 VARIATION_MOTION_PRESETS = (
     "default", "camera_push", "orbit_360",
     "product_rotate", "hand_interaction", "sewing_demo",
+    "zoom_in_slow", "zoom_in_fast", "zoom_out_slow", "zoom_out_fast",
+    "pan_left", "pan_right", "pan_up", "pan_down",
+    "diag_up_right", "diag_down_left",
+    "zoom_in_pan_left", "zoom_in_pan_right", "zoom_out_pan",
+    "static",
 )
 VARIATION_TRANSITIONS = ("crossfade", "dip", "cut")
 VARIATION_PANELS = ("panel", "card")
@@ -3755,16 +3771,33 @@ VARIATION_BACKGROUNDS = ("blur", "gradient")
 VARIATION_GEMINI_VOICES = ("Kore", "Puck", "Fenrir", "Aoede")
 # MOTION_LABELS_HONEST_V1: these labels describe only what the preset does
 # (zoom/pan of the still photo) — no hand, no rotation, no orbit, no sewing.
+# MOTION_EFFECTS_ALL_V1: every effect below is still only zoom/pan of the
+# still photo; the labels say exactly that (zoom in/out, pan, zoom+pan,
+# static) and nothing else.
 VARIATION_MOTION_LABELS = {
     "default": "Gentle Zoom In", "camera_push": "Camera Push-in",
     "orbit_360": "Diagonal Pan", "product_rotate": "Zoom Out",
     "hand_interaction": "Slow Zoom In (Low)", "sewing_demo": "Zoom In + Drift",
+    "zoom_in_slow": "Slow Zoom In", "zoom_in_fast": "Fast Zoom In",
+    "zoom_out_slow": "Slow Zoom Out", "zoom_out_fast": "Fast Zoom Out",
+    "pan_left": "Pan Left", "pan_right": "Pan Right",
+    "pan_up": "Pan Up", "pan_down": "Pan Down",
+    "diag_up_right": "Diagonal Pan (Up-Right)",
+    "diag_down_left": "Diagonal Pan (Down-Left)",
+    "zoom_in_pan_left": "Zoom In + Pan Left",
+    "zoom_in_pan_right": "Zoom In + Pan Right",
+    "zoom_out_pan": "Zoom Out + Pan",
+    "static": "Static (No Motion)",
 }
 
-# MOTION_PRESET_TO_KEN_BURNS_V1 data table: z is ("in"|"out", rate, cap);
-# x/y are (anchor, drift) with drift*on/frame_count. _ken_burns_exprs builds
-# the exact zoompan strings the old literal table produced when
-# zoom_jitter=1.0 and pan_jitter=0.0.
+# MOTION_PRESET_TO_KEN_BURNS_V1 data table: z is ("in"|"out"|"hold", rate, cap);
+# x/y are (anchor, drift) with drift*on/frame_count. "hold" keeps the zoom
+# constant (cap) so a pure pan has room to move; "static" holds zoom 1.0
+# with no drift at all. _ken_burns_exprs builds the exact zoompan strings
+# the old literal table produced when zoom_jitter=1.0 and pan_jitter=0.0.
+# Pan directions describe what the viewer sees: the picture moves left
+# (pan_left), right, up, down, or diagonally — the crop window moves the
+# opposite way inside the still photo.
 _KEN_BURNS_PRESETS = {
     "default": {"z": ("in", 0.00070, 1.075), "x": (0.20, 0.50), "y": (0.65, -0.30)},
     "camera_push": {"z": ("in", 0.00120, 1.140), "x": (0.50, 0.0), "y": (0.50, 0.0)},
@@ -3772,6 +3805,20 @@ _KEN_BURNS_PRESETS = {
     "product_rotate": {"z": ("out", 0.00070, 1.075), "x": (0.50, 0.0), "y": (0.35, 0.30)},
     "hand_interaction": {"z": ("in", 0.00055, 1.060), "x": (0.35, 0.30), "y": (0.62, 0.0)},
     "sewing_demo": {"z": ("in", 0.00070, 1.075), "x": (0.50, 0.0), "y": (0.30, 0.35)},
+    "zoom_in_slow": {"z": ("in", 0.00035, 1.040), "x": (0.50, 0.0), "y": (0.50, 0.0)},
+    "zoom_in_fast": {"z": ("in", 0.00200, 1.250), "x": (0.50, 0.0), "y": (0.50, 0.0)},
+    "zoom_out_slow": {"z": ("out", 0.00040, 1.060), "x": (0.50, 0.0), "y": (0.50, 0.0)},
+    "zoom_out_fast": {"z": ("out", 0.00160, 1.200), "x": (0.50, 0.0), "y": (0.50, 0.0)},
+    "pan_left": {"z": ("hold", 0, 1.150), "x": (0.05, 0.90), "y": (0.50, 0.0)},
+    "pan_right": {"z": ("hold", 0, 1.150), "x": (0.95, -0.90), "y": (0.50, 0.0)},
+    "pan_up": {"z": ("hold", 0, 1.150), "x": (0.50, 0.0), "y": (0.05, 0.90)},
+    "pan_down": {"z": ("hold", 0, 1.150), "x": (0.50, 0.0), "y": (0.95, -0.90)},
+    "diag_up_right": {"z": ("hold", 0, 1.150), "x": (0.95, -0.90), "y": (0.05, 0.90)},
+    "diag_down_left": {"z": ("hold", 0, 1.150), "x": (0.05, 0.90), "y": (0.95, -0.90)},
+    "zoom_in_pan_left": {"z": ("in", 0.00120, 1.200), "x": (0.25, 0.50), "y": (0.50, 0.0)},
+    "zoom_in_pan_right": {"z": ("in", 0.00120, 1.200), "x": (0.75, -0.50), "y": (0.50, 0.0)},
+    "zoom_out_pan": {"z": ("out", 0.00080, 1.150), "x": (0.30, 0.40), "y": (0.50, 0.0)},
+    "static": {"z": ("hold", 0, 1.000), "x": (0.50, 0.0), "y": (0.50, 0.0)},
 }
 
 
@@ -3787,7 +3834,10 @@ def _ken_burns_exprs(preset, frame_count, zoom_jitter=1.0, pan_jitter=0.0):
         spec = _KEN_BURNS_PRESETS["default"]
     mode, rate, cap = spec["z"]
     rate = max(0.00005, rate * float(zoom_jitter or 1.0))
-    if mode == "out":
+    if mode == "hold":
+        # Constant zoom (pure pan, or static at 1.0) — no "on" in the expr.
+        z_expr = f"{cap:.3f}"
+    elif mode == "out":
         z_expr = f"max({cap:.3f}-on*{rate:.5f},1.0)"
     else:
         z_expr = f"min(1+on*{rate:.5f},{cap:.3f})"
@@ -4749,10 +4799,8 @@ def admin_generate():
                 ) or ("auto", "female")
                 _form_voice_provider, _form_edge_voice = _resolved_voice
                 _form_motion = []
-                _allowed_presets = {
-                    "default", "camera_push", "orbit_360",
-                    "product_rotate", "hand_interaction", "sewing_demo",
-                }
+                # MOTION_EFFECTS_ALL_V1: every preset in the table is valid.
+                _allowed_presets = set(_KEN_BURNS_PRESETS)
                 for _motion_n in range(1, 5):
                     _preset = clean(
                         request.form.get(f"motion-preset-{_motion_n}") or "default"
@@ -5120,10 +5168,8 @@ def _ad_video_generate_api():
     except (ValueError, TypeError): selected_image_index = 0
 
     # SCENE_MOTION_PROMPTS_V1: four bounded scene-specific motion settings.
-    allowed_motion_presets = {
-        "default", "camera_push", "orbit_360",
-        "product_rotate", "hand_interaction", "sewing_demo",
-    }
+    # MOTION_EFFECTS_ALL_V1: every preset in the table is valid.
+    allowed_motion_presets = set(_KEN_BURNS_PRESETS)
     raw_motion_scenes = payload.get("motion_scenes")
     motion_scenes = []
     for motion_index in range(4):
@@ -6600,10 +6646,8 @@ def _admin_batch_page():
         visual_directions = {"global": "", "scenes": []}
 
         # Four scene-specific motion instructions, shared by every product in this batch.
-        allowed_motion_presets = {
-            "default", "camera_push", "orbit_360",
-            "product_rotate", "hand_interaction", "sewing_demo"
-        }
+        # MOTION_EFFECTS_ALL_V1: every preset in the table is valid.
+        allowed_motion_presets = set(_KEN_BURNS_PRESETS)
         motion_scenes = []
         for motion_index in range(1, 5):
             preset = str(request.form.get(f"motion_preset_{motion_index}") or "default").strip().lower()
