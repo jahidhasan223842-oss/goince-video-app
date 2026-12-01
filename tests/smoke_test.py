@@ -33,6 +33,7 @@ required_templates = {
     "admin_voice.html", "admin_api_test.html", "admin_usage.html", "admin_jobs.html",
     "admin_video_settings.html", "admin_library.html", "admin_images.html", "admin_batch.html",
     "admin_backup.html", "admin_security.html", "admin_login.html", "index.html",
+    "admin_social.html", "admin_social_post.html",
 }
 missing_templates = sorted(name for name in required_templates if not (TEMPLATES / name).is_file())
 if missing_templates:
@@ -62,7 +63,8 @@ required_markers = [
     "FRAME_FILL_LIGHT_BG_V1", "CAPTION_AUTOFIT_V1", "END_CARD_COD_V1",
     "PRICE_BADGE_ANCHOR_V1", "GEMINI_SELECTION_AUDIT_V1",
     "SINGLE_VOICE_SELECTOR_V1", "MOTION_EFFECTS_ALL_V1",
-    "VOICE_PROVIDERS_REMOVED_V1",
+    "VOICE_PROVIDERS_REMOVED_V1", "MOTION_OFF_V1", "MOTION_PRESET_FIX_V1",
+    "SOCIAL_MEDIA_POSTING_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:

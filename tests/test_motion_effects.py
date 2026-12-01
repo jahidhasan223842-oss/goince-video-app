@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 from unittest import mock
 
@@ -107,6 +108,44 @@ class MotionEffectsTests(unittest.TestCase):
         self.assertEqual(z, "1.000", "static must hold zoom at 1.0")
         self.assertNotIn("on", x, "static x must be constant")
         self.assertNotIn("on", y, "static y must be constant")
+
+    # -- 1b. MOTION_OFF_V1: explicit Off is a frozen frame, never random --
+    def test_off_preset_is_frozen_and_not_randomly_picked(self):
+        self.assertIn("off", self.app._KEN_BURNS_PRESETS,
+                      "off must be a real preset in the table")
+        self.assertIn("off", self.app.VARIATION_MOTION_LABELS,
+                      "off must have an honest label")
+        self.assertNotIn("off", self.app.VARIATION_MOTION_PRESETS,
+                         "Variation auto-pick must never randomly choose Off")
+        self.assertEqual(self.app._ken_burns_exprs("off", 120),
+                         self.app._ken_burns_exprs("static", 120),
+                         "off must render exactly like static (frozen)")
+
+    def test_off_accepted_by_api_and_batch(self):
+        # The route allow-lists are set(_KEN_BURNS_PRESETS): "off" must
+        # pass through, not be reset to "default".
+        self._login()
+        captured = {}
+
+        def fake_worker(*args, **kwargs):
+            captured["args"] = args
+            captured["kwargs"] = kwargs
+
+        with mock.patch.object(self.app, "_check_public_url", return_value=None), \
+                mock.patch.object(self.app, "_ad_video_worker", side_effect=fake_worker):
+            resp = self.client.post("/api/ad-generate", json={
+                "url": "https://example.com/product", "make_video": "yes",
+                "voice_provider": "auto",
+                "edited_scenes": self._api_scenes(),
+                "motion_scenes": [
+                    {"preset": "off"}, {"preset": "pan_left"},
+                    {"preset": "off"}, {"preset": "static"},
+                ],
+            })
+        self.assertEqual(resp.status_code, 202)
+        got = [m["preset"] for m in captured["args"][8]]
+        self.assertEqual(got, ["off", "pan_left", "off", "static"],
+                         "off must survive the API allow-list")
 
     def test_pan_presets_hold_constant_zoom(self):
         for preset in ("pan_left", "pan_right", "pan_up", "pan_down",
@@ -213,6 +252,20 @@ class MotionEffectsTests(unittest.TestCase):
     def test_batch_page_motion_and_voices(self):
         self._assert_motion_page("/admin/batch", "refreshBatchMotionPreviews")
 
+    # -- 3b. MOTION_OFF_V1: Off is the first, discoverable choice --------
+    def test_off_is_first_option_on_both_pages(self):
+        self._login()
+        for path in ("/admin/generate", "/admin/batch"):
+            page = self.client.get(path)
+            self.assertEqual(page.status_code, 200, f"GET {path} should be 200")
+            html = page.get_data(as_text=True)
+            self.assertIn('value="off"', html, f"{path} must offer Off")
+            self.assertLess(html.index('value="off"'),
+                            html.index('value="default"'),
+                            f"{path} must list Off before any motion preset")
+            self.assertIn("মোশন বন্ধ (Off)", html,
+                          f"{path} must label Off clearly")
+
     # -- 4. sidebar stays visible while the page scrolls -----------------
     def test_sidebar_is_sticky(self):
         self._login()
@@ -283,6 +336,108 @@ class MotionEffectsTests(unittest.TestCase):
             self.assertEqual(
                 len({self._digest(f) for f in static_frames}), 1,
                 "static must produce identical frames")
+
+
+    # -- 6. MOTION_OFF_V1 + MOTION_PRESET_FIX_V1: a real render ----------
+    # Off + Variation Auto on must produce a frozen Scene 1, while the
+    # same Variation plan with an explicit "default" pick must move.
+    # (Before MOTION_PRESET_FIX_V1, every non-original preset was silently
+    # reset to "default" when Variation was off, so explicit picks were
+    # ignored entirely.)
+    @staticmethod
+    def _silent_wav(path, seconds=4.0):
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(22050)
+            w.writeframes(b"\x00\x00" * int(22050 * seconds))
+
+    class _FakeVoiceSession:
+        provider = "edge"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def speak(self, text, path):
+            MotionEffectsTests._silent_wav(path, seconds=4.0)
+
+    def _extract_frame(self, mp4, t, out):
+        cmd = ["ffmpeg", "-y", "-v", "error", "-ss", str(t), "-i", str(mp4),
+               "-frames:v", "1", str(out)]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0,
+                         f"frame extract failed at {t}s: {result.stderr}")
+        return out
+
+    @staticmethod
+    def _mean_abs_diff(path_a, path_b):
+        # Mean per-pixel brightness difference (0-255). A frozen photo
+        # scores ~0; a zooming/panning photo scores ~10 on this pattern.
+        from PIL import Image, ImageChops, ImageStat
+        a = Image.open(path_a).convert("RGB")
+        b = Image.open(path_b).convert("RGB")
+        return sum(ImageStat.Stat(
+            ImageChops.difference(a, b).convert("L")).mean)
+
+    def test_off_honoured_under_variation_auto(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not installed")
+        # Pick a seed whose Variation plan moves Scene 1 hard (not static).
+        strong = {"pan_left", "pan_right", "pan_up", "pan_down",
+                  "zoom_in_fast", "zoom_out_fast"}
+        seed = None
+        plan = None
+        for candidate in (11, 23, 42, 7, 99, 1234):
+            candidate_plan = self.app._resolve_variation(
+                {"mode": "auto", "seed": candidate})
+            if candidate_plan["motions"][0] in strong:
+                seed, plan = candidate, candidate_plan
+                break
+        self.assertIsNotNone(seed, "need a seed with a moving Scene 1")
+        scenes = [("HOOK", "হুক কথা"), ("CTA", "অর্ডার করুন")]
+        product = {"title": "Test Product", "price": "৳850",
+                   "url": "https://example.com/p", "images": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            image = tmp / "pattern.png"
+            self._test_pattern(image)
+            out_dir = tmp / "out"
+            out_dir.mkdir()
+            env = {"VIDEO_ASPECT_RATIO": "1:1", "VIDEO_RESOLUTION": "540",
+                   "VIDEO_FPS": "24"}
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(self.app, "OUT", out_dir), \
+                    mock.patch.object(self.app, "_download_ad_product_images",
+                                      return_value=[str(image)]), \
+                    mock.patch.object(self.app, "_VoiceSession",
+                                      self._FakeVoiceSession):
+                off_mp4 = out_dir / self.app.make_video(
+                    product, scenes, voice_provider="auto",
+                    motion_scenes=[{"preset": "off"}] * 4,
+                    variation={"mode": "auto", "seed": seed})
+                on_mp4 = out_dir / self.app.make_video(
+                    product, scenes, voice_provider="auto",
+                    motion_scenes=[{"preset": "default"}] * 4,
+                    variation={"mode": "auto", "seed": seed})
+            self.assertTrue(Path(off_mp4).is_file(), "off render must exist")
+            self.assertTrue(Path(on_mp4).is_file(), "control render must exist")
+            times = (0.3, 0.7, 1.1, 1.5)
+            # NOTE: frames are never byte-identical even for a frozen photo —
+            # a shine band sweeps across every clip. So "frozen" is measured,
+            # not assumed: the photo must barely change (mean abs diff < 1)
+            # while the moving control changes ~100x more.
+            off_frames = [self._extract_frame(off_mp4, t, tmp / f"off_{t}.png")
+                          for t in times]
+            off_change = self._mean_abs_diff(off_frames[0], off_frames[-1])
+            self.assertLess(off_change, 1.0,
+                            "Off + Variation Auto: the photo must stay frozen "
+                            f"(first-vs-last mean diff {off_change:.2f})")
+            on_frames = [self._extract_frame(on_mp4, t, tmp / f"on_{t}.png")
+                         for t in times]
+            on_change = self._mean_abs_diff(on_frames[0], on_frames[-1])
+            self.assertGreater(on_change, 5.0,
+                               "same Variation plan with a moving pick must "
+                               f"change the photo (mean diff {on_change:.2f})")
 
 
 if __name__ == "__main__":

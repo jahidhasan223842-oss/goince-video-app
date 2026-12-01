@@ -1,0 +1,88 @@
+{% extends "admin_base.html" %}
+{% block title %}সোশ্যাল মিডিয়া{% endblock %}
+{% block heading %}সোশ্যাল মিডিয়া যোগ করুন{% endblock %}
+{% block subtitle %}ভিডিও পোস্ট করার আগে আপনার Page / চ্যানেল / অ্যাকাউন্ট এখানে যুক্ত করুন — প্রতিটি প্ল্যাটফর্মে আপনার নিজের developer app লাগবে{% endblock %}
+{% block content %}
+{% if message %}<div class="card">{{ message }}</div>{% endif %}
+<p><a class="btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a></p>
+<p class="muted">Token ও Client Secret শুধু এই সার্ভারের <code>.social_accounts.json</code> ফাইলে থাকে (chmod 600, repo-তে যায় না)। এখানে কখনো পুরো token দেখানো হয় না — শুধু শেষ ৪ অক্ষর।</p>
+{% for p in platforms %}
+<div class="card">
+<h2>{{ p.label }}</h2>
+{% if p.accounts %}
+<p><span class="status">● Connected ({{ p.accounts|length }}টি)</span></p>
+<table><thead><tr><th>অ্যাকাউন্ট</th><th>Token</th><th></th></tr></thead><tbody>
+{% for a in p.accounts %}
+<tr><td>{{ a.label }}{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার Connect করুন</span>{% endif %}</td><td>{{ a.masked_token }}</td>
+<td><form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="secondary">Test</button></form>
+<form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="danger">Remove</button></form></td></tr>
+{% endfor %}
+</tbody></table>
+{% else %}
+<p class="muted">এখনো যুক্ত হয়নি।</p>
+{% endif %}
+{% if p.kind == 'oauth' %}
+<details class="section" style="margin:10px 0"><summary><span class="num">?</span> সেটআপ গাইড — সংক্ষেপে</summary><div class="content">
+{% if p.key == 'facebook' %}
+<p>১. <b>Meta for Developers</b> (developers.facebook.com) → My Apps → Create App → “Other” → Business।<br>
+২. App-এ <b>Facebook Login</b> ও <b>Pages API</b> যোগ করুন; Permissions: <code>pages_show_list, pages_manage_posts, pages_read_engagement</code>।<br>
+৩. App Settings → Basic থেকে <b>App ID</b> (Client ID) ও <b>App Secret</b> নিচে বসান।<br>
+৪. Facebook Login → Settings → Valid OAuth Redirect URIs-তে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
+৫. Connect চাপুন → Facebook-এ লগইন করে Page বাছুন। সব Page-ই যুক্ত হবে; যেটা লাগবে না সেটা Remove করুন। ভিডিও সীমা: একবারে ১ GB পর্যন্ত (এর বেশি হলে resumable upload লাগে — এখনো নেই)।</p>
+{% elif p.key == 'instagram' %}
+<p>১. Facebook Page-এর সঙ্গে আপনার <b>Instagram Business/Creator অ্যাকাউন্ট</b> যুক্ত করুন (Page Settings → Linked accounts → Instagram)। ব্যক্তিগত (Personal) অ্যাকাউন্টে API দিয়ে পোস্ট হয় না।<br>
+২. Facebook-এর মতোই একই <b>Meta app</b> ব্যবহার করুন — আলাদা app লাগে না। Meta app-এ Permissions: <code>instagram_basic, instagram_content_publish</code>।<br>
+৩. নিচে Client ID/Secret না থাকলে Facebook-এর ঘরে বসানো মানই ব্যবহার হবে। Redirect URI:<br><code>{{ p.redirect_uri }}</code><br>
+৪. Connect চাপুন → Page বাছুন → সেই Page-এর সঙ্গে যুক্ত Instagram অ্যাকাউন্ট যুক্ত হবে। Reels চায়: খাড়া 9:16, ৩ সেকেন্ড–১৫ মিনিট, ৩০০ MB পর্যন্ত। ভিডিও ফাইল সরাসরি আপলোড হয় — public URL লাগে না।</p>
+{% elif p.key == 'tiktok' %}
+<p>১. <b>TikTok for Developers</b> (developers.tiktok.com) → Manage apps → Create app।<br>
+২. App-এ <b>Content Posting API</b> যোগ করুন এবং <b>Direct Post</b> চালু করুন; Scopes: <code>user.info.basic, video.upload, video.publish</code>।<br>
+৩. Redirect URI হিসেবে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
+৪. নিচে Client Key (Client ID) ও Client Secret বসিয়ে Connect চাপুন।<br>
+⚠️ TikTok app + scope-গুলোর <b>অনুমোদন (approval)</b> লাগে — অনুমোদন না পেলে পোস্ট শুধু private (নিজে দেখতে পারবেন) হবে।</p>
+{% elif p.key == 'youtube' %}
+<p>১. <b>Google Cloud Console</b> (console.cloud.google.com) → নতুন Project → <b>YouTube Data API v3</b> Enable করুন।<br>
+২. APIs &amp; Services → OAuth consent screen → External → App-এর নাম/ইমেইল দিন; Scope: <code>youtube.upload</code>। Consent screen <b>Production</b>-এ রাখুন — Testing-এ থাকলে token ৭ দিনে মরে যায়।<br>
+৩. Credentials → Create Credentials → OAuth client ID → <b>Web application</b> → Authorized redirect URI-তে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
+৪. নিচে Client ID/Secret বসিয়ে Connect চাপুন → আপনার channel বাছুন। খাড়া ৯:১৬ ও ৬০ সেকেন্ডের কম হলে Shorts হিসেবে যাবে।</p>
+{% endif %}
+</div></details>
+<form method="post" action="/admin/social">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="save_client">
+<input type="hidden" name="platform" value="{{ p.key }}">
+<label>Client ID {% if p.key == 'tiktok' %}(Client Key){% endif %} {% if p.client_configured %}— বসানো আছে ({{ p.masked_client_id }}){% endif %}</label>
+<input type="text" name="client_id" placeholder="Client ID লিখুন (খালি রাখলে আগেরটাই থাকবে না — নতুন করে দিতে হবে)" autocomplete="off">
+<label>Client Secret</label>
+<input type="password" name="client_secret" placeholder="Client Secret লিখুন" autocomplete="off">
+<div class="actions"><button type="submit">Save Client ID / Secret</button></div>
+</form>
+<div class="actions" style="margin-top:8px">
+{% if p.client_configured %}<a class="btn" href="/admin/social/connect/{{ p.key }}">🔗 Connect {{ p.label }}</a>{% endif %}
+<form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_client"><input type="hidden" name="platform" value="{{ p.key }}"><button type="submit" class="danger secondary">Client মুছুন</button></form></div>
+{% elif p.key == 'telegram' %}
+<details class="section" style="margin:10px 0"><summary><span class="num">?</span> সেটআপ গাইড — সংক্ষেপে</summary><div class="content">
+<p>১. Telegram-এ <b>@BotFather</b>-কে খুলে <code>/newbot</code> পাঠান → নাম দিন → BotFather যে token দেয় সেটা নিচে বসান।<br>
+২. আপনার channel/group খুলে bot-টিকে <b>Admin</b> বানান (নইলে bot পোস্ট করতে পারবে না)।<br>
+৩. Channel-এর username নিচে বসান (যেমন <code>@goince</code>) অথবা chat ID। কোনো OAuth/App Review লাগে না — এটাই সবচেয়ে সহজ পথ।</p>
+</div></details>
+<form method="post" action="/admin/social">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="save_telegram">
+<label>Bot token (BotFather থেকে)</label>
+<input type="password" name="bot_token" placeholder="123456:ABC-DEF..." autocomplete="off">
+<label>Channel / Group (@username বা chat ID)</label>
+<input type="text" name="chat_id" placeholder="@goince">
+<div class="actions"><button type="submit">Telegram যুক্ত করুন</button></div>
+</form>
+{% endif %}
+</div>
+{% endfor %}
+<div class="card">
+<h2>ম্যানুয়াল — অ্যাপ থেকে পোস্ট করতে হবে</h2>
+<p class="muted">নিচেরগুলোতে ভিডিও পোস্ট করার কোনো public API নেই, তাই এই পোর্টাল থেকে সরাসরি পোস্ট করা যায় না — ভিডিও ডাউনলোড করে সংশ্লিষ্ট অ্যাপ থেকে পোস্ট করুন।</p>
+<ul>
+{% for key, line in manual_only.items() %}<li>{{ line }}</li>{% endfor %}
+</ul>
+</div>
+{% endblock %}

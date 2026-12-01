@@ -11,6 +11,7 @@ __pycache__/
 .env.*
 !.env.example
 .api_keys.json
+.social_accounts.json
 .api_quotas.json
 .api_usage.json
 .video_jobs.json

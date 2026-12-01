@@ -1,0 +1,50 @@
+{% extends "admin_base.html" %}
+{% block title %}ভিডিও পোস্ট করুন{% endblock %}
+{% block heading %}ভিডিও পোস্ট করুন{% endblock %}
+{% block subtitle %}তৈরি ভিডিও বাছুন, caption ঠিক করুন, যেসব অ্যাকাউন্টে পোস্ট করতে চান সেগুলো টিক দিন{% endblock %}
+{% block content %}
+{% if message %}<div class="card">{{ message }}</div>{% endif %}
+{% if results %}
+<div class="card"><h2>ফলাফল</h2>
+<table><thead><tr><th>প্ল্যাটফর্ম</th><th>অ্যাকাউন্ট</th><th>ফলাফল</th></tr></thead><tbody>
+{% for r in results %}
+<tr><td>{{ r.platform }}</td><td>{{ r.label }}</td>
+<td>{% if r.ok %}✅ পোস্ট হয়েছে{% if r.url %} — <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্টটি দেখুন</a>{% else %} (লিংক দেয়নি provider){% endif %}{% else %}❌ হয়নি — {{ r.error }}{% endif %}</td></tr>
+{% endfor %}
+</tbody></table>
+<p class="muted">ব্যর্থ হলে উপরের আসল error-টি দেখে ঠিক করুন (যেমন token-এর মেয়াদ শেষ হলে <a href="/admin/social">সোশ্যাল মিডিয়া</a> পেজ থেকে আবার Connect করুন)।</p>
+</div>
+{% endif %}
+<div class="card">
+<form method="post" action="/admin/social/post">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label>ভিডিও</label>
+<select name="video">
+<option value="">— ভিডিও বাছুন —</option>
+{% for v in videos %}
+<option value="{{ v.name }}" {% if v.name == selected_video %}selected{% endif %}>{{ v.name }} ({{ v.size_mb }} MB{% if v.title %} — {{ v.title }}{% endif %})</option>
+{% endfor %}
+</select>
+{% if not videos %}<p class="muted">এখনো কোনো তৈরি ভিডিও নেই — আগে <a href="/admin/generate">ভিডিও বানান</a>।</p>{% endif %}
+{% if video_info %}
+<p class="muted">ভিডিওর তথ্য:
+{% if video_info.width and video_info.height %}{{ video_info.width }}×{{ video_info.height }} ({{ "%.2f"|format(video_info.width / video_info.height) }}:1){% else %}সাইজ জানা যায়নি{% endif %}
+{% if video_info.duration_known and video_info.duration %} · {{ "%.0f"|format(video_info.duration) }} সেকেন্ড{% endif %}</p>
+{% endif %}
+{% for w in warnings %}<p style="color:#efbf8c">⚠️ {{ w }}</p>{% endfor %}
+<label>Caption (আপনার নিজের লেখা — এখানে কোনো ছাড়/অফার লেখা নেই, থাকলেও আপনি নিজে লিখুন)</label>
+<textarea name="caption" rows="5" style="width:100%;padding:10px;border:1px solid #354b69;border-radius:8px;background:var(--inner);color:var(--text);font:inherit" placeholder="Caption লিখুন…">{{ caption }}</textarea>
+<p class="muted">Instagram caption সর্বোচ্চ ২২০০ অক্ষর, Telegram ১০২৪ অক্ষর।</p>
+<label>কোথায় পোস্ট করবেন</label>
+{% if accounts %}
+{% for a in accounts %}
+<label style="font-weight:400"><input type="checkbox" name="accounts" value="{{ a.id }}" style="width:auto"> {{ a.label }} ({{ a.platform }}){% if a.expired %} — <span style="color:#efbf8c">মেয়াদ শেষ, আগে Reconnect করুন</span>{% endif %}</label>
+{% endfor %}
+{% else %}
+<p class="muted">কোনো অ্যাকাউন্ট যুক্ত নেই — আগে <a href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a>।</p>
+{% endif %}
+<div class="actions"><button type="submit">📣 পোস্ট করুন</button>
+<a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a></div>
+</form>
+</div>
+{% endblock %}

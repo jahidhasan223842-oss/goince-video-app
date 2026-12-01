@@ -1164,3 +1164,166 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   live browser): seeing the preview animate on the generate page with
   a real product photo, scrolling an admin page to watch the sidebar
   stay put, and picking a motion preset + making a real video.
+
+## §24 — Motion Off switch + explicit-preset fix (2026-12-01, user request)
+
+- **Ask:** "মোশন ইফেক্ট না দিতে চাইলে off করার option টা দিও।" — if I
+  don't want a motion effect, give me an option to turn it off.
+- **What the code had (a real bug, found while building this):** the
+  per-scene preset was read from the form, then immediately reset with
+  `if scene_preset not in motion_preset_prompts: scene_preset =
+  "default"` — but that prompt table only knows the 6 ORIGINAL presets
+  (default, camera_push, orbit_360, product_rotate, hand_interaction,
+  sewing_demo), and it exists only to make the NiftyVid prompt lookup
+  safe. So whenever Variation was off, EVERY other preset — pan_left,
+  zoom_in_fast, static, all 14 presets added in §23 — was silently
+  reset to "default" and the user's per-scene pick was ignored. The
+  §23 tests never caught it because they tested the route allow-list
+  and `_ken_burns_exprs` directly, never the render path. This is
+  almost certainly why the user felt the Motion Direction "does not
+  give a nice effect": his picks were not being applied at all unless
+  Variation Auto happened to pick them.
+- **Fix (marker `MOTION_PRESET_FIX_V1`):** the NiftyVid prompt now uses
+  a separate key (`_niftyvid_preset`, default when the preset is not in
+  the prompt table) and `scene_preset` is left untouched for FFmpeg.
+- **Off switch (marker `MOTION_OFF_V1`):** a new preset `"off"` —
+  first option in every motion selector (generate + batch, scenes 1–4),
+  group "বন্ধ", label "মোশন বন্ধ (Off)" — renders the same frozen
+  frame as `static` but is a distinct value so the render path can
+  honour it: when a scene is Off, Variation Auto never overrides it,
+  no zoom/pan jitter is applied, and NiftyVid never generates motion
+  for it. `"off"` is deliberately NOT in `VARIATION_MOTION_PRESETS`,
+  so auto-pick can never randomly choose "no motion". The preview
+  boxes show no animation for Off. Help text on both pages now says
+  Off stays still even with Variation Auto. The old `static` preset
+  still exists and works as before (Variation Auto may still override
+  a `static` pick — Off is the guaranteed switch).
+- **Verification (scratch copy in /tmp, mocked TTS + mocked product
+  image, real FFmpeg):** `py_compile` OK; `tests/smoke_test.py` PASS
+  (markers pinned); `tests/test_motion_effects.py` now 14 tests, all
+  PASS — new: off is frozen and never randomly picked, off is the
+  first option on both pages, off survives the API allow-list, and a
+  REAL render test: `make_video` with all scenes Off + Variation Auto
+  (seed 23, whose plan moves Scene 1 with zoom_out_fast) produces a
+  Scene 1 whose photo barely changes (first-vs-last mean abs diff
+  0.11), while the same plan with a "default" pick changes it ~100x
+  more (17.33). Note: frames are never byte-identical even when frozen
+  — a shine band sweeps across every clip — so "frozen" is measured
+  with a mean-abs-diff threshold (Off < 1.0, moving > 5.0), not a hash
+  comparison. Full suite: 42 tests (motion 14, voice 15, Gemini 13,
+  quotas) PASS.
+- NOT live-verified (needs donal's PC): picking "মোশন বন্ধ (Off)" for
+  a scene and making a real video after `git pull` + restart.
+
+## §25 — Social Media posting module (2026-12-01, user request)
+
+- **Ask (Bangla):** "ভিডিও make করলাম, তা তো upload করা দরকার। এই
+  portal থেকে FB page, Instagram, TikTok, YouTube, আরো যা যা
+  বাংলাদেশে ভালো চলে সেই social media-তে যেন post করতে পারি। 2টা
+  option থাকবে — একটা social media add করার option, আরেকটা video
+  post করার জন্য।"
+- **What was built (marker `SOCIAL_MEDIA_POSTING_V1`):** two admin
+  pages in the shared sticky sidebar layout, sidebar entry
+  "📣 সোশ্যাল মিডিয়া" after Jobs & Logs.
+  - GET/POST `/admin/social` ("সোশ্যাল মিডিয়া যোগ করুন"): one card
+    per platform with connected accounts (masked tokens), Connect
+    button, per-platform Test / Remove, and a short plain-Bangla
+    setup guide per platform including the exact redirect URI to
+    register. OAuth client ID/Secret are entered by the user in the
+    UI and stored server-side only.
+  - GET/POST `/admin/social/post` ("ভিডিও পোস্ট করুন"): pick a
+    finished video (`OUT/product_ad_*.mp4` + done jobs), pick one or
+    more connected accounts (checkboxes), edit the caption (prefilled
+    from the job's product title + CTA scene text — the user's own
+    words only, never an invented discount/offer/urgency), post, and
+    see per-platform results with the returned post URL on success or
+    the EXACT provider error on failure. Accepts `?job_id=` /
+    `?video=`; Jobs & Logs rows got a "📣 Post" link for done jobs
+    (one-line change in `_admin_control_data`: jobs now carry the
+    finished video filename). Fit warnings on the post page when the
+    video is not 9:16 / is <3s / >60s (not a Short) / >15 min /
+    >300 MB / >1 GB (ffprobe-measured; unknown size/duration shows
+    no warning rather than an invented one).
+  - OAuth: GET `/admin/social/connect/<platform>` (state in session,
+    verified on return) and GET `/admin/social/callback/<platform>`
+    (code exchange). Facebook: short token → long-lived exchange →
+    `/me/accounts`, every Page saved as its own account. Instagram:
+    same Meta app/client (falls back to the Facebook client) → per
+    Page `instagram_business_account` saved. TikTok: token exchange
+    → user info. YouTube: token exchange → `channels.list(mine=true)`.
+    Telegram: no OAuth — BotFather bot token + channel/chat ID, saved
+    only after a live `getMe` check.
+- **Platforms (endpoint shapes checked against the providers' own
+  docs, 2026-12-01):** Facebook Page — multipart `POST
+  graph-video.facebook.com/v21.0/{page-id}/videos` (`source`, title,
+  description), ≤1 GB (resumable upload for larger files NOT built —
+  returns a clear error instead). Instagram Reels — resumable flow
+  verified from Meta's docs via multiple sources: `POST
+  /{ig-user-id}/media` (`media_type=REELS`, `upload_type=resumable`)
+  → raw bytes PUT to the returned `rupload.facebook.com` URI
+  (`offset: 0`, `file_size`) → poll `status_code` until FINISHED →
+  `media_publish` → permalink; needs a Business/Creator account
+  linked to a Facebook Page, no public video URL needed. TikTok —
+  Content Posting API: `POST /v2/post/publish/video/init/`
+  (`FILE_UPLOAD`, 10 MB chunks) + chunked PUT with `Content-Range`
+  + `POST /v2/post/publish/status/fetch/` polling; guide notes the
+  TikTok app + scopes need TikTok approval (unaudited posts stay
+  private). YouTube — Data API v3 resumable `videos.insert`
+  (init → session URI → PUT `Content-Range`), refresh-token storage,
+  consent screen must be Production (Testing tokens die in 7 days);
+  9:16 + ≤60s becomes a Short automatically. Telegram — Bot API
+  `sendVideo` (bot token + channel, bot must be channel admin).
+  Manual-only, listed honestly with one line each: WhatsApp, Likee,
+  SnackVideo, IMO (no public posting API — download the video and
+  post from the app).
+- **Auth + storage (security):** tokens + client secrets live ONLY in
+  new file `.social_accounts.json` (chmod 600, added to .gitignore,
+  same format family as `.api_keys.json`; backup via the existing
+  `_admin_backup_local`). Never in the repo, never hardcoded, never
+  logged (all stored tokens are stripped by `_social_clean_log`
+  before any error/log string is shown), never shown in full
+  (masked "••••••" + last 4, like the Gemini keys). Existing secret
+  files were not opened, copied or touched. Token refresh where the
+  API supports it (YouTube + TikTok refresh tokens); Facebook/
+  Instagram Page tokens come from the long-lived user token; expired
+  token with no refresh path → clear "মেয়াদ শেষ — আবার Connect
+  করুন" error, never a crash. Per-account Test button does a
+  read-only check per platform.
+- **Scope kept:** posting module only. Motion, voice, narration,
+  frames, caption panel, Gemini keys, admin auth untouched; NiftyVid
+  still OFF. No credentials invented, no key from GitHub, no fake
+  platform. Caption limits enforced where documented (Instagram
+  2200, Telegram 1024 chars).
+- **Verification (scratch copy in /tmp, mocked HTTP, dummy tokens
+  only):** `py_compile` OK; `tests/smoke_test.py` PASS (new marker
+  `SOCIAL_MEDIA_POSTING_V1` pinned; new templates
+  `admin_social.html`, `admin_social_post.html` required); new
+  `tests/test_social_media.py` — 18 tests, all PASS: sidebar entry,
+  both pages 200 logged-in / redirect to `/admin/login` anonymous,
+  CSRF required, client save masks + chmod 600, Telegram save after
+  mocked `getMe`, Facebook callback saves 2 Pages, Instagram
+  callback saves the linked IG account, TikTok + YouTube callbacks
+  save accounts, state-mismatch callback rejected, per-platform
+  publish call shapes (FB graph-video multipart `source`; IG
+  container → rupload PUT → poll → publish → permalink; TikTok init
+  + 1 chunk PUT + status → share URL; YouTube resumable init → PUT
+  → watch URL; Telegram sendVideo → t.me link), exact provider error
+  shown (`Invalid OAuth access token. (code 190)`), expired token →
+  reconnect error without crash, YouTube refresh mints a new token
+  and the post then succeeds (new token saved), Jobs page Post link
+  + caption prefilled from the job's CTA scene. Full suite in the
+  same scratch copy: 60 unittest tests (social 18, Gemini 13, voice
+  15, quotas, motion 14) PASS.
+- NOT live-verified (the VM has no real accounts/keys — NO live post
+  was made, and none is claimed): donal must on his PC, after
+  `git pull` + restart — (1) create his own Meta app / TikTok
+  developer app / Google Cloud OAuth client and register the exact
+  redirect URI shown on the connect page
+  (`http://127.0.0.1:8787/admin/social/callback/<platform>`); (2)
+  Connect each platform and press Test; (3) make one real video and
+  post it to each platform, checking the returned post URL opens.
+  Flagged as most likely to need a fix after that live check: the
+  Instagram rupload host/headers and the Facebook `graph-video`
+  host (some 2026 docs say Meta now routes video uploads through
+  `graph.facebook.com` too), and TikTok's approval/private-post
+  behaviour for an unaudited app.
