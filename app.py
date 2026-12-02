@@ -6381,6 +6381,38 @@ _SOCIAL_MANUAL_ONLY = {
 }
 
 
+# SOCIAL_REMOVE_SAFETY_V1: Remove asks first, and a removed account can
+# always be re-added — the flash after a removal carries a button that
+# jumps straight to that platform's connect form. Remove deletes ONLY
+# the account row (its token); the saved Client ID/Secret survives, so
+# re-adding needs just the token step (Facebook) or Connect again.
+_SOCIAL_READD_HINT = {
+    "facebook": "আবার যুক্ত করতে নিচের 'Token দিয়ে যুক্ত করুন'-এ নতুন token বসাতে হবে।",
+    "instagram": "আবার যুক্ত করতে আবার Connect করতে হবে।",
+    "tiktok": "আবার যুক্ত করতে আবার Connect করতে হবে।",
+    "youtube": "আবার যুক্ত করতে আবার Connect করতে হবে।",
+    "telegram": "আবার যুক্ত করতে bot token ও channel আবার বসাতে হবে।",
+}
+
+
+def _social_readd_anchor(platform):
+    """Anchor of the form that re-adds this platform (token paste for
+    Facebook, the platform's own card — client form + Connect — else)."""
+    return "fb-token-paste" if platform == "facebook" else "platform-" + str(platform)
+
+
+def _social_date_text(ts):
+    """Epoch -> 'YYYY-MM-DD' in server local time, or '' if unknown.
+    Never invents a date: unknown/zero/negative stays empty."""
+    try:
+        ts = float(ts)
+    except (TypeError, ValueError):
+        return ""
+    if ts <= 0:
+        return ""
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
 def _social_mask(value):
     value = str(value or "").strip()
     if not value:
@@ -6468,19 +6500,35 @@ def _social_account(account_id):
 
 
 def _social_public_accounts(platform=None):
-    """Accounts safe to render: tokens masked, expiry flagged."""
+    """Accounts safe to render: tokens masked, expiry flagged, and —
+    only when the data exists — when it was added and the token expiry.
+    No date is ever invented: accounts saved before added_at existed
+    simply show nothing there."""
     out = []
     for acct in _social_accounts(platform):
         expires_at = acct.get("expires_at")
         expired = bool(expires_at) and float(expires_at) <= time.time()
+        platform_key = str(acct.get("platform") or "")
+        extra = acct.get("extra") if isinstance(acct.get("extra"), dict) else {}
+        # How it was connected: token paste always stamps auth_method;
+        # the only other way an account gets saved is the OAuth callback.
+        if extra.get("auth_method") == "token":
+            auth_label = "Token দিয়ে যুক্ত"
+        elif platform_key == "telegram":
+            auth_label = "Bot token দিয়ে যুক্ত"
+        else:
+            auth_label = "Connect (OAuth) দিয়ে যুক্ত"
         out.append({
             "id": str(acct.get("id") or ""),
-            "platform": str(acct.get("platform") or ""),
+            "platform": platform_key,
             "label": str(acct.get("label") or acct.get("remote_id") or "Account"),
             "remote_id": str(acct.get("remote_id") or ""),
             "masked_token": _social_mask(acct.get("access_token") or acct.get("bot_token") or ""),
             "expired": expired,
-            "extra": acct.get("extra") if isinstance(acct.get("extra"), dict) else {},
+            "auth_label": auth_label,
+            "added_text": _social_date_text(acct.get("added_at")),
+            "expires_text": _social_date_text(expires_at) if not expired else "",
+            "extra": extra,
         })
     return out
 
@@ -6839,9 +6887,17 @@ def _social_access_token(acct, data):
 
 
 def _social_save_accounts(data, new_accounts):
-    """Add accounts, replacing any with the same id. Returns count added."""
+    """Add accounts, replacing any with the same id. Returns count added.
+    A first-time account is stamped with added_at (server local time);
+    re-saving an existing account keeps its original added_at — the
+    stamp is never overwritten or invented."""
     existing = {str(a.get("id")): a for a in data.get("accounts", []) if isinstance(a, dict)}
     for acct in new_accounts:
+        old = existing.get(str(acct["id"]))
+        if isinstance(old, dict) and old.get("added_at"):
+            acct["added_at"] = old["added_at"]
+        else:
+            acct.setdefault("added_at", time.time())
         existing[str(acct["id"])] = acct
     data["accounts"] = list(existing.values())
     _social_save(data)
@@ -7484,6 +7540,9 @@ def _admin_social_page():
         return denied
     message = session.pop("_admin_flash_message", "")
     data = _social_load()
+    # SOCIAL_REMOVE_SAFETY_V1: after a removal, this carries the platform
+    # whose connect form the flash's "আবার যুক্ত করুন" button jumps to.
+    readd = None
     # FACEBOOK_TOKEN_PASTE_V1: pages staged for picking after a pasted
     # user token was validated (rendered inside the Facebook card).
     fb_paste_pages = None
@@ -7526,21 +7585,56 @@ def _admin_social_page():
                         "extra": {"chat_id": chat_id}}])
                     message = "Telegram সংযোগ হয়েছে (" + test_msg + ")। Bot-কে channel-এ Admin বানাতে ভুলবেন না।"
         elif action == "remove_account":
+            # SOCIAL_REMOVE_SAFETY_V1: Remove deletes ONLY this account
+            # row (its token). The saved Client ID/Secret is untouched,
+            # so re-adding needs just the token step / Connect again —
+            # the flash below says exactly that, with a button to the
+            # form. Verified 2026-12-02 against _social_load/_social_save.
             account_id = request.form.get("account_id", "").strip()
+            removed = _social_account(account_id)
             before = len(data.get("accounts", []))
             data["accounts"] = [a for a in data.get("accounts", [])
                                 if isinstance(a, dict) and str(a.get("id") or "") != account_id]
             if len(data["accounts"]) == before:
-                message = "অ্যাকাউন্ট পাওয়া যায়নি।"
+                message = "অ্যাকাউন্ট পাওয়া যায়নি।"
             else:
                 _social_save(data)
-                message = "অ্যাকাউন্ট মুছে ফেলা হয়েছে। আবার Connect করলে নতুন করে যোগ হবে।"
+                platform = str(removed.get("platform") or "") if removed else ""
+                label = str(removed.get("label") or removed.get("remote_id") or account_id) if removed else account_id
+                clients = data.get("clients", {}) if isinstance(data.get("clients"), dict) else {}
+                saved_client = clients.get(platform, {}) if platform else {}
+                client_saved = bool(str(saved_client.get("client_id") or "").strip()
+                                    and str(saved_client.get("client_secret") or "").strip())
+                if platform == "facebook":
+                    if client_saved:
+                        message = (f"“{label}” মুছে ফেলা হয়েছে। Client ID/Secret বসানোই আছে — "
+                                   "নিচে 'Token দিয়ে যুক্ত করুন'-এ নতুন token বসালেই আবার যুক্ত হবে।")
+                    else:
+                        message = (f"“{label}” মুছে ফেলা হয়েছে। "
+                                   "আবার যুক্ত করতে নিচে 'Token দিয়ে যুক্ত করুন'-এ নতুন token বসান।")
+                elif platform in ("instagram", "tiktok", "youtube"):
+                    if client_saved:
+                        message = (f"“{label}” মুছে ফেলা হয়েছে। Client ID/Secret বসানোই আছে — "
+                                   "Connect চাপলেই আবার যুক্ত হবে।")
+                    else:
+                        message = (f"“{label}” মুছে ফেলা হয়েছে। "
+                                   "আবার যুক্ত করতে Client ID/Secret বসিয়ে Connect চাপুন।")
+                elif platform == "telegram":
+                    message = (f"“{label}” মুছে ফেলা হয়েছে। "
+                               "আবার যুক্ত করতে নিচে bot token ও channel আবার বসান।")
+                else:
+                    message = f"“{label}” মুছে ফেলা হয়েছে। আবার Connect করলে নতুন করে যোগ হবে।"
+                readd = {"platform": platform or "facebook",
+                         "anchor": _social_readd_anchor(platform or "facebook")}
         elif action == "remove_client":
             platform = request.form.get("platform", "").strip()
             if platform in data.get("clients", {}):
                 data["clients"].pop(platform, None)
                 _social_save(data)
-                message = _SOCIAL_PLATFORMS.get(platform, {}).get("label", platform) + "-এর Client ID/Secret মুছে ফেলা হয়েছে।"
+                message = (_SOCIAL_PLATFORMS.get(platform, {}).get("label", platform)
+                           + "-এর Client ID/Secret মুছে ফেলা হয়েছে। যুক্ত করা অ্যাকাউন্টগুলো থাকবে — "
+                             "আবার Connect করতে হলে Client ID/Secret আবার বসাতে হবে।")
+                readd = {"platform": platform, "anchor": "platform-" + platform}
             else:
                 message = "এই প্ল্যাটফর্মের Client বসানো নেই।"
         elif action == "paste_facebook_token":
@@ -7615,6 +7709,7 @@ def _admin_social_page():
         platforms.append({
             "key": key, "label": meta["label"], "kind": meta["kind"],
             "accounts": _social_public_accounts(key),
+            "readd_hint": _SOCIAL_READD_HINT.get(key, ""),
             "client_configured": bool(str(client.get("client_id") or "").strip()
                                       and str(client.get("client_secret") or "").strip()),
             "masked_client_id": _social_mask(client.get("client_id") or ""),
@@ -7623,7 +7718,7 @@ def _admin_social_page():
     return render_template(
         "admin_social.html", csrf=_admin_csrf(), message=message,
         platforms=platforms, manual_only=_SOCIAL_MANUAL_ONLY,
-        fb_paste_pages=fb_paste_pages,
+        fb_paste_pages=fb_paste_pages, readd=readd,
     )
 
 

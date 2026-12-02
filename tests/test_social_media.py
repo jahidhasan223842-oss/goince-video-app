@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -894,6 +895,137 @@ class SocialMediaTests(unittest.TestCase):
         resp = anon.get("/admin/social", follow_redirects=False)
         self.assertEqual(resp.status_code, 302)
         self.assertIn("/admin/login", resp.headers.get("Location", ""))
+
+    # -- remove safety (SOCIAL_REMOVE_SAFETY_V1) -------------------------
+    def _page_html(self, resp):
+        """Response HTML NFC-normalised, so Bangla assertions are not
+        sensitive to the file's codepoint spelling."""
+        return unicodedata.normalize("NFC", resp.get_data(as_text=True))
+
+    def _bn(self, text):
+        return unicodedata.normalize("NFC", text)
+
+    def _fb_token_account(self):
+        return {"id": "facebook:111", "platform": "facebook", "label": "Goince",
+                "remote_id": "111", "access_token": "PAGE-TOKEN-DUMMY-1111",
+                "expires_at": None,
+                "extra": {"page_name": "Goince", "auth_method": "token"}}
+
+    def test_remove_account_confirms_points_to_readd_and_keeps_client(self):
+        self._login()
+        self._seed([self._fb_token_account()], self._seed_clients())
+        html = self._page_html(self.client.get("/admin/social"))
+        # Confirm dialog names the account and the re-add path, wired to
+        # the form's submit (covers Enter-key submits too).
+        self.assertIn(self._bn("মুছে ফেলবেন?"), html)
+        self.assertIn("Token দিয়ে যুক্ত করুন", html)
+        self.assertIn('onsubmit="return confirm(this.dataset.confirm);"', html)
+        self.assertIn(self._bn("Client ID/Secret মুছে ফেলবেন?"), html)
+        # One-line hint under the Remove button.
+        self.assertIn("Remove চাপলে", html)
+        # Status shows how it was connected; full token never leaks.
+        self.assertIn("Token দিয়ে যুক্ত", html)
+        self.assertNotIn("PAGE-TOKEN-DUMMY-1111", html)
+        resp = self.client.post("/admin/social", data={
+            "csrf_token": self._admin_csrf(), "action": "remove_account",
+            "account_id": "facebook:111"}, follow_redirects=False)
+        self.assertEqual(resp.status_code, 200)
+        html = self._page_html(resp)
+        saved = json.loads((ROOT / ".social_accounts.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["accounts"], [])
+        # Client survives a Remove — only the account row is deleted.
+        self.assertIn("facebook", saved["clients"])
+        # Flash names the re-add path and links straight to the token form.
+        self.assertIn(self._bn("মুছে ফেলা হয়েছে"), html)
+        self.assertIn("Client ID/Secret বসানোই আছে", html)
+        self.assertIn('href="#fb-token-paste"', html)
+        self.assertIn("আবার যুক্ত করুন", html)
+        # The paste form stays visible after the removal.
+        self.assertIn('name="fb_token"', html)
+
+    def test_remove_oauth_account_points_to_platform_form(self):
+        self._login()
+        self._seed([{"id": "tiktok:abc", "platform": "tiktok", "label": "Test Channel",
+                     "remote_id": "abc", "access_token": "TT-TOKEN-DUMMY",
+                     "expires_at": time.time() + 3 * 86400, "extra": {}}],
+                   self._seed_clients())
+        resp = self.client.post("/admin/social", data={
+            "csrf_token": self._admin_csrf(), "action": "remove_account",
+            "account_id": "tiktok:abc"})
+        html = self._page_html(resp)
+        self.assertIn('href="#platform-tiktok"', html)
+        self.assertIn("আবার যুক্ত করুন", html)
+        self.assertIn("Client ID/Secret বসানোই আছে", html)
+        # The Connect form stays on the page (client form + Connect link).
+        self.assertIn("/admin/social/connect/tiktok", html)
+        self.assertIn('name="client_id"', html)
+
+    def test_remove_client_keeps_accounts_and_points_to_readd(self):
+        self._login()
+        self._seed([self._fb_token_account()], self._seed_clients())
+        resp = self.client.post("/admin/social", data={
+            "csrf_token": self._admin_csrf(), "action": "remove_client",
+            "platform": "facebook"})
+        html = self._page_html(resp)
+        saved = json.loads((ROOT / ".social_accounts.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(saved["accounts"]), 1)
+        self.assertNotIn("facebook", saved["clients"])
+        self.assertIn('href="#platform-facebook"', html)
+        self.assertIn("আবার যুক্ত করুন", html)
+        self.assertIn(self._bn("যুক্ত করা অ্যাকাউন্টগুলো থাকবে"), html)
+
+    def test_anonymous_remove_redirects_to_login(self):
+        anon = self.app.app.test_client()
+        resp = anon.post("/admin/social", data={
+            "action": "remove_account", "account_id": "facebook:111"},
+            follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/admin/login", resp.headers.get("Location", ""))
+
+    def test_connected_list_shows_auth_method_added_and_expiry(self):
+        self._login()
+        added_at = 1796000000  # 2026-11-30
+        expires_at = 1799000000  # ~2027-01-03, in the future
+        self._seed([
+            self._fb_token_account(),
+            {"id": "youtube:UC1", "platform": "youtube", "label": "Goince Channel",
+             "remote_id": "UC1", "access_token": "YT-TOKEN-DUMMY",
+             "expires_at": expires_at, "added_at": added_at, "extra": {}},
+        ], self._seed_clients())
+        html = self._page_html(self.client.get("/admin/social"))
+        self.assertIn("Token দিয়ে যুক্ত", html)
+        self.assertIn("Connect (OAuth) দিয়ে যুক্ত", html)
+        # Added date + expiry shown only where the data exists.
+        self.assertIn("যুক্ত: " + self.app._social_date_text(added_at), html)
+        self.assertIn("Token-এর মেয়াদ: " + self.app._social_date_text(expires_at), html)
+        self.assertEqual(html.count("Token-এর মেয়াদ:"), 1)
+        self.assertEqual(html.count("যুক্ত: "), 1)
+
+    def test_remove_unknown_account_no_readd_button(self):
+        self._login()
+        self._seed([], self._seed_clients())
+        resp = self.client.post("/admin/social", data={
+            "csrf_token": self._admin_csrf(), "action": "remove_account",
+            "account_id": "facebook:nope"})
+        html = self._page_html(resp)
+        self.assertIn(self._bn("পাওয়া যায়নি"), html)
+        # No re-add BUTTON (the phrase alone also lives in the page's
+        # helper script comment, so assert on the button markup).
+        self.assertNotIn(">🔗 আবার যুক্ত করুন</a>", html)
+
+    def test_save_accounts_stamps_added_at_once(self):
+        data = {"clients": {}, "accounts": []}
+        self.app._social_save_accounts(data, [{
+            "id": "facebook:111", "platform": "facebook", "label": "Goince",
+            "remote_id": "111", "access_token": "T", "expires_at": None, "extra": {}}])
+        first = data["accounts"][0]["added_at"]
+        self.assertTrue(first > 0)
+        # Re-saving the same account keeps the original stamp.
+        self.app._social_save_accounts(data, [{
+            "id": "facebook:111", "platform": "facebook", "label": "Goince 2",
+            "remote_id": "111", "access_token": "T2", "expires_at": None, "extra": {}}])
+        self.assertEqual(data["accounts"][0]["added_at"], first)
+        self.assertEqual(data["accounts"][0]["label"], "Goince 2")
 
 
 if __name__ == "__main__":

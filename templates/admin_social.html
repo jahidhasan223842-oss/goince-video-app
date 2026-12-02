@@ -3,20 +3,22 @@
 {% block heading %}সোশ্যাল মিডিয়া যোগ করুন{% endblock %}
 {% block subtitle %}ভিডিও পোস্ট করার আগে আপনার Page / চ্যানেল / অ্যাকাউন্ট এখানে যুক্ত করুন — প্রতিটি প্ল্যাটফর্মে আপনার নিজের developer app লাগবে{% endblock %}
 {% block content %}
-{% if message %}<div class="card">{{ message }}</div>{% endif %}
+<style>.card:target{outline:2px solid var(--blue);outline-offset:3px}</style>
+{% if message %}<div class="card">{{ message }}{% if readd %}<br><br><a class="btn" href="#{{ readd.anchor }}">🔗 আবার যুক্ত করুন</a>{% endif %}</div>{% endif %}
 <p><a class="btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a></p>
 <p class="muted">Token ও Client Secret শুধু এই সার্ভারের <code>.social_accounts.json</code> ফাইলে থাকে (chmod 600, repo-তে যায় না)। এখানে কখনো পুরো token দেখানো হয় না — শুধু শেষ ৪ অক্ষর।</p>
 {% for p in platforms %}
-<div class="card">
+<div class="card" id="platform-{{ p.key }}">
 <h2>{{ p.label }}</h2>
 {% if p.accounts %}
 <p><span class="status">● Connected ({{ p.accounts|length }}টি)</span></p>
 <table><thead><tr><th>অ্যাকাউন্ট</th><th>Token</th><th></th></tr></thead><tbody>
 {% for a in p.accounts %}
-<tr><td>{{ a.label }}{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার Connect করুন</span>{% endif %}{% if a.extra.auth_method == 'token' %} <span class="muted">— Token দিয়ে যুক্ত</span>{% endif %}</td><td>{{ a.masked_token }}</td>
+<tr><td><b>{{ a.label }}</b> <span class="muted">— {{ a.auth_label }}</span>{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার Connect করুন</span>{% endif %}{% if a.added_text or a.expires_text %}<br><span class="muted">{% if a.added_text %}যুক্ত: {{ a.added_text }}{% endif %}{% if a.added_text and a.expires_text %} • {% endif %}{% if a.expires_text %}Token-এর মেয়াদ: {{ a.expires_text }} পর্যন্ত{% endif %}</span>{% endif %}</td><td>{{ a.masked_token }}</td>
 <td><form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="secondary">Test</button></form>
-<form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="danger">Remove</button></form></td></tr>
+<form method="post" action="/admin/social" style="display:inline" data-confirm="{{ '"' + a.label + '" মুছে ফেলবেন? সংযোগ ছিন্ন হবে — এই অ্যাকাউন্টে আর ভিডিও পোস্ট হবে না। ' + p.readd_hint }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="danger">Remove</button></form></td></tr>
 {% endfor %}
+<p class="muted">Remove চাপলে {{ p.label }}-এর সংযোগ ছিন্ন হবে — {{ p.readd_hint }}</p>
 </tbody></table>
 {% else %}
 <p class="muted">এখনো যুক্ত হয়নি।</p>
@@ -60,12 +62,12 @@
 </form>
 <div class="actions" style="margin-top:8px">
 {% if p.client_configured %}<a class="btn" href="/admin/social/connect/{{ p.key }}">🔗 Connect {{ p.label }}</a>{% endif %}
-<form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_client"><input type="hidden" name="platform" value="{{ p.key }}"><button type="submit" class="danger secondary">Client মুছুন</button></form></div>
+<form method="post" action="/admin/social" style="display:inline" data-confirm="{{ '"' + p.label + '"-এর Client ID/Secret মুছে ফেলবেন? যুক্ত করা অ্যাকাউন্ট থাকবে, শুধু Client মুছবে — আবার Connect করতে হলে Client ID/Secret আবার বসাতে হবে।' }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_client"><input type="hidden" name="platform" value="{{ p.key }}"><button type="submit" class="danger secondary">Client মুছুন</button></form></div>
 {% if p.key == 'facebook' %}
 {# FACEBOOK_TOKEN_PASTE_V1: token paste is the working path — Meta's
    Facebook Login for Business enforces HTTPS for redirect URIs, so
    the local http callback URL cannot be registered. #}
-<div class="card" style="margin-top:10px">
+<div class="card" id="fb-token-paste" style="margin-top:10px">
 <h3>অথবা Token দিয়ে যুক্ত করুন — এটাই কাজের পথ</h3>
 <p>OAuth-এর <b>Connect</b> বোতাম রাখা আছে, কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক বলে এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/admin/social/callback/facebook</code> URL-টি Meta-তে বসানো যায় না — তাই Connect চাপলে callback ব্যর্থ হবে। Token দিয়ে যুক্ত করাই এই অ্যাপের কাজের পথ।</p>
 <p>১. <b>Graph API Explorer</b> (developers.facebook.com/tools/explorer) খুলুন → উপরে <b>Meta App: “Goince Video Post”</b> বাছুন → <b>User Token</b> → <b>Add a Permission</b> → <code>pages_show_list, pages_read_engagement, pages_manage_posts</code> টিক দিন → <b>Generate Access Token</b> → Facebook-এ অনুমতি দিন → token-টি কপি করুন।<br>
@@ -116,4 +118,11 @@
 {% for key, line in manual_only.items() %}<li>{{ line }}</li>{% endfor %}
 </ul>
 </div>
+<script>
+/* SOCIAL_REMOVE_SAFETY_V1: a "#..." jump (e.g. the "আবার যুক্ত করুন"
+   button after a removal) also focuses the connect form inside. */
+function _socialFocusTarget(){var h=location.hash;if(!h)return;var t=document.querySelector(h);if(!t)return;var f=t.querySelector('a.btn[href*="/connect/"]')||t.querySelector('input,select,textarea,button');if(f)f.focus({preventScroll:true});}
+document.addEventListener('DOMContentLoaded',_socialFocusTarget);
+window.addEventListener('hashchange',_socialFocusTarget);
+</script>
 {% endblock %}

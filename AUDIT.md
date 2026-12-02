@@ -1478,3 +1478,75 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   দিয়ে) → token কপি করে "Token যাচাই করুন" চাপুন → Goince Page
   টিক দিয়ে যুক্ত করুন → Test চাপুন → একটি আসল ভিডিও পোস্ট করে
   দেখুন।
+
+## §28 — Remove safety: confirm first, re-add is one click away (2026-12-02, user request)
+- **User's worry (verified in code first):** after connecting his Pages
+  with the token paste, donal feared that one accidental Remove click
+  would lose the Page with no way back. Verified against
+  `_social_load` / `_social_save` in `app.py`: **Remove deletes ONLY
+  the account row (its token)** — the saved Client ID/Secret in the
+  same `.social_accounts.json` is untouched, and the token-paste form
+  and OAuth Connect stay on the page. So a removed Page CAN be
+  re-added: Facebook needs only a fresh token in "Token দিয়ে যুক্ত
+  করুন" (the client is already saved); Instagram/TikTok/YouTube need
+  Connect again (client already saved); Telegram needs bot token +
+  channel again. **Remove Client is a separate button** ("Client
+  মুছুন") — it deletes only the client, never the accounts; the
+  accounts keep working, only Connect stops until the client is
+  re-saved. Nothing about what Remove deletes was changed.
+- **What was built (marker `SOCIAL_REMOVE_SAFETY_V1`):**
+  - **Confirm on every removal** (all 5 platforms + Client মুছুন):
+    the form's `onsubmit` shows a JS confirm naming the exact account
+    ("Goince" মুছে ফেলবেন? …) and the re-add path for that platform;
+    cancelling blocks the submit — wired to the form submit, not the
+    button click, so Enter-key submits are covered too. The message
+    lives in a `data-confirm` attribute (Jinja autoescape), so the
+    account name is shown exactly, quotes and all.
+  - **Re-add is a real affordance, not a hint:** after any removal
+    the flash/notice carries a prominent **"🔗 আবার যুক্ত করুন"**
+    button that jumps to that platform's connect form — `#fb-token-paste`
+    for Facebook, `#platform-<key>` for the others — and a small
+    script focuses the form inside on jump (Connect link when the
+    client is saved, else the first input; `hashchange` included, so
+    clicking the button focuses too). The target card gets a
+    `:target` outline in the existing admin blue. The connect/paste
+    form itself is always rendered — never hidden when the account
+    list becomes empty (verified by test).
+  - The flash message is platform-specific and honest about the
+    client state: "Client ID/Secret বসানোই আছে — …" when it survived,
+    otherwise what must be re-entered. Unknown account id → old
+    "অ্যাকাউন্ট পাওয়া যায়নি।" with no re-add button.
+  - **Connected-accounts list polish** (same admin look, no new
+    colours): each row shows "যুক্ত" + how it was connected —
+    "Token দিয়ে যুক্ত" (token paste), "Connect (OAuth) দিয়ে যুক্ত"
+    (OAuth callback — the only other save path), "Bot token দিয়ে
+    যুক্ত" (Telegram) — plus the masked token, and only when the data
+    exists: added date and token expiry (e.g. TikTok/YouTube OAuth
+    tokens). New accounts are stamped with `added_at` in
+    `_social_save_accounts` (kept on re-save, never overwritten);
+    older accounts simply show nothing there — no date is ever
+    invented. Expired accounts keep the existing "মেয়াদ শেষ" warning.
+  - **One-line hint under each platform's Remove button:**
+    "Remove চাপলে <Platform>-এর সংযোগ ছিন্ন হবে — <re-add path>."
+- **Verification (scratch copy in /tmp, mocked HTTP, dummy tokens
+  only):** `py_compile` OK; `tests/smoke_test.py` PASS (marker
+  pinned); `tests/test_social_media.py` now 37 tests, all PASS (7
+  new: Facebook remove → flash + `#fb-token-paste` button + client
+  survives + paste form still visible; TikTok remove → `#platform-tiktok`
+  button + Connect form still visible; remove_client keeps accounts,
+  client gone, button to the platform card; anonymous Remove →
+  redirect to `/admin/login`; list shows auth method + added date +
+  expiry only where present; unknown account → no button; added_at
+  stamped once and kept on re-save). Full suite **79 tests PASS**
+  (social 37, Gemini 13, voice 15, motion 14, quotas). One
+  template-edit pass corrupted the file (off-by-one line edits
+  dropped the `{% for %}` loops, the Test form, the Connect link,
+  the `{% block content %}` opener and broke a Jinja comment);
+  all were restored line-by-line and the full suite + Jinja compile
+  now pass — the repaired template was read back in full before
+  pushing.
+- NOT live-verified (VM has no real Facebook account — no live
+  connect was made): donal must on his PC after `git pull` + restart
+  — open `/admin/social`, click any Remove to see the confirm dialog
+  (cancel it to check nothing is deleted), and after a real removal
+  check the "আবার যুক্ত করুন" button jumps to the token form.
