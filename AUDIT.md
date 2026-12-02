@@ -1400,3 +1400,81 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   /admin/social/post, pick a video, check the preview tabs switch and
   update as he types, set a YouTube title/tags/thumbnail, and post one
   real video to a connected platform.
+
+## §27 — Facebook Page-token paste (2026-12-02, user request)
+
+- **Ask (Bangla):** "tomake access dei tumi kore daw" — donal asked me to
+  add the Facebook Page myself. A browser task did create the Meta app
+  "Goince Video Post" (App ID 3633200266853338, use case "Manage
+  everything on your Page") and added all three permissions
+  (pages_show_list, pages_manage_posts, pages_read_engagement — all
+  "Ready for testing"). BUT the OAuth callback URL could NOT be
+  registered: four save attempts, no error shown, list empty after
+  reload, and Meta's own validator says "This is an invalid redirect
+  URI for this application". The page shows "Enforce HTTPS" switched ON
+  and locked — Meta's Facebook Login for Business enforces HTTPS for
+  redirect URIs, so the plain-http loopback URL
+  `http://127.0.0.1:8787/admin/social/callback/facebook` is rejected
+  (plain `http://localhost` is blocked too; the working alternatives
+  are an HTTPS tunnel or a token-based connect). So the OAuth Connect
+  button for Facebook is currently unusable for this local http app.
+  The Meta setting was NOT changed; the token path was built instead.
+- **What was built (marker `FACEBOOK_TOKEN_PASTE_V1`):** a "Token দিয়ে
+  যুক্ত করুন — এটাই কাজের পথ" section on the Facebook card of
+  `/admin/social`, next to the kept OAuth Connect button and guide:
+  - Paste form (password field, `paste_facebook_token` action):
+    the token is validated live against the Graph API — `/me`
+    (who is this token), `/me/permissions` (granted scopes, with a
+    `debug_token` fallback when the Meta client is saved) and
+    `/me/accounts`. A token without `pages_manage_posts` is refused
+    with a Bangla error naming the missing permission(s); an invalid
+    token is refused with Meta's exact error; nothing is saved on
+    failure.
+  - A **user token** is exchanged for a long-lived one with the saved
+    Meta client (`_social_facebook_long_lived`) before its Pages are
+    listed, so the saved Page tokens last; then a page picker is
+    rendered on the same page (checkboxes, all ticked — the user picks
+    which Page(s) to save, never silently the first). The pending
+    token + pages live in a server-side temp file (chmod 600, 30-min
+    life, deleted after saving); only a random id goes in the session
+    cookie — the token never leaves the server.
+  - A **Page token** pasted directly is saved straight away (same
+    step, `/me` is the Page itself).
+  - Saved accounts use the exact OAuth format (`facebook:<id>`,
+    platform, label, remote_id, access_token, expires_at None, extra
+    with `page_name` + `auth_method: "token"`), so the post page,
+    Test/Remove and the existing Facebook publisher work unchanged.
+    Pasted accounts show "— Token দিয়ে যুক্ত" in the list.
+  - Plain-Bangla guide on the card: Graph API Explorer →
+    Meta App "Goince Video Post" → User Token → Add a Permission →
+    pages_show_list, pages_read_engagement, pages_manage_posts →
+    Generate Access Token → paste here; one honest line that the
+    token is only for his own Pages and must never be shared; one
+    honest line that the OAuth Connect button is kept but its callback
+    URL cannot be registered because Meta enforces HTTPS — token paste
+    is the working path for this local app.
+  - The OAuth Connect button, its guide, the redirect URI the app
+    uses, and Instagram/TikTok/YouTube/Telegram are untouched.
+- **Security:** tokens are masked everywhere (•••••• + last 4),
+  never shown in full, never logged (`_social_clean_log` on errors);
+  the paste form is CSRF-protected like every other admin POST.
+- **Verification (scratch copy in /tmp, mocked HTTP, dummy tokens
+  only):** `py_compile` OK; `tests/smoke_test.py` PASS (marker
+  pinned); `tests/test_social_media.py` now 30 tests, all PASS (6
+  new: user token → long-lived exchange → pages list → save only the
+  picked page; Page token direct → saved; invalid token → clear
+  error, nothing saved; missing pages_manage_posts → refused naming
+  it, no page-list call; pasted account posts a video via the existing
+  Facebook publisher (mocked graph-video call); connect page renders
+  the token form + guide, OAuth Connect kept, anonymous redirects to
+  /admin/login). Full suite 72 tests PASS.
+- NOT live-verified (VM has no real Facebook account — no live
+  connect was made): donal must on his PC after `git pull` + restart
+  — (1) App Settings → Basic থেকে App Secret কপি করে Facebook
+  কার্ডে Client ID/Secret হিসেবে বসান (App ID 3633200266853338 —
+  Secret কখনো চ্যাটে দেখানো হয় না); (2) Graph API Explorer-এ
+  Meta App "Goince Video Post" বেছে User Token বানান
+  (pages_show_list, pages_read_engagement, pages_manage_posts টিক
+  দিয়ে) → token কপি করে "Token যাচাই করুন" চাপুন → Goince Page
+  টিক দিয়ে যুক্ত করুন → Test চাপুন → একটি আসল ভিডিও পোস্ট করে
+  দেখুন।

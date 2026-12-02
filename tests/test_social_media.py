@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -91,6 +92,12 @@ class SocialMediaTests(unittest.TestCase):
             self.video_path.unlink()
         except OSError:
             pass
+        # FACEBOOK_TOKEN_PASTE_V1: staged page-picker temp files.
+        for p in Path(tempfile.gettempdir()).glob("goince-social-paste-*.json"):
+            try:
+                p.unlink()
+            except OSError:
+                pass
 
     # -- helpers ---------------------------------------------------------
     def _login(self):
@@ -714,6 +721,179 @@ class SocialMediaTests(unittest.TestCase):
         anon = self.app.app.test_client()
         self.assertEqual(anon.get("/admin/social/frame/" + VIDEO_NAME,
                                   follow_redirects=False).status_code, 302)
+
+    # -- FACEBOOK_TOKEN_PASTE_V1: paste a Meta token, pick Pages --------
+    def _paste_fb_token(self, token):
+        csrf = self._admin_csrf()
+        return self.client.post("/admin/social", data={
+            "csrf_token": csrf, "action": "paste_facebook_token", "fb_token": token,
+        }, follow_redirects=True)
+
+    def _fb_perms_granted(self, granted):
+        return {"data": [{"permission": p, "status": "granted"} for p in granted]}
+
+    def _fb_pages(self):
+        return {"data": [
+            {"id": "111", "name": "Goince", "access_token": "PAGE-TOKEN-DUMMY-1111"},
+            {"id": "222", "name": "Moner Abeg", "access_token": "PAGE-TOKEN-DUMMY-2222"}]}
+
+    def test_fb_token_paste_user_token_pick_and_save(self):
+        self._login()
+        self._seed([], self._seed_clients())
+
+        def fake_get(url, params=None, **kw):
+            if "/me/permissions" in url:
+                return FakeResponse(200, self._fb_perms_granted(
+                    ["pages_show_list", "pages_read_engagement", "pages_manage_posts"]))
+            if "/me/accounts" in url:
+                return FakeResponse(200, self._fb_pages())
+            if "oauth/access_token" in url:
+                self.assertEqual(params.get("grant_type"), "fb_exchange_token")
+                return FakeResponse(200, {"access_token": "LONG-USER-TOKEN-DUMMY",
+                                          "expires_in": 5000000})
+            if url.endswith("/me"):
+                return FakeResponse(200, {"id": "USER1", "name": "Donal"})
+            raise AssertionError("unexpected GET " + url)
+
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get):
+            resp = self._paste_fb_token("USER-TOKEN-DUMMY")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("2টি Page পাওয়া গেছে", html)
+        self.assertIn("Goince", html)
+        self.assertIn("Moner Abeg", html)
+        self.assertIn('name="page_ids"', html)
+        self.assertNotIn("USER-TOKEN-DUMMY", html)
+        saved = json.loads((ROOT / ".social_accounts.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["accounts"], [])  # nothing saved before picking
+
+        csrf = self._admin_csrf()
+        resp = self.client.post("/admin/social", data={
+            "csrf_token": csrf, "action": "save_pasted_pages", "page_ids": ["111"],
+        }, follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("যুক্ত হয়েছে", html)
+        self.assertNotIn('name="page_ids"', html)  # picker gone after saving
+        saved = json.loads((ROOT / ".social_accounts.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(saved["accounts"]), 1)  # only the picked page
+        acct = saved["accounts"][0]
+        self.assertEqual(acct["id"], "facebook:111")
+        self.assertEqual(acct["label"], "Goince")
+        self.assertEqual(acct["access_token"], "PAGE-TOKEN-DUMMY-1111")
+        self.assertEqual(acct["extra"]["auth_method"], "token")
+        self.assertNotIn("PAGE-TOKEN-DUMMY-1111", html)
+        self.assertIn("Token দিয়ে যুক্ত", html)
+        self.assertIn("••••••1111", html)
+        self.assertEqual(list(Path(tempfile.gettempdir()).glob("goince-social-paste-*.json")), [])
+
+    def test_fb_token_paste_page_token_direct(self):
+        self._login()
+        self._seed([], self._seed_clients())
+
+        def fake_get(url, params=None, **kw):
+            if "/me/permissions" in url:
+                return FakeResponse(200, self._fb_perms_granted(
+                    ["pages_show_list", "pages_read_engagement", "pages_manage_posts"]))
+            if "/me/accounts" in url:
+                return FakeResponse(400, {"error": {"message": "Unsupported get request.",
+                                                    "code": 100}})
+            if "oauth/access_token" in url:
+                return FakeResponse(200, {"access_token": "LONG-PAGE-TOKEN-DUMMY",
+                                          "expires_in": 5000000})
+            if url.endswith("/me"):
+                return FakeResponse(200, {"id": "111", "name": "Goince"})
+            raise AssertionError("unexpected GET " + url)
+
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get):
+            resp = self._paste_fb_token("PAGE-TOKEN-DUMMY-1111")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("যুক্ত হয়েছে", html)
+        self.assertNotIn('name="page_ids"', html)  # no picker for a Page token
+        saved = json.loads((ROOT / ".social_accounts.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(saved["accounts"]), 1)
+        acct = saved["accounts"][0]
+        self.assertEqual(acct["id"], "facebook:111")
+        self.assertEqual(acct["label"], "Goince")
+        self.assertEqual(acct["access_token"], "LONG-PAGE-TOKEN-DUMMY")
+        self.assertEqual(acct["extra"]["auth_method"], "token")
+        self.assertNotIn("PAGE-TOKEN-DUMMY-1111", html)
+        self.assertNotIn("LONG-PAGE-TOKEN-DUMMY", html)
+
+    def test_fb_token_paste_invalid_token(self):
+        self._login()
+
+        def fake_get(url, params=None, **kw):
+            if url.endswith("/me"):
+                return FakeResponse(400, {"error": {"message": "Invalid OAuth access token.",
+                                                    "code": 190}})
+            raise AssertionError("no further call expected, got " + url)
+
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get):
+            resp = self._paste_fb_token("BAD-TOKEN-DUMMY")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("Token সঠিক নয়", html)
+        self.assertIn("Invalid OAuth access token.", html)
+        self.assertFalse((ROOT / ".social_accounts.json").exists())  # nothing saved
+
+    def test_fb_token_paste_missing_permission_refused(self):
+        self._login()
+
+        def fake_get(url, params=None, **kw):
+            if "/me/permissions" in url:
+                return FakeResponse(200, self._fb_perms_granted(
+                    ["pages_show_list", "pages_read_engagement"]))
+            if url.endswith("/me"):
+                return FakeResponse(200, {"id": "USER1", "name": "Donal"})
+            raise AssertionError("must refuse before listing pages, got " + url)
+
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get):
+            resp = self._paste_fb_token("USER-TOKEN-DUMMY")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("pages_manage_posts", html)
+        self.assertIn("permission নেই", html)
+        self.assertFalse((ROOT / ".social_accounts.json").exists())  # nothing saved
+
+    def test_fb_token_pasted_account_posts_video(self):
+        self._login()
+        self._seed([{"id": "facebook:111", "platform": "facebook", "label": "Goince",
+                     "remote_id": "111", "access_token": "PAGE-TOKEN-DUMMY-1111",
+                     "expires_at": None,
+                     "extra": {"page_name": "Goince", "auth_method": "token"}}])
+        calls = []
+
+        def fake_post(url, data=None, files=None, **kw):
+            calls.append({"url": url, "data": data, "files": list((files or {}).keys())})
+            return FakeResponse(200, {"id": "FBVID1"})
+
+        with mock.patch.object(self.app.requests, "post", side_effect=fake_post):
+            resp = self._post_video(["facebook:111"])
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0]["url"].startswith("https://graph-video.facebook.com/v21.0/111/videos"))
+        self.assertEqual(calls[0]["files"], ["source"])
+        self.assertIn("https://www.facebook.com/FBVID1", resp.get_data(as_text=True))
+
+    def test_connect_page_renders_token_form_and_guide(self):
+        self._login()
+        self._seed([], self._seed_clients())  # client set -> Connect button shows
+        page = self.client.get("/admin/social")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn('name="fb_token"', html)
+        self.assertIn("Token দিয়ে যুক্ত করুন", html)
+        self.assertIn("Graph API Explorer", html)
+        self.assertIn("Goince Video Post", html)
+        self.assertIn("HTTPS", html)
+        # OAuth Connect is kept, not removed.
+        self.assertIn('href="/admin/social/connect/facebook"', html)
+        anon = self.app.app.test_client()
+        resp = anon.get("/admin/social", follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/admin/login", resp.headers.get("Location", ""))
 
 
 if __name__ == "__main__":

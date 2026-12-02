@@ -6617,6 +6617,165 @@ def _social_facebook_long_lived(client, short_token):
     return short_token, None
 
 
+# FACEBOOK_TOKEN_PASTE_V1 — Page-token paste for Facebook.
+# Why: Meta's Facebook Login for Business enforces HTTPS for OAuth
+# redirect URIs (verified 2026-12-02: the app "Goince Video Post",
+# App ID 3633200266853338, has all three Page permissions, but the
+# plain-http loopback callback
+# http://127.0.0.1:8787/admin/social/callback/facebook could not be
+# saved — four saves, no error, empty after reload, Meta's own
+# validator calls it invalid). The OAuth Connect button is kept, but
+# token paste is the working path for this local http app. Tokens come
+# from Graph API Explorer with the user's own Meta app; nothing here
+# invents a token or a permission. A pasted token is validated against
+# the Graph API (/me, /me/permissions, /me/accounts) and a user token
+# is exchanged for a long-lived one with the saved Meta client before
+# its Pages are listed, so the saved Page tokens last.
+_SOCIAL_FB_TOKEN_PERMISSIONS = ("pages_show_list", "pages_read_engagement", "pages_manage_posts")
+_SOCIAL_FB_PASTE_TTL = 30 * 60  # pending page-picker lives 30 minutes
+
+
+def _social_fb_token_permissions(token, client):
+    """Granted scopes of a Meta token. Tries /me/permissions first,
+    then debug_token with the saved Meta app (needs client id/secret).
+    Returns (granted_set_or_None, None) — None means the scopes could
+    not be determined; callers then proceed, and Test/publish surface
+    a bad token loudly instead of blocking a valid one."""
+    try:
+        resp = requests.get(_social_graph_base() + "/me/permissions",
+                            params={"access_token": token}, timeout=30)
+        body = _social_http_ok(resp)
+        if resp.status_code == 200 and isinstance(body.get("data"), list):
+            return {str(d.get("permission") or "") for d in body["data"]
+                    if isinstance(d, dict) and str(d.get("status") or "") == "granted"}, None
+    except Exception:
+        pass
+    client_id = str(client.get("client_id") or "").strip()
+    client_secret = str(client.get("client_secret") or "").strip()
+    if client_id and client_secret:
+        try:
+            resp = requests.get(_social_graph_base() + "/debug_token",
+                                params={"input_token": token,
+                                        "access_token": client_id + "|" + client_secret},
+                                timeout=30)
+            body = _social_http_ok(resp)
+            data = body.get("data") if isinstance(body, dict) else None
+            if resp.status_code == 200 and isinstance(data, dict):
+                scopes = data.get("scopes")
+                if isinstance(scopes, list):
+                    return {str(s) for s in scopes}, None
+                return set(), None
+        except Exception:
+            pass
+    return None, None
+
+
+def _social_fb_paste_store(token, pages):
+    """Stage a validated user token + its Pages for the picker.
+    Server-side temp file (chmod 600), 30-minute life; only a random
+    id goes in the session cookie — the token never leaves the server."""
+    paste_id = _admin_secrets.token_urlsafe(16)
+    path = Path(_admin_tempfile.gettempdir()) / ("goince-social-paste-" + paste_id + ".json")
+    path.write_text(_admin_json.dumps(
+        {"token": token, "pages": pages, "created": time.time()},
+        ensure_ascii=False), encoding="utf-8")
+    _admin_os.chmod(path, 0o600)
+    return paste_id
+
+
+def _social_fb_paste_load(paste_id):
+    if not paste_id or any(c in str(paste_id) for c in ("/", "\\", ".")):
+        return None
+    path = Path(_admin_tempfile.gettempdir()) / ("goince-social-paste-" + str(paste_id) + ".json")
+    try:
+        data = _admin_json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        age = time.time() - float(data.get("created") or 0)
+    except (TypeError, ValueError):
+        return None
+    if age > _SOCIAL_FB_PASTE_TTL:
+        return None
+    return data
+
+
+def _social_fb_paste_drop(paste_id):
+    if not paste_id:
+        return
+    try:
+        (Path(_admin_tempfile.gettempdir()) / ("goince-social-paste-" + str(paste_id) + ".json")).unlink()
+    except OSError:
+        pass
+
+
+def _social_fb_paste(token):
+    """Validate a pasted Meta token; save a Page token directly, or
+    stage a user token's Pages for picking. Returns (kind, payload,
+    message): kind "error" (nothing saved), "pick" (payload has
+    paste_id + pages [{id, name}]), or "saved" (payload is the count).
+    Saved accounts use the exact OAuth format (id "facebook:<id>",
+    platform, label, remote_id, access_token, expires_at None, extra
+    with page_name + auth_method "token"), so the post page, Test,
+    Remove and the Facebook publisher work unchanged."""
+    client = _social_client("facebook")
+    # 1. Whose token is this?
+    try:
+        resp = requests.get(_social_graph_base() + "/me",
+                            params={"fields": "id,name", "access_token": token}, timeout=30)
+        me = _social_http_ok(resp)
+    except Exception as exc:
+        return "error", None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    if resp.status_code != 200 or not me.get("id"):
+        return "error", None, "Token সঠিক নয়: " + _social_error_text(me, "Facebook token যাচাই ব্যর্থ")[:300]
+    # 2. It must be able to post — refuse (naming the gap) otherwise.
+    granted, _unused = _social_fb_token_permissions(token, client)
+    if granted is not None:
+        missing = [p for p in _SOCIAL_FB_TOKEN_PERMISSIONS if p not in granted]
+        if "pages_manage_posts" in missing:
+            return ("error", None,
+                    "এই token দিয়ে পোস্ট করা যাবে না — permission নেই: " + ", ".join(missing)
+                    + "। Graph API Explorer-এ token বানানোর সময় এই permission-গুলো টিক দিন, তারপর আবার বসান।")
+    # 3. Long-lived first (needs the saved Meta client; otherwise the
+    #    token is used as-is and the UI warns it is short-lived).
+    long_token = token
+    if str(client.get("client_id") or "").strip() and str(client.get("client_secret") or "").strip():
+        long_token, _expires = _social_facebook_long_lived(client, token)
+    short_lived_note = "" if long_token != token else (
+        " (Client ID/Secret উপরে বসানো নেই বলে এই token short-lived — মেয়াদ শেষ হলে আবার বসাতে হবে।)")
+    # 4. User token (has Pages) or Page token (is a Page)?
+    try:
+        resp = requests.get(_social_graph_base() + "/me/accounts",
+                            params={"fields": "id,name,access_token", "access_token": long_token},
+                            timeout=30)
+        body = _social_http_ok(resp)
+    except Exception as exc:
+        return "error", None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    if resp.status_code == 200 and isinstance(body.get("data"), list):
+        pages = [p for p in body["data"]
+                 if isinstance(p, dict) and p.get("id") and p.get("access_token")]
+        if not pages:
+            return ("error", None,
+                    "এই অ্যাকাউন্টের কোনো Facebook Page পাওয়া যায়নি — যে Facebook অ্যাকাউন্ট "
+                    "Page-এর Admin, সেই অ্যাকাউন্টের token দিন।")
+        paste_id = _social_fb_paste_store(long_token, pages)
+        shown = [{"id": str(p["id"]), "name": str(p.get("name") or p["id"])} for p in pages]
+        return ("pick", {"paste_id": paste_id, "pages": shown},
+                f"{len(pages)}টি Page পাওয়া গেছে — যেগুলো যুক্ত করতে চান টিক দিন।{short_lived_note}")
+    # A Page token: /me is the Page itself.
+    page_id, page_name = str(me["id"]), str(me.get("name") or me["id"])
+    data = _social_load()
+    count = _social_save_accounts(data, [{
+        "id": "facebook:" + page_id, "platform": "facebook",
+        "label": page_name, "remote_id": page_id,
+        "access_token": long_token, "expires_at": None,
+        "extra": {"page_name": page_name, "auth_method": "token"}}])
+    return ("saved", count,
+            f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}")
+
+
 def _social_refresh_token(acct, data):
     """Refresh an expired token where the API supports it. Returns
     (access_token, error). Facebook/Instagram Page tokens come from a
@@ -7325,6 +7484,9 @@ def _admin_social_page():
         return denied
     message = session.pop("_admin_flash_message", "")
     data = _social_load()
+    # FACEBOOK_TOKEN_PASTE_V1: pages staged for picking after a pasted
+    # user token was validated (rendered inside the Facebook card).
+    fb_paste_pages = None
     if request.method == "POST":
         if not _admin_csrf_ok():
             abort(400)
@@ -7381,6 +7543,49 @@ def _admin_social_page():
                 message = _SOCIAL_PLATFORMS.get(platform, {}).get("label", platform) + "-এর Client ID/Secret মুছে ফেলা হয়েছে।"
             else:
                 message = "এই প্ল্যাটফর্মের Client বসানো নেই।"
+        elif action == "paste_facebook_token":
+            # FACEBOOK_TOKEN_PASTE_V1: validate a pasted Meta token.
+            token = request.form.get("fb_token", "").strip()
+            if not token:
+                message = "Facebook token দিন — Graph API Explorer থেকে নেওয়া token এখানে বসান।"
+            elif len(token) > 4096:
+                message = "Token অস্বাভাবিক দীর্ঘ।"
+            else:
+                kind, payload, msg = _social_fb_paste(token)
+                message = msg
+                if kind == "pick":
+                    session["_social_fb_paste"] = payload["paste_id"]
+                    fb_paste_pages = payload["pages"]
+                elif kind == "saved":
+                    session.pop("_social_fb_paste", None)
+        elif action == "save_pasted_pages":
+            # FACEBOOK_TOKEN_PASTE_V1: save the picked Pages from the
+            # staged token (server-side temp file, deleted after use).
+            paste_id = str(session.get("_social_fb_paste") or "")
+            pending = _social_fb_paste_load(paste_id)
+            if not pending:
+                message = "Page বাছাইয়ের তথ্য মেয়াদোত্তীর্ণ হয়েছে — আবার token বসিয়ে যাচাই করুন।"
+            else:
+                chosen = set(request.form.getlist("page_ids") or [])
+                pages = [p for p in pending.get("pages", [])
+                         if isinstance(p, dict) and str(p.get("id") or "") in chosen
+                         and p.get("access_token")]
+                if not pages:
+                    message = "কমপক্ষে একটি Page টিক দিন।"
+                    fb_paste_pages = [{"id": str(p["id"]), "name": str(p.get("name") or p["id"])}
+                                      for p in pending.get("pages", []) if isinstance(p, dict)]
+                else:
+                    data = _social_load()
+                    new_accounts = [{
+                        "id": "facebook:" + str(p["id"]), "platform": "facebook",
+                        "label": str(p.get("name") or p["id"]), "remote_id": str(p["id"]),
+                        "access_token": str(p["access_token"]), "expires_at": None,
+                        "extra": {"page_name": str(p.get("name") or ""), "auth_method": "token"}}
+                        for p in pages]
+                    count = _social_save_accounts(data, new_accounts)
+                    _social_fb_paste_drop(paste_id)
+                    session.pop("_social_fb_paste", None)
+                    message = f"{count}টি Facebook Page যুক্ত হয়েছে। Test চেপে যাচাই করুন।"
         elif action == "test_account":
             account_id = request.form.get("account_id", "").strip()
             acct = _social_account(account_id)
@@ -7393,6 +7598,17 @@ def _admin_social_page():
         else:
             abort(400)
         data = _social_load()
+    # FACEBOOK_TOKEN_PASTE_V1: keep the picker visible on a fresh load
+    # while the staged token is still valid (30 minutes).
+    if not fb_paste_pages:
+        paste_id = str(session.get("_social_fb_paste") or "")
+        if paste_id:
+            pending = _social_fb_paste_load(paste_id)
+            if pending:
+                fb_paste_pages = [{"id": str(p["id"]), "name": str(p.get("name") or p["id"])}
+                                  for p in pending.get("pages", []) if isinstance(p, dict)]
+            else:
+                session.pop("_social_fb_paste", None)
     platforms = []
     for key, meta in _SOCIAL_PLATFORMS.items():
         client = data.get("clients", {}).get(key, {}) if isinstance(data.get("clients"), dict) else {}
@@ -7407,6 +7623,7 @@ def _admin_social_page():
     return render_template(
         "admin_social.html", csrf=_admin_csrf(), message=message,
         platforms=platforms, manual_only=_SOCIAL_MANUAL_ONLY,
+        fb_paste_pages=fb_paste_pages,
     )
 
 

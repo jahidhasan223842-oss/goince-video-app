@@ -13,7 +13,7 @@
 <p><span class="status">● Connected ({{ p.accounts|length }}টি)</span></p>
 <table><thead><tr><th>অ্যাকাউন্ট</th><th>Token</th><th></th></tr></thead><tbody>
 {% for a in p.accounts %}
-<tr><td>{{ a.label }}{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার Connect করুন</span>{% endif %}</td><td>{{ a.masked_token }}</td>
+<tr><td>{{ a.label }}{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার Connect করুন</span>{% endif %}{% if a.extra.auth_method == 'token' %} <span class="muted">— Token দিয়ে যুক্ত</span>{% endif %}</td><td>{{ a.masked_token }}</td>
 <td><form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="secondary">Test</button></form>
 <form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="danger">Remove</button></form></td></tr>
 {% endfor %}
@@ -28,7 +28,8 @@
 ২. App-এ <b>Facebook Login</b> ও <b>Pages API</b> যোগ করুন; Permissions: <code>pages_show_list, pages_manage_posts, pages_read_engagement</code>।<br>
 ৩. App Settings → Basic থেকে <b>App ID</b> (Client ID) ও <b>App Secret</b> নিচে বসান।<br>
 ৪. Facebook Login → Settings → Valid OAuth Redirect URIs-তে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
-৫. Connect চাপুন → Facebook-এ লগইন করে Page বাছুন। সব Page-ই যুক্ত হবে; যেটা লাগবে না সেটা Remove করুন। ভিডিও সীমা: একবারে ১ GB পর্যন্ত (এর বেশি হলে resumable upload লাগে — এখনো নেই)।</p>
+৫. Connect চাপুন → Facebook-এ লগইন করে Page বাছুন। সব Page-ই যুক্ত হবে; যেটা লাগবে না সেটা Remove করুন। ভিডিও সীমা: একবারে ১ GB পর্যন্ত (এর বেশি হলে resumable upload লাগে — এখনো নেই)।<br>
+⚠️ কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক — এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/…</code> URL-টি Meta-তে বসানো যায় না, তাই Connect-এর callback ব্যর্থ হবে। নিচের <b>Token দিয়ে যুক্ত করুন</b> — সেটাই এই অ্যাপের কাজের পথ।</p>
 {% elif p.key == 'instagram' %}
 <p>১. Facebook Page-এর সঙ্গে আপনার <b>Instagram Business/Creator অ্যাকাউন্ট</b> যুক্ত করুন (Page Settings → Linked accounts → Instagram)। ব্যক্তিগত (Personal) অ্যাকাউন্টে API দিয়ে পোস্ট হয় না।<br>
 ২. Facebook-এর মতোই একই <b>Meta app</b> ব্যবহার করুন — আলাদা app লাগে না। Meta app-এ Permissions: <code>instagram_basic, instagram_content_publish</code>।<br>
@@ -60,6 +61,36 @@
 <div class="actions" style="margin-top:8px">
 {% if p.client_configured %}<a class="btn" href="/admin/social/connect/{{ p.key }}">🔗 Connect {{ p.label }}</a>{% endif %}
 <form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_client"><input type="hidden" name="platform" value="{{ p.key }}"><button type="submit" class="danger secondary">Client মুছুন</button></form></div>
+{% if p.key == 'facebook' %}
+{# FACEBOOK_TOKEN_PASTE_V1: token paste is the working path — Meta's
+   Facebook Login for Business enforces HTTPS for redirect URIs, so
+   the local http callback URL cannot be registered. #}
+<div class="card" style="margin-top:10px">
+<h3>অথবা Token দিয়ে যুক্ত করুন — এটাই কাজের পথ</h3>
+<p>OAuth-এর <b>Connect</b> বোতাম রাখা আছে, কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক বলে এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/admin/social/callback/facebook</code> URL-টি Meta-তে বসানো যায় না — তাই Connect চাপলে callback ব্যর্থ হবে। Token দিয়ে যুক্ত করাই এই অ্যাপের কাজের পথ।</p>
+<p>১. <b>Graph API Explorer</b> (developers.facebook.com/tools/explorer) খুলুন → উপরে <b>Meta App: “Goince Video Post”</b> বাছুন → <b>User Token</b> → <b>Add a Permission</b> → <code>pages_show_list, pages_read_engagement, pages_manage_posts</code> টিক দিন → <b>Generate Access Token</b> → Facebook-এ অনুমতি দিন → token-টি কপি করুন।<br>
+২. Token-টি নিচে বসিয়ে <b>Token যাচাই করুন</b> চাপুন → আপনার Page-গুলো দেখাবে → যেগুলো যুক্ত করতে চান টিক দিয়ে <b>Page যুক্ত করুন</b> চাপুন। Page-এর token সরাসরি বসালেও চলবে — তখন Page-টি সরাসরি যুক্ত হবে।</p>
+<p class="muted">⚠️ এই token শুধু আপনার নিজের Page-এর জন্য — কাউকে দেবেন না, কোথাও পোস্ট করবেন না। উপরে Client ID/Secret বসানো থাকলে যাচাইয়ের সময় token-টি দীর্ঘমেয়াদী (~৬০ দিনের) token-এ বদলে নেওয়া হবে; না বসানো থাকলে Explorer-এর token কয়েক ঘণ্টার মধ্যে মেয়াদোত্তীর্ণ হবে।</p>
+<form method="post" action="/admin/social">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="paste_facebook_token">
+<label>Facebook access token</label>
+<input type="password" name="fb_token" placeholder="EAA..." autocomplete="off">
+<div class="actions"><button type="submit">Token যাচাই করুন</button></div>
+</form>
+{% if fb_paste_pages %}
+<form method="post" action="/admin/social" style="margin-top:10px">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="save_pasted_pages">
+<p><b>কোন Page যুক্ত করবেন?</b></p>
+{% for pg in fb_paste_pages %}
+<label><input type="checkbox" name="page_ids" value="{{ pg.id }}" checked> {{ pg.name }} ({{ pg.id }})</label><br>
+{% endfor %}
+<div class="actions"><button type="submit">Page যুক্ত করুন</button></div>
+</form>
+{% endif %}
+</div>
+{% endif %}
 {% elif p.key == 'telegram' %}
 <details class="section" style="margin:10px 0"><summary><span class="num">?</span> সেটআপ গাইড — সংক্ষেপে</summary><div class="content">
 <p>১. Telegram-এ <b>@BotFather</b>-কে খুলে <code>/newbot</code> পাঠান → নাম দিন → BotFather যে token দেয় সেটা নিচে বসান।<br>
