@@ -64,7 +64,7 @@ required_markers = [
     "PRICE_BADGE_ANCHOR_V1", "GEMINI_SELECTION_AUDIT_V1",
     "SINGLE_VOICE_SELECTOR_V1", "MOTION_EFFECTS_ALL_V1",
     "VOICE_PROVIDERS_REMOVED_V1", "MOTION_OFF_V1", "MOTION_PRESET_FIX_V1",
-    "SOCIAL_MEDIA_POSTING_V1",
+    "SOCIAL_MEDIA_POSTING_V1", "SOCIAL_POST_FIELDS_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:

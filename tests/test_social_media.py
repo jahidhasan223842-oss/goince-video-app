@@ -16,9 +16,12 @@ Run:  PYTHONPATH=/tmp/pylibs python3 -m unittest tests.test_social_media -v
 from the app root, in a scratch copy (never the live repo copy).
 No real account or key is used anywhere here.
 """
+import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import unittest
@@ -288,12 +291,42 @@ class SocialMediaTests(unittest.TestCase):
         self.assertIn("state মেলেনি", resp.get_data(as_text=True))
 
     # -- publishing (mocked) -------------------------------------------------
-    def _post_video(self, account_ids, caption="Test Product\n\nএখনই অর্ডার করুন"):
+    def _post_video(self, account_ids, caption="Test Product\n\nএখনই অর্ডার করুন", extra=None):
         csrf = self._admin_csrf("/admin/social/post")
-        return self.client.post("/admin/social/post", data={
+        data = {
             "csrf_token": csrf, "video": VIDEO_NAME,
             "caption": caption, "accounts": account_ids,
-        }, follow_redirects=True)
+        }
+        if extra:
+            data.update(extra)
+        return self.client.post("/admin/social/post", data=data, follow_redirects=True)
+
+    def _all_accounts(self):
+        return [
+            {"id": "facebook:111", "platform": "facebook", "label": "Goince",
+             "remote_id": "111", "access_token": "PAGE-TOKEN-DUMMY-1111",
+             "expires_at": None, "extra": {}},
+            {"id": "instagram:999", "platform": "instagram", "label": "@goince",
+             "remote_id": "999", "access_token": "PAGE-TOKEN-DUMMY-1111",
+             "expires_at": None, "extra": {}},
+            {"id": "tiktok:tt-open-1", "platform": "tiktok", "label": "Goince TT",
+             "remote_id": "tt-open-1", "access_token": "TT-ACCESS-DUMMY",
+             "refresh_token": "TT-REFRESH-DUMMY",
+             "expires_at": time.time() + 3600, "extra": {}},
+            {"id": "youtube:UC123", "platform": "youtube", "label": "Goince Channel",
+             "remote_id": "UC123", "access_token": "YT-ACCESS-DUMMY",
+             "refresh_token": "YT-REFRESH-DUMMY",
+             "expires_at": time.time() + 3600, "extra": {}},
+            {"id": "telegram:@goince", "platform": "telegram", "label": "Telegram @goince",
+             "remote_id": "@goince", "access_token": "123456:ABCDEF-DUMMY-TOKEN-1234567890",
+             "expires_at": None, "extra": {"chat_id": "@goince"}},
+        ]
+
+    def _tiny_jpeg(self):
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 36), "red").save(buf, "JPEG")
+        return buf.getvalue()
 
     def test_publish_facebook_call_shape(self):
         self._login()
@@ -497,6 +530,190 @@ class SocialMediaTests(unittest.TestCase):
         # Masked token is shown on the connect page, not the post page.
         connect = self.client.get("/admin/social")
         self.assertIn("••••••1111", connect.get_data(as_text=True))
+
+
+    # -- SOCIAL_POST_FIELDS_V1: per-platform fields, preview, thumbnail --
+    def test_post_page_per_platform_fields_and_preview_no_accounts(self):
+        self._login()
+        page = self.client.get("/admin/social/post")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        for field in ("yt_title", "yt_description", "yt_tags", "tt_title",
+                      "ig_caption", "fb_description", "tg_caption", "thumb_file"):
+            self.assertIn('name="%s"' % field, html)
+        for label in ("YouTube", "Instagram", "TikTok", "Facebook", "Telegram"):
+            self.assertIn(label, html)
+        self.assertIn("প্রিভিউ", html)
+        self.assertIn("আগে কানেক্ট করুন", html)  # no accounts yet
+        self.assertIn("/admin/social/frame/", html)  # thumbnail JS hook
+
+    def test_post_page_groups_accounts_by_platform(self):
+        self._login()
+        self._seed([self._all_accounts()[0], self._all_accounts()[4]])
+        page = self.client.get("/admin/social/post")
+        html = page.get_data(as_text=True)
+        self.assertIn("Facebook Page", html)
+        self.assertIn("Goince", html)
+        self.assertIn("Telegram @goince", html)
+        self.assertIn("TikTok", html)
+        self.assertIn("আগে কানেক্ট করুন", html)  # platforms with no account
+
+    def test_publish_uses_per_platform_values(self):
+        self._login()
+        self._seed(self._all_accounts(), self._seed_clients())
+        seen = {"fb": None, "ig": None, "tt": None, "yt": None, "tg": None, "thumb": []}
+
+        def fake_post(url, data=None, files=None, headers=None, json=None, **kw):
+            if "graph-video.facebook.com" in url:
+                seen["fb"] = data
+                return FakeResponse(200, {"id": "FBVID9"})
+            if url.endswith("/999/media"):
+                seen["ig"] = data
+                return FakeResponse(200, {"id": "CONT9", "uri": "https://rupload.facebook.com/ig-api-upload/v21.0/CONT9"})
+            if url.endswith("/media_publish"):
+                return FakeResponse(200, {"id": "MEDIA9"})
+            if "creator_info" in url:
+                return FakeResponse(200, {"data": {}})
+            if "video/init" in url:
+                seen["tt"] = json
+                return FakeResponse(200, {"data": {
+                    "publish_id": "PUB9",
+                    "upload_url": "https://open-upload.tiktokapis.com/video/upload/?upload_id=9"}})
+            if "status/fetch" in url:
+                return FakeResponse(200, {"data": {"status": "PUBLISH_COMPLETE",
+                                                   "share_url": "https://www.tiktok.com/@goince/video/999"}})
+            if "thumbnails/set" in url:
+                seen["thumb"].append(url)
+                return FakeResponse(200, {"items": [{"default": {"url": "https://i.ytimg.com/9.jpg"}}]})
+            if "upload/youtube" in url:
+                seen["yt"] = json
+                return FakeResponse(200, {}, headers={"Location": "https://upload.example/session/9"})
+            if "sendVideo" in url:
+                seen["tg"] = data
+                return FakeResponse(200, {"ok": True, "result": {"message_id": 9}})
+            raise AssertionError("unexpected POST " + url)
+
+        def fake_put(url, data=None, headers=None, **kw):
+            if "rupload.facebook.com" in url:
+                return FakeResponse(200, {"success": True})
+            if "open-upload.tiktokapis.com" in url:
+                return FakeResponse(201, {})
+            if "upload.example" in url:
+                return FakeResponse(200, {"id": "YTVID9"})
+            raise AssertionError("unexpected PUT " + url)
+
+        def fake_get(url, params=None, **kw):
+            if (params or {}).get("fields") == "status_code":
+                return FakeResponse(200, {"status_code": "FINISHED"})
+            if (params or {}).get("fields") == "permalink":
+                return FakeResponse(200, {"permalink": "https://www.instagram.com/p/MEDIA9/"})
+            raise AssertionError("unexpected GET " + url)
+
+        extra = {
+            "yt_title": "YT Title Here", "yt_description": "YT Desc Here",
+            "yt_tags": "bag sealer, kitchen",
+            "tt_title": "TT Title #fyp", "ig_caption": "IG Cap #goince",
+            "fb_description": "FB Desc Here", "tg_caption": "TG Cap Here",
+        }
+        with mock.patch.object(self.app.requests, "post", side_effect=fake_post), \
+             mock.patch.object(self.app.requests, "put", side_effect=fake_put), \
+             mock.patch.object(self.app.requests, "get", side_effect=fake_get), \
+             mock.patch("time.sleep", return_value=None):
+            resp = self._post_video([a["id"] for a in self._all_accounts()], extra=extra)
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertEqual(seen["fb"]["description"], "FB Desc Here")
+        self.assertEqual(seen["fb"]["title"], "FB Desc Here")
+        self.assertEqual(seen["ig"]["caption"], "IG Cap #goince")
+        self.assertEqual(seen["tt"]["post_info"]["title"], "TT Title #fyp")
+        self.assertEqual(seen["yt"]["snippet"]["title"], "YT Title Here")
+        self.assertEqual(seen["yt"]["snippet"]["description"], "YT Desc Here")
+        self.assertEqual(seen["yt"]["snippet"]["tags"], ["bag sealer", "kitchen"])
+        self.assertEqual(seen["tg"]["caption"], "TG Cap Here")
+        self.assertEqual(seen["thumb"], [])  # no thumbnail uploaded -> no thumbnails.set
+        for url in ("https://www.facebook.com/FBVID9", "https://www.instagram.com/p/MEDIA9/",
+                    "https://www.tiktok.com/@goince/video/999",
+                    "https://www.youtube.com/watch?v=YTVID9", "https://t.me/goince/9"):
+            self.assertIn(url, html)
+
+    def test_youtube_thumbnail_success_and_failure(self):
+        self._login()
+        self._seed([self._all_accounts()[3]], self._seed_clients())
+        jpeg = self._tiny_jpeg()
+
+        def post_with_thumb(thumb_status, thumb_body):
+            csrf = self._admin_csrf("/admin/social/post")
+            data = {
+                "csrf_token": csrf, "video": VIDEO_NAME,
+                "caption": "Test Product\n\nএখনই অর্ডার করুন",
+                "accounts": ["youtube:UC123"],
+                "yt_title": "YT Title", "yt_description": "YT Desc", "yt_tags": "",
+                "tt_title": "", "ig_caption": "", "fb_description": "", "tg_caption": "",
+                "thumb_file": (io.BytesIO(jpeg), "thumb.jpg"),
+            }
+
+            def fake_post(url, data=None, headers=None, json=None, **kw):
+                if "thumbnails/set" in url:
+                    self.assertIn("videoId=YTVID9", url)
+                    self.assertEqual(headers.get("Content-Type"), "image/jpeg")
+                    return FakeResponse(thumb_status, thumb_body)
+                if "upload/youtube" in url:
+                    return FakeResponse(200, {}, headers={"Location": "https://upload.example/session/9"})
+                raise AssertionError("unexpected POST " + url)
+
+            with mock.patch.object(self.app.requests, "post", side_effect=fake_post), \
+                 mock.patch.object(self.app.requests, "put",
+                                   return_value=FakeResponse(200, {"id": "YTVID9"})):
+                return self.client.post("/admin/social/post", data=data,
+                                        content_type="multipart/form-data", follow_redirects=True)
+
+        resp = post_with_thumb(200, {"items": [{"default": {"url": "https://i.ytimg.com/9.jpg"}}]})
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("https://www.youtube.com/watch?v=YTVID9", resp.get_data(as_text=True))
+        self.assertIn("Thumbnail বসানো হয়েছে", resp.get_data(as_text=True))
+
+        resp = post_with_thumb(403, {"error": {"message": "The channel is not verified.", "code": 403}})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("https://www.youtube.com/watch?v=YTVID9", html)
+        self.assertIn("Thumbnail বসানো যায়নি", html)
+        self.assertIn("The channel is not verified.", html)
+
+    def test_limits_enforced_server_side(self):
+        self._login()
+        self._seed([self._all_accounts()[3]], self._seed_clients())
+        with mock.patch.object(self.app.requests, "post",
+                               side_effect=AssertionError("must not publish on invalid fields")):
+            resp = self._post_video(["youtube:UC123"], extra={"yt_title": "x" * 101})
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("১০০ অক্ষর", resp.get_data(as_text=True))
+        with mock.patch.object(self.app.requests, "post",
+                               side_effect=AssertionError("must not publish on invalid fields")):
+            resp = self._post_video(["youtube:UC123"], extra={"tt_title": "y" * 2201})
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("২২০০", resp.get_data(as_text=True))
+
+    def test_frame_route(self):
+        self._login()
+        # The dummy file is not a real video -> ffmpeg cannot read it -> 404.
+        resp = self.client.get("/admin/social/frame/" + VIDEO_NAME)
+        self.assertEqual(resp.status_code, 404)
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not available")
+        real = ROOT / "output" / VIDEO_NAME
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", "color=c=red:s=320x240:d=1",
+                        "-pix_fmt", "yuv420p", str(real)],
+                       check=True, timeout=60)
+        resp = self.client.get("/admin/social/frame/" + VIDEO_NAME)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.content_type, "image/jpeg")
+        self.assertGreater(len(resp.data), 100)
+        bad = self.client.get("/admin/social/frame/not-a-video.mp4")
+        self.assertEqual(bad.status_code, 404)
+        anon = self.app.app.test_client()
+        self.assertEqual(anon.get("/admin/social/frame/" + VIDEO_NAME,
+                                  follow_redirects=False).status_code, 302)
 
 
 if __name__ == "__main__":

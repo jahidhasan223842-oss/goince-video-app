@@ -1327,3 +1327,76 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   host (some 2026 docs say Meta now routes video uploads through
   `graph.facebook.com` too), and TikTok's approval/private-post
   behaviour for an unaudited app.
+
+## §26 — Per-platform post fields, preview & thumbnail (2026-12-02, user request)
+
+- **Ask (Bangla):** on the "ভিডিও পোস্ট করুন" page — (1) let me SELECT which
+  platforms to post to; (2) a per-platform PREVIEW of what the post will
+  look like after posting, selectable per platform; (3) per-platform
+  Title / Description / Thumbnail / Tags options — each platform's posting
+  rules differ — manageable from this one page.
+- **What was built (marker `SOCIAL_POST_FIELDS_V1`):**
+  - **Platform selection:** accounts are now grouped by platform
+    (Facebook Page / Instagram / TikTok / YouTube / Telegram), each
+    account individually checkable; a platform with no connected account
+    shows disabled with a short "আগে কানেক্ট করুন" link to /admin/social.
+    Posting goes only to the selected accounts (unchanged behaviour).
+  - **Live per-platform preview:** tabs (YouTube / Instagram / TikTok /
+    Facebook / Telegram) on the same page, updating live as he types
+    (title, description, caption, tags, channel/page label from the
+    checked account). Works with ZERO accounts connected — preview is
+    driven by the selected video + typed fields. Labelled honestly as an
+    approximation, not the platform's real rendering.
+  - **Per-platform fields** (collapsible sections, the first platform
+    with a checked account opens by default): YouTube — Title (100),
+    Description (5000 bytes), Tags (500 total, 30 each), Thumbnail;
+    TikTok — Title (2200 UTF-16 units, hashtags inline); Instagram —
+    Caption (2200); Facebook — Description (5000 app cap); Telegram —
+    Caption (1024). Character counters in the UI (bytes for YouTube
+    description, UTF-16 units for TikTok) + the same limits enforced
+    server-side — over-limit submits are rejected with a clear Bengali
+    error before anything is posted, and typed values are kept. The
+    shared Caption box stays as the base text that prefills the fields
+    (auto-sync unless a field was edited by hand; per-section "Caption
+    থেকে আবার নিন" re-syncs). Prefill comes only from the job's product
+    title + CTA scene text — nothing invented.
+  - **Thumbnail:** default is the video's first frame (ffmpeg, cached
+    in the system temp dir, served by new admin-only route
+    `/admin/social/frame/<video>`); or upload a JPG/PNG (validated as a
+    real image, ≤2 MB — the app's form cap; YouTube itself allows 50 MB).
+    The chosen thumbnail shows in every preview and is uploaded to
+    YouTube via `thumbnails.set` when YouTube is selected.
+  - **Honest gaps (no fake fields):** Instagram and TikTok get NO
+    thumbnail upload — the cover is a video frame via their APIs, and
+    the UI says so in one line each. Facebook gets NO title/tags fields
+    — the `/{page-id}/videos` endpoint takes description only (title is
+    still derived from the description's first line, as before).
+  - **Backend:** publishers now take a per-platform `meta` dict and
+    return `(ok, url, error, note)`; YouTube uses its title/description/
+    tags + thumbnail, TikTok its title, Instagram its caption, Facebook
+    its description, Telegram its caption. A failed thumbnail upload
+    does NOT fail the video post — it is shown as a note with the exact
+    API error (e.g. an unverified channel). TikTok no longer silently
+    truncates an over-long title — it errors instead.
+- **Limits verified (2026-12-02, providers' own docs):** TikTok title
+  ≤2200 UTF-16 units (developers.tiktok.com Direct Post reference);
+  YouTube title 100 / description 5000 bytes / tags 500 total, 30 each,
+  no `<`/`>` (YouTube Data API v3 docs); thumbnails.set needs a
+  phone-verified channel; Instagram caption 2200 and Telegram caption
+  1024 were already enforced.
+- **Bug caught by the new tests:** the Instagram container POST still
+  sent the shared caption instead of the per-platform caption — fixed;
+  all other publishers already used their meta values.
+- **Verification (scratch copy, mocked HTTP, dummy tokens only):**
+  `py_compile` OK; `tests/smoke_test.py` PASS (marker pinned);
+  `tests/test_social_media.py` now 24 tests, all PASS (6 new: fields +
+  preview render with no accounts, platform grouping, publish uses
+  per-platform values for all 5 platforms, YouTube thumbnail success +
+  verified-channel failure note, server-side limits, frame route
+  with a real ffmpeg video + 404s); full suite 66 tests PASS
+  (social 24, Gemini 13, voice 15, motion 14, quotas).
+- NOT live-verified (VM has no real browser/accounts — no live post
+  made): donal must on his PC after `git pull` + restart — open
+  /admin/social/post, pick a video, check the preview tabs switch and
+  update as he types, set a YouTube title/tags/thumbnail, and post one
+  real video to a connected platform.

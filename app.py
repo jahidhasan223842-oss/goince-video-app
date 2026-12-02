@@ -6814,45 +6814,233 @@ def _social_fit_warnings(info, size_bytes):
     return warnings
 
 
+# SOCIAL_POST_FIELDS_V1 — per-platform Title/Description/Thumbnail/Tags
+# on the post page. Limits verified against the providers' own docs
+# (checked 2026-12-02):
+# - YouTube (Data API v3 videos.insert): title ≤100 chars, description
+#   ≤5000 bytes, tags ≤500 chars total (each tag ≤30 chars), no "<" or
+#   ">" in title/description. Custom thumbnail via thumbnails.set; needs
+#   a phone-verified channel (the API's own file limit is 50 MB, but
+#   this app's form cap is 2 MB, so the upload here is capped at 2 MB).
+# - TikTok (Content Posting API): post_info.title ≤2200 UTF-16 units,
+#   hashtags/mentions inline; the cover is a video frame — no custom
+#   thumbnail image via the API.
+# - Instagram (Graph API): caption ≤2200 chars; the cover is a video
+#   frame — no custom thumbnail via the API.
+# - Facebook (graph-video /{page-id}/videos): description only; the
+#   endpoint takes no separate title/tags (the title is derived from
+#   the description's first line, as before).
+# - Telegram (Bot API sendVideo): caption ≤1024 chars.
+# Where a platform does not accept a field, the UI does not offer it —
+# it says so in one honest line instead.
+_SOCIAL_FIELD_LIMITS = {
+    "youtube": {"title": 100, "description_bytes": 5000, "tags_total": 500, "tag_max": 30},
+    "tiktok": {"title_utf16": 2200},
+    "instagram": {"caption": 2200},
+    "facebook": {"description": 5000},
+    "telegram": {"caption": 1024},
+}
+
+
+def _social_utf16_len(text):
+    """Length in UTF-16 code units (how TikTok counts; emoji count as 2)."""
+    return len(str(text or "").encode("utf-16-le")) // 2
+
+
+def _social_prefill_fields(caption, product_title):
+    """Per-platform field defaults from the user's own words only:
+    product title + CTA scene text (the shared caption). Nothing invented."""
+    title = (product_title or "").strip()
+    if not title and (caption or "").strip():
+        title = (caption or "").strip().splitlines()[0].strip()
+    return {
+        "yt_title": title[:100],
+        "yt_description": caption or "",
+        "yt_tags": "",
+        "tt_title": caption or "",
+        "ig_caption": caption or "",
+        "fb_description": caption or "",
+        "tg_caption": caption or "",
+    }
+
+
+def _social_parse_tags(raw):
+    """Comma-separated tags -> list, de-duplicated, order kept."""
+    out = []
+    for tag in str(raw or "").split(","):
+        tag = tag.strip()
+        if tag and tag not in out:
+            out.append(tag)
+    return out
+
+
+def _social_fields_from_form(form, caption, product_title):
+    """Read per-platform fields; a missing field falls back to the
+    prefill (shared caption). Returns (fields, error_or_None) — fields
+    is always the parsed dict, so a failed submit keeps the typed values."""
+    prefill = _social_prefill_fields(caption, product_title)
+    fields = {}
+    for key, default in prefill.items():
+        value = form.get(key)
+        fields[key] = default if value is None else value
+    limits = _SOCIAL_FIELD_LIMITS
+    yt_title = fields["yt_title"]
+    if len(yt_title) > limits["youtube"]["title"]:
+        return fields, f"YouTube Title ১০০ অক্ষরের বেশি হতে পারবে না (এখন {len(yt_title)} অক্ষর)।"
+    if "<" in yt_title or ">" in yt_title:
+        return fields, "YouTube Title-এ < বা > চিহ্ন দেওয়া যাবে না (YouTube নেয় না)।"
+    yt_desc = fields["yt_description"]
+    if len(yt_desc.encode("utf-8")) > limits["youtube"]["description_bytes"]:
+        return fields, "YouTube Description ৫০০০ বাইটের বেশি হতে পারবে না।"
+    if "<" in yt_desc or ">" in yt_desc:
+        return fields, "YouTube Description-এ < বা > চিহ্ন দেওয়া যাবে না (YouTube নেয় না)।"
+    tags = _social_parse_tags(fields["yt_tags"])
+    if len(",".join(tags)) > limits["youtube"]["tags_total"]:
+        return fields, "YouTube Tags মোট ৫০০ অক্ষরের বেশি হতে পারবে না (কমা সহ)।"
+    for tag in tags:
+        if len(tag) > limits["youtube"]["tag_max"]:
+            return fields, f"একটি YouTube Tag ৩০ অক্ষরের বেশি হতে পারবে না: “{tag[:40]}”।"
+        if "<" in tag or ">" in tag:
+            return fields, "YouTube Tag-এ < বা > চিহ্ন দেওয়া যাবে না।"
+    if _social_utf16_len(fields["tt_title"]) > limits["tiktok"]["title_utf16"]:
+        return fields, "TikTok Title ২২০০ অক্ষরের বেশি হতে পারবে না।"
+    if len(fields["ig_caption"]) > limits["instagram"]["caption"]:
+        return fields, "Instagram Caption ২২০০ অক্ষরের বেশি হতে পারবে না।"
+    if len(fields["fb_description"]) > limits["facebook"]["description"]:
+        return fields, "Facebook Description ৫০০০ অক্ষরের বেশি হতে পারবে না।"
+    if len(fields["tg_caption"]) > limits["telegram"]["caption"]:
+        return fields, "Telegram Caption ১০২৪ অক্ষরের বেশি হতে পারবে না।"
+    return fields, None
+
+
+def _social_frame_path(video_path):
+    """First frame of the video as a JPEG, cached in the system temp dir.
+    Returns a Path, or None when ffmpeg is missing/fails."""
+    try:
+        stat = video_path.stat()
+    except OSError:
+        return None
+    cache_dir = Path(_admin_tempfile.gettempdir()) / "goince-social-thumbs"
+    key = f"{video_path.name}-{int(stat.st_mtime)}-{stat.st_size}.jpg"
+    out = cache_dir / key
+    if out.is_file() and out.stat().st_size > 0:
+        return out
+    if not shutil.which("ffmpeg"):
+        return None
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-ss", "0", "-i", str(video_path),
+             "-frames:v", "1", "-q:v", "4", str(out)],
+            capture_output=True, text=True, timeout=60)
+        if result.returncode == 0 and out.is_file() and out.stat().st_size > 0:
+            return out
+    except Exception:
+        return None
+    return None
+
+
+_THUMB_EXTS = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+_THUMB_MAX_BYTES = 2 * 1024 * 1024  # app form cap (MAX_CONTENT_LENGTH)
+
+
+def _social_save_thumbnail(upload):
+    """Validate an uploaded thumbnail image. Returns (temp_path, error).
+    The caller must delete the temp file afterwards. No file -> (None, None).
+    YouTube's own limit is 50 MB, but this app's form cannot carry more
+    than 2 MB, so the upload here is capped at 2 MB."""
+    if not upload or not upload.filename:
+        return None, None
+    name = str(upload.filename or "")
+    ext = Path(name).suffix.lower()
+    if ext not in _THUMB_EXTS:
+        return None, "Thumbnail শুধু JPG বা PNG ছবি হতে হবে।"
+    raw = upload.read(_THUMB_MAX_BYTES + 1)
+    if len(raw) > _THUMB_MAX_BYTES:
+        return None, "Thumbnail ২ MB-এর বেশি হতে পারবে না (ছোট JPG/PNG দিন)।"
+    import io
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            img.verify()
+            if img.format not in ("JPEG", "PNG"):
+                return None, "Thumbnail শুধু JPG বা PNG ছবি হতে হবে।"
+    except Exception:
+        return None, "Thumbnail ফাইলটি সঠিক ছবি নয়।"
+    try:
+        handle = _admin_tempfile.NamedTemporaryFile(prefix="goince-thumb-", suffix=ext, delete=False)
+        handle.write(raw)
+        handle.close()
+        return Path(handle.name), None
+    except OSError:
+        return None, "Thumbnail সংরক্ষণ করা যায়নি।"
+
+
+def _social_youtube_thumbnail(token, video_id, thumb_path):
+    """Upload a custom thumbnail via thumbnails.set. Returns (ok, error).
+    Needs a phone-verified channel; any failure is reported, never silent."""
+    mime = _THUMB_EXTS.get(Path(thumb_path).suffix.lower(), "image/jpeg")
+    try:
+        raw = Path(thumb_path).read_bytes()
+        resp = requests.post(
+            "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
+            "?uploadType=media&videoId=" + str(video_id),
+            headers={"Authorization": "Bearer " + token, "Content-Type": mime},
+            data=raw, timeout=120)
+        body = _social_http_ok(resp)
+        if resp.status_code not in (200, 201):
+            return False, _social_error_text(body, f"Thumbnail বসানো ব্যর্থ (HTTP {resp.status_code})")
+        return True, None
+    except Exception as exc:
+        return False, "Thumbnail বসাতে সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+
+
 # -- Publishers: each returns (ok, post_url_or_None, error_or_None) -------
 
-def _social_publish_facebook(acct, video_path, caption, data):
+def _social_publish_facebook(acct, video_path, caption, data, meta=None):
     token, err = _social_access_token(acct, data)
     if err:
-        return False, None, err
+        return False, None, err, None
     if video_path.stat().st_size > 1024 * 1024 * 1024:
-        return False, None, "ভিডিও ১ GB-এর বেশি — Facebook resumable upload এখনো এই অ্যাপে নেই। ছোট ভিডিও বানান।"
-    title = (caption or "").strip().splitlines()[0][:100] if (caption or "").strip() else str(acct.get("label") or "Goince video")
+        return False, None, "ভিডিও ১ GB-এর বেশি — Facebook resumable upload এখনো এই অ্যাপে নেই। ছোট ভিডিও বানান।", None
+    # SOCIAL_POST_FIELDS_V1: the videos endpoint takes no separate
+    # title/tags — description only; title is the first line, as before.
+    description = (meta or {}).get("description") if meta else None
+    if description is None:
+        description = caption or ""
+    title = description.strip().splitlines()[0][:100] if description.strip() else str(acct.get("label") or "Goince video")
     try:
         with open(video_path, "rb") as handle:
             resp = requests.post(
                 "https://graph-video.facebook.com/" + _SOCIAL_GRAPH_VERSION + "/" + str(acct["remote_id"]) + "/videos",
-                data={"access_token": token, "title": title, "description": caption or ""},
+                data={"access_token": token, "title": title, "description": description},
                 files={"source": (video_path.name, handle, "video/mp4")}, timeout=600)
         body = _social_http_ok(resp)
         if resp.status_code != 200 or not body.get("id"):
-            return False, None, _social_error_text(body, f"Facebook upload ব্যর্থ (HTTP {resp.status_code})")
-        return True, "https://www.facebook.com/" + str(body["id"]), None
+            return False, None, _social_error_text(body, f"Facebook upload ব্যর্থ (HTTP {resp.status_code})"), None
+        return True, "https://www.facebook.com/" + str(body["id"]), None, None
     except Exception as exc:
-        return False, None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
+        return False, None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
 
 
-def _social_publish_instagram(acct, video_path, caption, data):
+def _social_publish_instagram(acct, video_path, caption, data, meta=None):
     token, err = _social_access_token(acct, data)
     if err:
-        return False, None, err
-    if caption and len(caption) > 2200:
-        return False, None, "Instagram caption ২২০০ অক্ষরের বেশি হতে পারবে না — ছোট করুন।"
+        return False, None, err, None
+    text = (meta or {}).get("caption") if meta else None
+    if text is None:
+        text = caption or ""
+    if text and len(text) > 2200:
+        return False, None, "Instagram caption ২২০০ অক্ষরের বেশি হতে পারবে না — ছোট করুন।", None
     ig_id = str(acct["remote_id"])
     try:
         # 1. Resumable container — Meta returns {id, uri} (rupload host).
         resp = requests.post(
             _social_graph_base() + "/" + ig_id + "/media",
             data={"media_type": "REELS", "upload_type": "resumable",
-                  "caption": caption or "", "access_token": token}, timeout=60)
+                  "caption": text, "access_token": token}, timeout=60)
         body = _social_http_ok(resp)
         if resp.status_code != 200 or not body.get("id"):
-            return False, None, _social_error_text(body, f"Instagram container তৈরি ব্যর্থ (HTTP {resp.status_code})")
+            return False, None, _social_error_text(body, f"Instagram container তৈরি ব্যর্থ (HTTP {resp.status_code})"), None
         container_id = str(body["id"])
         upload_url = str(body.get("uri") or body.get("video_upload_url") or "")
         if not upload_url:
@@ -6868,7 +7056,7 @@ def _social_publish_instagram(acct, video_path, caption, data):
             data=raw, headers={"offset": "0", "file_size": str(size)}, timeout=600)
         if put_resp.status_code not in (200, 201):
             return False, None, _social_error_text(
-                _social_http_ok(put_resp), f"Instagram-এ ভিডিও bytes পাঠানো ব্যর্থ (HTTP {put_resp.status_code})")
+                _social_http_ok(put_resp), f"Instagram-এ ভিডিও bytes পাঠানো ব্যর্থ (HTTP {put_resp.status_code})"), None
         # 3. Poll until Meta finishes processing the container.
         status = ""
         for _attempt in range(20):
@@ -6881,35 +7069,42 @@ def _social_publish_instagram(acct, video_path, caption, data):
             if status in ("FINISHED", "PUBLISHED"):
                 break
             if status in ("ERROR", "EXPIRED"):
-                return False, None, "Instagram ভিডিও প্রসেস করতে পারেনি: " + _social_clean_log(str(poll_body))[:300]
+                return False, None, "Instagram ভিডিও প্রসেস করতে পারেনি: " + _social_clean_log(str(poll_body))[:300], None
         if status not in ("FINISHED", "PUBLISHED"):
             return False, None, ("Instagram এখনো ভিডিও প্রসেস করছে (container " + container_id
-                                 + ") — কিছুক্ষণ পরে আবার Post চাপুন, একই ভিডিও দিয়ে।")
+                                 + ") — কিছুক্ষণ পরে আবার Post চাপুন, একই ভিডিও দিয়ে।"), None
         # 4. Publish the container, then read its permalink.
         pub = requests.post(
             _social_graph_base() + "/" + ig_id + "/media_publish",
             data={"creation_id": container_id, "access_token": token}, timeout=60)
         pub_body = _social_http_ok(pub)
         if pub.status_code != 200 or not pub_body.get("id"):
-            return False, None, _social_error_text(pub_body, f"Instagram publish ব্যর্থ (HTTP {pub.status_code})")
+            return False, None, _social_error_text(pub_body, f"Instagram publish ব্যর্থ (HTTP {pub.status_code})"), None
         media_id = str(pub_body["id"])
         try:
             got = requests.get(_social_graph_base() + "/" + media_id,
                                params={"fields": "permalink", "access_token": token}, timeout=30)
             permalink = (_social_http_ok(got) or {}).get("permalink")
             if permalink:
-                return True, str(permalink), None
+                return True, str(permalink), None, None
         except Exception:
             pass
-        return True, "https://www.instagram.com/p/" + media_id, None
+        return True, "https://www.instagram.com/p/" + media_id, None, None
     except Exception as exc:
-        return False, None, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
+        return False, None, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
 
 
-def _social_publish_tiktok(acct, video_path, caption, data):
+def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
     token, err = _social_access_token(acct, data)
     if err:
-        return False, None, err
+        return False, None, err, None
+    # SOCIAL_POST_FIELDS_V1: title comes from the per-platform field;
+    # over-limit is an error, never a silent truncation.
+    title = (meta or {}).get("title") if meta else None
+    if title is None:
+        title = caption or ""
+    if _social_utf16_len(title) > 2200:
+        return False, None, "TikTok Title ২২০০ অক্ষরের বেশি হতে পারবে না — ছোট করুন।", None
     size = video_path.stat().st_size
     chunk_size = 10 * 1024 * 1024
     total_chunks = max(1, -(-size // chunk_size))
@@ -6921,7 +7116,7 @@ def _social_publish_tiktok(acct, video_path, caption, data):
         init = requests.post(
             "https://open.tiktokapis.com/v2/post/publish/video/init/",
             headers=headers,
-            json={"post_info": {"title": (caption or "")[:2200], "privacy_level": "PUBLIC",
+            json={"post_info": {"title": title, "privacy_level": "PUBLIC",
                                 "disable_duet": False, "disable_comment": False, "disable_stitch": False},
                   "source_info": {"source": "FILE_UPLOAD", "video_size": size,
                                   "chunk_size": chunk_size, "total_chunk_count": total_chunks}},
@@ -6929,7 +7124,7 @@ def _social_publish_tiktok(acct, video_path, caption, data):
         init_body = _social_http_ok(init)
         if init.status_code != 200 or not isinstance(init_body.get("data"), dict) \
                 or not init_body["data"].get("upload_url"):
-            return False, None, _social_error_text(init_body, f"TikTok upload শুরু ব্যর্থ (HTTP {init.status_code})")
+            return False, None, _social_error_text(init_body, f"TikTok upload শুরু ব্যর্থ (HTTP {init.status_code})"), None
         publish_id = str(init_body["data"].get("publish_id") or "")
         upload_url = str(init_body["data"]["upload_url"])
         with open(video_path, "rb") as handle:
@@ -6943,7 +7138,7 @@ def _social_publish_tiktok(acct, video_path, caption, data):
                          "Content-Range": f"bytes {start}-{end - 1}/{size}"}, timeout=600)
             if put.status_code not in (200, 201):
                 return False, None, _social_error_text(
-                    _social_http_ok(put), f"TikTok-এ ভিডিও chunk পাঠানো ব্যর্থ (HTTP {put.status_code})")
+                    _social_http_ok(put), f"TikTok-এ ভিডিও chunk পাঠানো ব্যর্থ (HTTP {put.status_code})"), None
         status = ""
         share_url = ""
         for _attempt in range(12):
@@ -6957,33 +7152,46 @@ def _social_publish_tiktok(acct, video_path, caption, data):
             if status == "PUBLISH_COMPLETE":
                 break
             if status == "FAILED":
-                return False, None, "TikTok পোস্ট ব্যর্থ: " + _social_error_text(st_body, st_data.get("fail_reason") or "FAILED")[:300]
+                return False, None, "TikTok পোস্ট ব্যর্থ: " + _social_error_text(st_body, st_data.get("fail_reason") or "FAILED")[:300], None
         if status != "PUBLISH_COMPLETE":
             return False, None, ("TikTok এখনো ভিডিও প্রসেস করছে (publish " + publish_id
-                                 + ") — কিছুক্ষণ পরে আবার দেখুন; ভিডিওটি TikTok-এ চলে যেতে পারে।")
-        return True, (share_url or None), None
+                                 + ") — কিছুক্ষণ পরে আবার দেখুন; ভিডিওটি TikTok-এ চলে যেতে পারে।"), None
+        return True, (share_url or None), None, None
     except Exception as exc:
-        return False, None, "TikTok-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
+        return False, None, "TikTok-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
 
 
-def _social_publish_youtube(acct, video_path, caption, data):
+def _social_publish_youtube(acct, video_path, caption, data, meta=None):
     token, err = _social_access_token(acct, data)
     if err:
-        return False, None, err
-    title = (caption or "").strip().splitlines()[0][:100] if (caption or "").strip() else str(acct.get("label") or "Goince video")
+        return False, None, err, None
+    # SOCIAL_POST_FIELDS_V1: title/description/tags/thumbnail come from
+    # the per-platform fields; the video posts even if the thumbnail
+    # fails, but the exact thumbnail error is reported as a note.
+    meta = meta or {}
+    title = (meta.get("title") or "").strip()
+    if not title:
+        title = (caption or "").strip().splitlines()[0][:100] if (caption or "").strip() else str(acct.get("label") or "Goince video")
+    description = meta.get("description")
+    if description is None:
+        description = caption or ""
+    snippet = {"title": title, "description": description}
+    tags = meta.get("tags") or []
+    if tags:
+        snippet["tags"] = tags
     size = video_path.stat().st_size
     try:
         init = requests.post(
             "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
             headers={"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8",
                      "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"},
-            json={"snippet": {"title": title, "description": caption or ""},
+            json={"snippet": snippet,
                   "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}},
             timeout=60)
         session_url = init.headers.get("Location", "")
         if init.status_code not in (200, 201) or not session_url:
             return False, None, _social_error_text(
-                _social_http_ok(init), f"YouTube upload শুরু ব্যর্থ (HTTP {init.status_code})")
+                _social_http_ok(init), f"YouTube upload শুরু ব্যর্থ (HTTP {init.status_code})"), None
         with open(video_path, "rb") as handle:
             raw = handle.read()
         put = requests.put(
@@ -6992,35 +7200,46 @@ def _social_publish_youtube(acct, video_path, caption, data):
                      "Content-Range": f"bytes 0-{size - 1}/{size}"}, timeout=900)
         body = _social_http_ok(put)
         if put.status_code not in (200, 201) or not body.get("id"):
-            return False, None, _social_error_text(body, f"YouTube upload ব্যর্থ (HTTP {put.status_code})")
-        return True, "https://www.youtube.com/watch?v=" + str(body["id"]), None
+            return False, None, _social_error_text(body, f"YouTube upload ব্যর্থ (HTTP {put.status_code})"), None
+        video_id = str(body["id"])
+        video_url = "https://www.youtube.com/watch?v=" + video_id
+        thumb_path = meta.get("thumbnail_path")
+        if thumb_path:
+            ok, thumb_err = _social_youtube_thumbnail(token, video_id, thumb_path)
+            if not ok:
+                return True, video_url, None, "Thumbnail বসানো যায়নি: " + str(thumb_err)
+            return True, video_url, None, "Thumbnail বসানো হয়েছে।"
+        return True, video_url, None, None
     except Exception as exc:
-        return False, None, "YouTube-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
+        return False, None, "YouTube-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
 
 
-def _social_publish_telegram(acct, video_path, caption, data):
+def _social_publish_telegram(acct, video_path, caption, data, meta=None):
     bot_token = str(acct.get("access_token") or "").strip()
     chat_id = str((acct.get("extra") or {}).get("chat_id") or "").strip()
     if not bot_token or not chat_id:
-        return False, None, "Telegram bot token বা channel দেওয়া নেই — আবার Connect করুন।"
-    if caption and len(caption) > 1024:
-        return False, None, "Telegram caption ১০২৪ অক্ষরের বেশি হতে পারবে না — ছোট করুন।"
+        return False, None, "Telegram bot token বা channel দেওয়া নেই — আবার Connect করুন।", None
+    text = (meta or {}).get("caption") if meta else None
+    if text is None:
+        text = caption or ""
+    if text and len(text) > 1024:
+        return False, None, "Telegram caption ১০২৪ অক্ষরের বেশি হতে পারবে না — ছোট করুন।", None
     try:
         with open(video_path, "rb") as handle:
             resp = requests.post(
                 "https://api.telegram.org/bot" + bot_token + "/sendVideo",
-                data={"chat_id": chat_id, "caption": caption or ""},
+                data={"chat_id": chat_id, "caption": text},
                 files={"video": (video_path.name, handle, "video/mp4")}, timeout=600)
         body = _social_http_ok(resp)
         if resp.status_code != 200 or not isinstance(body.get("result"), dict):
-            return False, None, _social_error_text(body, f"Telegram পাঠানো ব্যর্থ (HTTP {resp.status_code})")
+            return False, None, _social_error_text(body, f"Telegram পাঠানো ব্যর্থ (HTTP {resp.status_code})"), None
         message_id = body["result"].get("message_id")
         url = None
         if chat_id.startswith("@") and message_id:
             url = "https://t.me/" + chat_id[1:] + "/" + str(message_id)
-        return True, url, None
+        return True, url, None, None
     except Exception as exc:
-        return False, None, "Telegram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
+        return False, None, "Telegram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
 
 
 _SOCIAL_PUBLISHERS = {
@@ -7032,11 +7251,19 @@ _SOCIAL_PUBLISHERS = {
 }
 
 
-def _social_publish_one(acct, video_path, caption, data):
+def _social_publish_one(acct, video_path, caption, data, meta=None):
+    """Publish to one account. Returns (ok, url, error, note) — note is
+    a non-fatal remark (e.g. a YouTube thumbnail that could not be set).
+    meta is the per-platform field dict for this account's platform
+    (or None to derive everything from the shared caption)."""
     publisher = _SOCIAL_PUBLISHERS.get(str(acct.get("platform") or ""))
     if not publisher:
-        return False, None, "এই প্ল্যাটফর্মে পোস্ট সমর্থিত নয়।"
-    return publisher(acct, video_path, caption, data)
+        return False, None, "এই প্ল্যাটফর্মে পোস্ট সমর্থিত নয়।", None
+    result = publisher(acct, video_path, caption, data, meta)
+    if len(result) == 4:
+        return result
+    ok, url, err = result
+    return ok, url, err, None
 
 
 def _social_test_account(acct, data):
@@ -7320,6 +7547,12 @@ def _admin_social_post_page():
         return denied
     videos = _social_finished_videos()
     accounts = _social_public_accounts()
+    # SOCIAL_POST_FIELDS_V1: accounts grouped by platform for selection;
+    # a platform with no account shows a "connect first" link instead.
+    platforms = [
+        {"key": key, "label": meta["label"], "accounts": _social_public_accounts(key)}
+        for key, meta in _SOCIAL_PLATFORMS.items()
+    ]
     message = ""
     results = None
     selected_name = ""
@@ -7327,65 +7560,124 @@ def _admin_social_post_page():
     caption = ""
     video_info = None
     warnings = []
-    if request.method == "GET":
-        selected_job_id = request.args.get("job_id", "").strip()
-        selected_name = request.args.get("video", "").strip()
-        if selected_job_id and re.fullmatch(r"[a-f0-9]{32}", selected_job_id):
-            with _AD_VIDEO_JOBS_LOCK:
-                job = _AD_VIDEO_JOBS.get(selected_job_id)
-            if isinstance(job, dict):
-                caption = _social_caption_for_job(job)
-                video_name = Path(str(job.get("video") or "")).name
-                if video_name:
-                    selected_name = video_name
-        if selected_name:
-            match = next((v for v in videos if v["name"] == selected_name), None)
-            if match and match.get("caption"):
-                caption = match["caption"]
-    else:
-        if not _admin_csrf_ok():
-            abort(400)
-        selected_name = request.form.get("video", "").strip()
-        caption = request.form.get("caption", "")
-        chosen = request.form.getlist("accounts")
-        if not selected_name or Path(selected_name).name != selected_name \
-                or not selected_name.startswith("product_ad_") or not selected_name.endswith(".mp4"):
-            message = "সঠিক তৈরি ভিডিও নির্বাচন করুন।"
-        elif not (OUT / selected_name).is_file():
-            message = "ভিডিও ফাইল পাওয়া যায়নি: " + selected_name
-        elif not chosen:
-            message = "কমপক্ষে একটি connected অ্যাকাউন্ট নির্বাচন করুন।"
-        elif len(caption) > 5000:
-            message = "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।"
+    fields = None
+    thumb_url = ""
+    thumb_path = None
+    try:
+        if request.method == "GET":
+            selected_job_id = request.args.get("job_id", "").strip()
+            selected_name = request.args.get("video", "").strip()
+            if selected_job_id and re.fullmatch(r"[a-f0-9]{32}", selected_job_id):
+                with _AD_VIDEO_JOBS_LOCK:
+                    job = _AD_VIDEO_JOBS.get(selected_job_id)
+                if isinstance(job, dict):
+                    caption = _social_caption_for_job(job)
+                    video_name = Path(str(job.get("video") or "")).name
+                    if video_name:
+                        selected_name = video_name
+            if selected_name:
+                match = next((v for v in videos if v["name"] == selected_name), None)
+                if match and match.get("caption"):
+                    caption = match["caption"]
         else:
-            data = _social_load()
-            results = []
-            video_path = OUT / selected_name
-            for account_id in chosen:
-                acct = _social_account(account_id)
-                label = str(acct.get("label") if acct else account_id)
-                platform_label = _SOCIAL_PLATFORMS.get(
-                    str(acct.get("platform") or "") if acct else "", {}).get("label", "")
-                if not acct:
-                    results.append({"platform": platform_label, "label": label,
-                                    "ok": False, "url": None, "error": "অ্যাকাউন্ট পাওয়া যায়নি — আবার Connect করুন।"})
-                    continue
-                ok, url, err = _social_publish_one(acct, video_path, caption, data)
-                results.append({"platform": platform_label, "label": label,
-                                "ok": bool(ok), "url": url,
-                                "error": _social_clean_log(err) if err else None})
-            succeeded = sum(1 for r in results if r["ok"])
-            message = f"{succeeded}/{len(results)}টি প্ল্যাটফর্মে পোস্ট হয়েছে।" if succeeded else "কোনো প্ল্যাটফর্মেই পোস্ট হয়নি — নিচে প্রতিটির আসল error দেখুন।"
-    if selected_name and (OUT / selected_name).is_file():
-        video_info = _social_video_info(OUT / selected_name)
-        size_bytes = next((v["size_bytes"] for v in videos if v["name"] == selected_name), 0)
-        warnings = _social_fit_warnings(video_info, size_bytes)
-    return render_template(
-        "admin_social_post.html", csrf=_admin_csrf(), message=message,
-        videos=videos, accounts=accounts, selected_video=selected_name,
-        selected_job_id=selected_job_id, caption=caption,
-        video_info=video_info, warnings=warnings, results=results,
-    )
+            if not _admin_csrf_ok():
+                abort(400)
+            selected_name = request.form.get("video", "").strip()
+            caption = request.form.get("caption", "")
+            chosen = request.form.getlist("accounts")
+            product_title = ""
+            match = next((v for v in videos if v["name"] == selected_name), None)
+            if match:
+                product_title = match.get("title", "")
+            fields, field_error = _social_fields_from_form(request.form, caption, product_title)
+            if not selected_name or Path(selected_name).name != selected_name \
+                    or not selected_name.startswith("product_ad_") or not selected_name.endswith(".mp4"):
+                message = "সঠিক তৈরি ভিডিও নির্বাচন করুন।"
+            elif not (OUT / selected_name).is_file():
+                message = "ভিডিও ফাইল পাওয়া যায়নি: " + selected_name
+            elif not chosen:
+                message = "কমপক্ষে একটি connected অ্যাকাউন্ট নির্বাচন করুন।"
+            elif len(caption) > 5000:
+                message = "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।"
+            elif field_error:
+                message = field_error
+            else:
+                thumb_path, thumb_error = _social_save_thumbnail(request.files.get("thumb_file"))
+                if thumb_error:
+                    message = thumb_error
+                else:
+                    data = _social_load()
+                    results = []
+                    video_path = OUT / selected_name
+                    meta_by_platform = {
+                        "youtube": {"title": fields["yt_title"], "description": fields["yt_description"],
+                                    "tags": _social_parse_tags(fields["yt_tags"]),
+                                    "thumbnail_path": thumb_path},
+                        "tiktok": {"title": fields["tt_title"]},
+                        "instagram": {"caption": fields["ig_caption"]},
+                        "facebook": {"description": fields["fb_description"]},
+                        "telegram": {"caption": fields["tg_caption"]},
+                    }
+                    for account_id in chosen:
+                        acct = _social_account(account_id)
+                        label = str(acct.get("label") if acct else account_id)
+                        platform_key = str(acct.get("platform") or "") if acct else ""
+                        platform_label = _SOCIAL_PLATFORMS.get(platform_key, {}).get("label", "")
+                        if not acct:
+                            results.append({"platform": platform_label, "label": label,
+                                            "ok": False, "url": None, "note": None,
+                                            "error": "অ্যাকাউন্ট পাওয়া যায়নি — আবার Connect করুন।"})
+                            continue
+                        ok, url, err, note = _social_publish_one(
+                            acct, video_path, caption, data, meta_by_platform.get(platform_key))
+                        results.append({"platform": platform_label, "label": label,
+                                        "ok": bool(ok), "url": url, "note": note,
+                                        "error": _social_clean_log(err) if err else None})
+                    succeeded = sum(1 for r in results if r["ok"])
+                    message = f"{succeeded}/{len(results)}টি প্ল্যাটফর্মে পোস্ট হয়েছে।" if succeeded else "কোনো প্ল্যাটফর্মেই পোস্ট হয়নি — নিচে প্রতিটির আসল error দেখুন।"
+        if fields is None:
+            product_title = ""
+            match = next((v for v in videos if v["name"] == selected_name), None)
+            if match:
+                product_title = match.get("title", "")
+            fields = _social_prefill_fields(caption, product_title)
+        if selected_name and (OUT / selected_name).is_file():
+            video_info = _social_video_info(OUT / selected_name)
+            size_bytes = next((v["size_bytes"] for v in videos if v["name"] == selected_name), 0)
+            warnings = _social_fit_warnings(video_info, size_bytes)
+            thumb_url = url_for("_social_frame", video_name=selected_name)
+        return render_template(
+            "admin_social_post.html", csrf=_admin_csrf(), message=message,
+            videos=videos, accounts=accounts, platforms=platforms,
+            selected_video=selected_name, selected_job_id=selected_job_id,
+            caption=caption, fields=fields, thumb_url=thumb_url,
+            video_info=video_info, warnings=warnings, results=results,
+        )
+    finally:
+        if thumb_path:
+            try:
+                Path(thumb_path).unlink()
+            except OSError:
+                pass
+
+
+@app.route("/admin/social/frame/<video_name>", methods=["GET"])
+def _social_frame(video_name):
+    """First frame of a finished video as a JPEG (post-page thumbnail /
+    preview). Admin only; the name is strictly validated."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if not re.fullmatch(r"product_ad_[a-f0-9]{32}\.mp4", video_name or ""):
+        abort(404)
+    path = OUT / video_name
+    if not path.is_file():
+        abort(404)
+    frame = _social_frame_path(path)
+    if frame is None:
+        abort(404)
+    return Response(frame.read_bytes(), mimetype="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.route("/admin/video-settings", methods=["GET"])
