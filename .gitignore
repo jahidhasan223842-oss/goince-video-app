@@ -14,6 +14,8 @@ __pycache__/
 .social_accounts.json
 .scheduled_posts.json
 .scheduled_thumbs/
+.live_keys.json
+.live_sessions.json
 .api_quotas.json
 .api_usage.json
 .video_jobs.json

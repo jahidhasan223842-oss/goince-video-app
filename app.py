@@ -8284,6 +8284,714 @@ def _schedule_start_worker():
     threading.Thread(target=_schedule_worker, daemon=True).start()
 
 
+# LOOP_LIVE_V1 (2026-12-03): loop a finished video as a LIVE broadcast
+# (RTMP) to Facebook / YouTube / TikTok / Instagram / any custom RTMP
+# destination — from this app, with an on/off switch.
+#
+# WHAT IS REAL (researched 2026-12-03 — do not re-decide from memory):
+# - Facebook Page: Live Producer (facebook.com/live/producer) gives a
+#   server URL + stream key; a persistent key can be turned on there.
+#   BUT Facebook's own Live Policies say all pre-recorded content in a
+#   broadcast must be clearly marked as pre-recorded, and Live "should
+#   not be used to broadcast looping videos" — a continuous loop does
+#   NOT belong on Facebook. The Facebook path is built because donal
+#   asked for it, but the UI carries that warning in Bengali and the
+#   pre-recorded label is ON by default. Never present a loop as
+#   happening-now.
+# - YouTube: Studio gives a persistent stream key
+#   (rtmp://a.rtmp.youtube.com/live2/). BUT donal's Goince channel
+#   (@Goince1) was REMOVED by YouTube on 2026-10-10 (Circumvention
+#   policy) and the appeal (submitted 2026-12-03) is still awaiting a
+#   reply — so YouTube live CANNOT start right now. The YouTube path
+#   is built (key + URL fields) so it works the moment the channel is
+#   restored, but starting is refused in code until he ticks "আমার
+#   চ্যানেল ফিরে এসেছে" on the page.
+# - TikTok: RTMP is real via TikTok LIVE Producer
+#   (livecenter.tiktok.com/producer) — a fresh server URL + stream key
+#   for EVERY broadcast, expiring after inactivity (generate it shortly
+#   before going live). Needs LIVE access (18+, 1,000 followers in the
+#   app; LIVE Studio opens at 50 followers on a 30+ day-old account in
+#   most regions). TikTok's LIVE guidelines say previously recorded
+#   content is not recommended and creators should be present on
+#   screen — warned in the UI. (This supersedes the AUDIT §34 line
+#   that said TikTok offers no plain API — that was written before
+#   this research.)
+# - Instagram: RTMP is real via Instagram Live Producer — Professional
+#   account (Creator/Business), public, 1,000+ followers. Fresh URL +
+#   key per session (rtmps://live-upload.instagram.com:443/rtmp/);
+#   the key expires when the Live Producer window closes, so the tab
+#   must stay open, and he must click "Go live" on Instagram after
+#   the encoder connects. Roughly a 1-hour cap per live.
+# - Custom RTMP: any RTMP(S) URL + key (e.g. Twitch
+#   rtmp://live.twitch.tv/app/) — same engine, no special-casing.
+# - One live session at a time, one destination (multi-destination is
+#   a later build, not this one).
+# - Engine: the app's own FFmpeg — `ffmpeg -re -stream_loop -1 -i
+#   <video> -vf scale/pad/drawtext -c:v libx264 -c:a aac -f flv
+#   <rtmp-url>/<key>`. Re-encoded (never stream-copy) so a loop
+#   restarts cleanly. The pre-recorded label is burned in with
+#   drawtext: English "Recorded video" — FFmpeg drawtext cannot shape
+#   Bengali conjuncts, so a Bangla label would render broken; the
+#   Bengali wording lives in the page (title reminder) instead.
+# - Honest limits (stated in the UI, not hidden): the app AND the PC
+#   must stay running while live — stopping the app or closing the PC
+#   ends the stream (a clean shutdown kills the FFmpeg child; a crash
+#   leaves the session marked "ended — app restarted", and the worker
+#   tries to kill the orphaned FFmpeg process group by its stored PID
+#   on the next start). A stream key is a secret: stored in
+#   .live_keys.json (chmod 600, gitignored), masked on screen, never
+#   in logs or errors (see _live_clean_log).
+import signal as _live_signal
+import atexit as _live_atexit
+from collections import deque as _live_deque
+
+_LIVE_FILE = _ADMIN_ROOT / ".live_keys.json"
+_LIVE_SESSIONS_FILE = _ADMIN_ROOT / ".live_sessions.json"
+_LIVE_TICK_SECONDS = 5
+_LIVE_LOG_LINES = 200
+_LIVE_PROMOTE_AFTER = 10      # "starting" -> "live" once ffmpeg survives this long
+_LIVE_STOP_WAIT = 8           # seconds after SIGTERM before SIGKILL
+_LIVE_LABEL_TEXT = "Recorded video"
+_LIVE_LABEL_FONT = "Montserrat[wght].ttf"
+_LIVE_MAX_HISTORY = 20
+
+_LIVE_DESTINATIONS = {
+    "facebook": {
+        "label": "Facebook Page",
+        "default_rtmp": "rtmps://live-api-s.facebook.com:443/rtmp/",
+        "persistent_key": True,
+        "key_note": "Live Producer-এ “Use persistent stream key” চালু করলে একই key বারবার চলবে।",
+        "guide": [
+            "facebook.com/live/producer খুলুন → Goince Page বাছুন",
+            "“Streaming software” বাছুন → Server URL + Stream Key কপি করুন",
+            "নিচে URL আর Key বসিয়ে সংরক্ষণ করুন",
+        ],
+        "warning": "⚠️ Facebook-এর নিয়ম: আগে থেকে বানানো ভিডিওতে “pre-recorded” লেখা বাধ্যতামূলক, আর লুপ ভিডিও লাইভে চালাতে তারা মানা করেছে। লুপ চালালে পেজের ক্ষতি হতে পারে — দায়িত্ব আপনার।",
+    },
+    "youtube": {
+        "label": "YouTube",
+        "default_rtmp": "rtmp://a.rtmp.youtube.com/live2/",
+        "persistent_key": True,
+        "key_note": "YouTube Studio → Go live → Stream → Stream key কপি করুন।",
+        "guide": [
+            "YouTube Studio → Create → Go live → Stream",
+            "Stream key কপি করুন (কাউকে দেখাবেন না)",
+            "নিচে URL আর Key বসিয়ে সংরক্ষণ করুন",
+        ],
+        "warning": "⛔ Goince চ্যানেলটি (2026-10-10) YouTube সরিয়ে দিয়েছে — আপিলের উত্তর এখনো আসেনি। চ্যানেল ফিরে না আসা পর্যন্ত YouTube লাইভ চালু হবে না।",
+    },
+    "tiktok": {
+        "label": "TikTok",
+        "default_rtmp": "",
+        "persistent_key": False,
+        "key_note": "প্রতিটি লাইভের জন্য নতুন Server URL + Key — আগের key কাজ করবে না, মেয়াদ শেষ হয়ে যায়।",
+        "guide": [
+            "livecenter.tiktok.com/producer খুলুন → নতুন LIVE বানান",
+            "সেই LIVE-এর Settings থেকে Server URL + Stream Key কপি করুন",
+            "লাইভ শুরুর ঠিক আগে নিচের “এই লাইভের Key” ঘরে বসান (সংরক্ষণ হবে না)",
+        ],
+        "warning": "⚠️ TikTok-এর LIVE নিয়মে আগে থেকে বানানো ভিডিও চালাতে মানা করা আছে — আসল মানুষ পর্দায় থাকতে বলে। LIVE চালাতে ১৮+ বয়স ও ১,০০০ ফলোয়ার লাগে।",
+    },
+    "instagram": {
+        "label": "Instagram",
+        "default_rtmp": "rtmps://live-upload.instagram.com:443/rtmp/",
+        "persistent_key": False,
+        "key_note": "প্রতিটি লাইভের জন্য নতুন Key — Live Producer-এর ট্যাব বন্ধ করলেই Key মারা যায়।",
+        "guide": [
+            "instagram.com → Create (+) → Live video (Professional অ্যাকাউন্ট, Public, ১,০০০+ ফলোয়ার)",
+            "Title দিয়ে Next → Stream URL + Stream Key কপি করুন",
+            "লাইভ শুরুর ঠিক আগে নিচের “এই লাইভের Key” ঘরে বসান — Instagram-এর ট্যাবটি লাইভ শেষ না হওয়া পর্যন্ত খোলা রাখুন, তারপর সেখানে “Go live” চাপুন",
+        ],
+        "warning": "⚠️ Instagram লাইভ সাধারণত প্রায় ১ ঘণ্টায় শেষ হয়; Key প্রতি সেশনে নতুন হয়।",
+    },
+    "custom": {
+        "label": "অন্য RTMP (Custom)",
+        "default_rtmp": "",
+        "persistent_key": True,
+        "key_note": "যেকোনো RTMP(S) সার্ভার — যেমন Twitch: rtmp://live.twitch.tv/app/",
+        "guide": [
+            "প্ল্যাটফর্মের Live/Stream সেটিংস থেকে Server URL + Stream Key নিন",
+            "নিচে দুটোই বসিয়ে সংরক্ষণ করুন",
+        ],
+        "warning": "",
+    },
+}
+_LIVE_DURATIONS = {
+    0: "বন্ধ না করা পর্যন্ত (নিজে বন্ধ করবেন)",
+    30: "৩০ মিনিট পর নিজে বন্ধ হবে",
+    60: "১ ঘণ্টা পর নিজে বন্ধ হবে",
+    120: "২ ঘণ্টা পর নিজে বন্ধ হবে",
+}
+
+
+def _live_load_keys():
+    data = _admin_read_json(_LIVE_FILE, {})
+    if not isinstance(data, dict):
+        data = {}
+    if not isinstance(data.get("destinations"), dict):
+        data["destinations"] = {}
+    return data
+
+
+def _live_save_keys(data):
+    tmp = _LIVE_FILE.with_suffix(".tmp")
+    tmp.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _admin_os.chmod(tmp, 0o600)
+    tmp.replace(_LIVE_FILE)
+
+
+def _live_destination_saved(destination):
+    """(rtmp_url, stream_key) saved for a destination — (\"\", \"\") when none."""
+    data = _live_load_keys()
+    entry = data.get("destinations", {}).get(destination)
+    if not isinstance(entry, dict):
+        return "", ""
+    return str(entry.get("rtmp_url") or "").strip(), str(entry.get("stream_key") or "").strip()
+
+
+def _live_load_sessions():
+    data = _admin_read_json(_LIVE_SESSIONS_FILE, {})
+    if not isinstance(data, dict) or not isinstance(data.get("sessions"), list):
+        return []
+    return [s for s in data.get("sessions", []) if isinstance(s, dict)]
+
+
+def _live_save_sessions(sessions):
+    tmp = _LIVE_SESSIONS_FILE.with_suffix(".tmp")
+    tmp.write_text(_admin_json.dumps(
+        {"sessions": sessions[:_LIVE_MAX_HISTORY]}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8")
+    _admin_os.chmod(tmp, 0o600)
+    tmp.replace(_LIVE_SESSIONS_FILE)
+
+
+def _live_record_session(entry):
+    """Upsert one session in the history file (same id replaces the
+    older row — one live session is one row, not a new row per
+    status change)."""
+    sessions = _live_load_sessions()
+    entry = dict(entry)
+    for i, old in enumerate(sessions):
+        if str(old.get("id") or "") == str(entry.get("id") or "") and entry.get("id"):
+            sessions[i] = entry
+            break
+    else:
+        sessions.insert(0, entry)
+    _live_save_sessions(sessions)
+
+
+def _live_clean_log(text):
+    """Strip every stored stream key / full RTMP URL out of a string
+    (FFmpeg logs, errors, status). The server part without a key is
+    not secret, but the full URL always carries the key — hide it all."""
+    text = str(text or "")
+    try:
+        data = _live_load_keys()
+        secrets = []
+        for entry in data.get("destinations", {}).values():
+            if isinstance(entry, dict):
+                secrets.append(str(entry.get("stream_key") or ""))
+                url = str(entry.get("rtmp_url") or "").strip()
+                if url:
+                    secrets.append(url)
+        for secret in secrets:
+            if secret and len(secret) >= 4:
+                text = text.replace(secret, "[REDACTED]")
+    except Exception:
+        pass
+    text = re.sub(r"(?i)rtmps?://[^\s'\"<>]+", "[RTMP]", text)
+    return text
+
+
+def _live_join_rtmp(base, key):
+    """Server URL + stream key -> the full RTMP URL ffmpeg connects to."""
+    base = str(base or "").strip().rstrip("/")
+    key = str(key or "").strip()
+    if not base or not key:
+        return ""
+    return base + "/" + key
+
+
+def _live_filter(label_on):
+    """The -vf filter: shrink to at most 720x1280 (never upscale),
+    pad to exactly 720x1280, yuv420p — plus the burned-in
+    pre-recorded label when on. The font filename holds [wght],
+    which FFmpeg reads as filter syntax — escape the brackets."""
+    vf = ("scale=720:1280:force_original_aspect_ratio=decrease,"
+          "pad=720:1280:(ow-iw)/2:(oh-ih)/2,format=yuv420p")
+    if label_on:
+        font_path = str(ASSETS / "fonts" / _LIVE_LABEL_FONT)
+        font_path = font_path.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+        vf += (",drawtext=fontfile=" + font_path +
+               ":text='" + _LIVE_LABEL_TEXT + "'"
+               ":fontcolor=white:fontsize=30:box=1:boxcolor=black@0.55"
+               ":boxborderw=14:x=(w-text_w)/2:y=h-140")
+    return vf
+
+
+def _live_build_command(video_path, rtmp_url, label_on, duration_seconds=0):
+    """The exact FFmpeg command that loops the video into the live
+    stream. -re reads in real time; -stream_loop -1 loops forever;
+    -t (only with a chosen duration) stops it; re-encode to H.264 +
+    AAC so every loop restarts cleanly."""
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "info",
+           "-re", "-stream_loop", "-1", "-i", str(video_path),
+           "-vf", _live_filter(label_on),
+           "-c:v", "libx264", "-preset", "veryfast", "-b:v", "2500k",
+           "-maxrate", "3000k", "-bufsize", "6000k", "-g", "60", "-r", "30",
+           "-c:a", "aac", "-b:a", "128k", "-ar", "44100"]
+    if duration_seconds and int(duration_seconds) > 0:
+        cmd += ["-t", str(int(duration_seconds))]
+    cmd += ["-f", "flv", rtmp_url]
+    return cmd
+
+
+def _live_redacted_command(cmd):
+    """The command as shown to the user / logs: the RTMP URL (which
+    carries the stream key) is never printed."""
+    out = []
+    for part in cmd:
+        if str(part).startswith(("rtmp://", "rtmps://")):
+            out.append("[RTMP — key লুকানো আছে]")
+        else:
+            out.append(str(part))
+    return " ".join(out)
+
+# -- live session state (in memory; the FFmpeg child lives here) --------
+_LIVE_LOCK = threading.Lock()
+_LIVE_STATE = {
+    "status": "off",            # off | starting | live | stopping | failed | stopped
+    "session": None,            # the running session record (dict) or None
+    "proc": None,               # subprocess.Popen or None
+    "log": _live_deque(maxlen=_LIVE_LOG_LINES),
+    "reader": None,
+    "stop_requested": False,
+    "last_error": "",
+}
+_LIVE_WORKER_STARTED = False
+
+
+def _live_reset_state():
+    """Test helper: drop the in-memory live state (never kills a real
+    process — tests stop it first via _live_stop)."""
+    with _LIVE_LOCK:
+        _LIVE_STATE.update({"status": "off", "session": None, "proc": None,
+                            "reader": None, "stop_requested": False, "last_error": ""})
+        _LIVE_STATE["log"].clear()
+
+
+def _live_terminate_proc(proc):
+    """Stop an FFmpeg child for real: SIGTERM to its whole process
+    group, wait, then SIGKILL. Returns True when the process is gone."""
+    if proc is None:
+        return True
+    try:
+        _admin_os.killpg(proc.pid, _live_signal.SIGTERM)
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=_LIVE_STOP_WAIT)
+        return True
+    except Exception:
+        pass
+    try:
+        _admin_os.killpg(proc.pid, _live_signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=5)
+        return True
+    except Exception:
+        return proc.poll() is not None
+
+
+def _live_close_proc_streams(proc):
+    """Close a dead child's pipes (an unclosed stderr would leak a
+    file descriptor on every stream — and trip ResourceWarnings)."""
+    if proc is None:
+        return
+    for stream in (getattr(proc, "stderr", None), getattr(proc, "stdout", None)):
+        try:
+            if stream is not None:
+                stream.close()
+        except Exception:
+            pass
+
+
+def _live_reader(proc):
+    """Drain ffmpeg's stderr into the in-memory log tail (a child with
+    a full pipe would block forever — never let that happen)."""
+    try:
+        stream = proc.stderr
+        if stream is None:
+            return
+        for line in stream:
+            with _LIVE_LOCK:
+                _LIVE_STATE["log"].append(_live_clean_log(line.rstrip("\n")))
+    except Exception:
+        pass
+
+
+def _live_start(video_name, destination, duration_minutes=0, label_on=True, session_key=""):
+    """Start looping a finished video as a live stream. Returns
+    (ok, message). The key never appears in the message or the log."""
+    destination = str(destination or "").strip()
+    if destination not in _LIVE_DESTINATIONS:
+        return False, "সঠিক গন্তব্য নির্বাচন করুন।"
+    try:
+        duration_minutes = int(duration_minutes or 0)
+    except (TypeError, ValueError):
+        duration_minutes = 0
+    if duration_minutes not in _LIVE_DURATIONS:
+        duration_minutes = 0
+    video_name = str(video_name or "").strip()
+    if not video_name or Path(video_name).name != video_name \
+            or not video_name.startswith("product_ad_") or not video_name.endswith(".mp4"):
+        return False, "সঠিক তৈরি ভিডিও নির্বাচন করুন।"
+    video_path = OUT / video_name
+    if not video_path.is_file():
+        return False, "ভিডিও ফাইল পাওয়া যায়নি: " + video_name
+    with _LIVE_LOCK:
+        if _LIVE_STATE["status"] in ("starting", "live"):
+            return False, "একটি লাইভ ইতিমধ্যে চলছে — আগে সেটি বন্ধ করুন।"
+    meta = _LIVE_DESTINATIONS[destination]
+    keys = _live_load_keys()
+    if destination == "youtube" and not keys.get("youtube_restored"):
+        return False, ("YouTube লাইভ চালু করা যাবে না — Goince চ্যানেলটি 2026-10-10 তারিখে "
+                       "YouTube সরিয়ে দিয়েছে, আপিলের উত্তর এখনো আসেনি। চ্যানেল ফিরে এলে "
+                       "নিচের “আমার চ্যানেল ফিরে এসেছে” টিক দিয়ে লাইভ চালু করুন।")
+    saved_url, saved_key = _live_destination_saved(destination)
+    key = str(session_key or "").strip() or saved_key
+    if not key:
+        return False, (meta["label"] + " — Stream Key পাওয়া যায়নি। নিচে “" + meta["label"] +
+                       "” কার্ডে Key বসিয়ে সংরক্ষণ করুন, অথবা এই লাইভের Key ঘরে বসান।")
+    rtmp_url = saved_url or meta.get("default_rtmp") or ""
+    if not rtmp_url:
+        return False, (meta["label"] + " — Server URL পাওয়া যায়নি। লাইভ শুরুর আগে "
+                       "প্ল্যাটফর্ম থেকে Server URL + Key কপি করে বসান।")
+    full_url = _live_join_rtmp(rtmp_url, key)
+    if not full_url:
+        return False, meta["label"] + " — Server URL বা Key সঠিক নয়।"
+    info = _social_video_info(video_path)
+    duration_seconds = int(duration_minutes) * 60 if duration_minutes else 0
+    cmd = _live_build_command(video_path, full_url, bool(label_on), duration_seconds)
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                text=True, bufsize=1, start_new_session=True)
+    except Exception as exc:
+        return False, "FFmpeg চালু করা যায়নি: " + _live_clean_log(str(exc))
+    now = time.time()
+    session = {
+        "id": uuid.uuid4().hex, "video": video_name, "destination": destination,
+        "destination_label": meta["label"], "started_at": now,
+        "started_at_text": _schedule_dhaka_text(now),
+        "duration_minutes": duration_minutes, "label_on": bool(label_on),
+        "status": "starting", "pid": proc.pid, "video_duration": info.get("duration"),
+        "ended_at": None, "end_note": "", "error": "",
+    }
+    with _LIVE_LOCK:
+        _LIVE_STATE.update({"status": "starting", "session": dict(session), "proc": proc,
+                            "stop_requested": False, "last_error": ""})
+        _LIVE_STATE["log"].clear()
+        reader = threading.Thread(target=_live_reader, args=(proc,), daemon=True)
+        _LIVE_STATE["reader"] = reader
+    reader.start()
+    _live_record_session(session)
+    return True, ("লাইভ চালু হচ্ছে… “" + meta["label"] + "”-এ সংযোগ যাচাই হচ্ছে — "
+                  "কয়েক সেকেন্ড পর রিফ্রেশ করে দেখুন LIVE হয়েছে কিনা।")
+
+
+def _live_stop():
+    """Stop the running live stream (one click): terminate the FFmpeg
+    process group and verify it is actually gone. Returns (ok, message)."""
+    with _LIVE_LOCK:
+        if _LIVE_STATE["status"] not in ("starting", "live"):
+            return False, "এখন কোনো লাইভ চলছে না।"
+        proc = _LIVE_STATE["proc"]
+        session = dict(_LIVE_STATE["session"] or {})
+        _LIVE_STATE["status"] = "stopping"
+        _LIVE_STATE["stop_requested"] = True
+    gone = _live_terminate_proc(proc)
+    _live_close_proc_streams(proc)
+    now = time.time()
+    note = "আপনি বন্ধ করেছেন।" if gone else "বন্ধ করতে বলা হয়েছে, কিন্তু FFmpeg প্রসেসটি এখনো চলছে কিনা যাচাই করুন।"
+    with _LIVE_LOCK:
+        _LIVE_STATE.update({"status": "stopped", "proc": None, "reader": None,
+                            "stop_requested": False})
+        if _LIVE_STATE["session"]:
+            _LIVE_STATE["session"]["status"] = "stopped"
+            _LIVE_STATE["session"]["ended_at"] = now
+            _LIVE_STATE["session"]["end_note"] = note
+    if session:
+        session["status"] = "stopped"
+        session["ended_at"] = now
+        session["end_note"] = note
+        _live_record_session(session)
+    return gone, ("লাইভ বন্ধ হয়েছে। " + note) if gone else note
+
+
+def _live_estimated_loops(session, now=None):
+    """How many times the video has looped so far — estimated from
+    elapsed time / video length (FFmpeg does not report a loop count).
+    Returns (loops, known_bool)."""
+    if not session:
+        return 0, False
+    try:
+        duration = float(session.get("video_duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    if duration <= 0:
+        return 0, False
+    now = float(now if now is not None else time.time())
+    elapsed = max(0.0, now - float(session.get("started_at") or now))
+    return int(elapsed // duration), True
+
+
+def _live_monitor_tick(now=None):
+    """One monitor pass (worker thread, every few seconds): promote
+    \"starting\" to \"live\" once FFmpeg survives 10s; mark a crashed
+    FFmpeg as failed with the (redacted) log tail; note an auto-stop.
+    Safe to call from tests. Returns the current status."""
+    now = float(now if now is not None else time.time())
+    with _LIVE_LOCK:
+        status = _LIVE_STATE["status"]
+        proc = _LIVE_STATE["proc"]
+        session = _LIVE_STATE["session"]
+        stop_requested = _LIVE_STATE["stop_requested"]
+        if status not in ("starting", "live") or proc is None or not session:
+            return status
+        rc = proc.poll()
+        started_at = float(session.get("started_at") or now)
+        if rc is None:
+            if status == "starting" and now - started_at >= _LIVE_PROMOTE_AFTER:
+                _LIVE_STATE["status"] = "live"
+                session["status"] = "live"
+                return "live"
+            return status
+        # FFmpeg exited on its own.
+        log_tail = list(_LIVE_STATE["log"])[-8:]
+        _live_close_proc_streams(proc)
+        _LIVE_STATE["proc"] = None
+        _LIVE_STATE["reader"] = None
+        ended = dict(session)
+        ended["ended_at"] = now
+        if stop_requested:
+            _LIVE_STATE["status"] = "stopped"
+            ended["status"] = "stopped"
+            ended["end_note"] = "আপনি বন্ধ করেছেন।"
+        elif session.get("duration_minutes"):
+            _LIVE_STATE["status"] = "stopped"
+            ended["status"] = "stopped"
+            ended["end_note"] = ("সময় শেষ হয়েছে (" +
+                                 _LIVE_DURATIONS.get(session["duration_minutes"], "") +
+                                 ") — লাইভ নিজে থেকে বন্ধ হয়েছে।")
+        else:
+            _LIVE_STATE["status"] = "failed"
+            _LIVE_STATE["last_error"] = ("FFmpeg হঠাৎ বন্ধ হয়ে গেছে (কোড " + str(rc) +
+                                         ") — নিচের লগ দেখুন, Key/URL ঠিক আছে কিনা যাচাই করুন।")
+            ended["status"] = "failed"
+            ended["error"] = _LIVE_STATE["last_error"]
+            ended["end_note"] = "FFmpeg নিজে থেকে বন্ধ হয়ে গেছে।"
+        _LIVE_STATE["session"] = ended
+        _live_record_session(ended)
+        return _LIVE_STATE["status"]
+
+
+def _live_reconcile_after_restart():
+    """On app start: a session that was live when the app stopped is
+    dead to us now — try to kill its orphaned FFmpeg process group by
+    the stored PID (a clean shutdown already kills it; a crash does
+    not), and mark the session ended so the page never shows a stale
+    LIVE. Best effort; the platform's own \"End live\" is the fallback."""
+    sessions = _live_load_sessions()
+    changed = False
+    for entry in sessions:
+        if entry.get("status") not in ("live", "starting"):
+            continue
+        pid = entry.get("pid")
+        killed = False
+        if pid:
+            try:
+                _admin_os.killpg(int(pid), _live_signal.SIGTERM)
+                killed = True
+            except Exception:
+                killed = False
+        entry["status"] = "ended"
+        entry["ended_at"] = time.time()
+        entry["end_note"] = ("অ্যাপ বন্ধ হয়েছিল — লাইভটি শেষ হয়েছে কিনা প্ল্যাটফর্মে "
+                             "গিয়ে যাচাই করুন।" +
+                             (" পুরনো FFmpeg প্রসেসটি বন্ধ করে দেওয়া হয়েছে।" if killed else ""))
+        changed = True
+    if changed:
+        _live_save_sessions(sessions)
+
+
+def _live_worker():
+    """Background loop: watch the FFmpeg child every few seconds.
+    Never dies on one bad tick."""
+    try:
+        _live_reconcile_after_restart()
+    except Exception:
+        pass
+    while True:
+        time.sleep(_LIVE_TICK_SECONDS)
+        try:
+            _live_monitor_tick()
+        except Exception:
+            continue
+
+
+def _live_start_worker():
+    """Start the live monitor thread once (called from __main__ only —
+    never on import, so tests stay quiet). Also registers a clean
+    shutdown hook so CTRL+C kills the FFmpeg child with the app."""
+    global _LIVE_WORKER_STARTED
+    if _LIVE_WORKER_STARTED:
+        return
+    _LIVE_WORKER_STARTED = True
+    _live_atexit.register(_live_stop_on_exit)
+    threading.Thread(target=_live_worker, daemon=True).start()
+
+
+def _live_stop_on_exit():
+    """atexit: a clean app shutdown must not leave a live stream
+    running as an orphan."""
+    try:
+        with _LIVE_LOCK:
+            proc = _LIVE_STATE["proc"]
+        if proc is not None and proc.poll() is None:
+            _live_terminate_proc(proc)
+    except Exception:
+        pass
+
+
+def _live_status():
+    """Public status for the page — never contains a key or a full
+    RTMP URL (only the destination label + masked key)."""
+    with _LIVE_LOCK:
+        status = _LIVE_STATE["status"]
+        session = dict(_LIVE_STATE["session"] or {})
+        log_tail = [_live_clean_log(line) for line in list(_LIVE_STATE["log"])[-12:]]
+        last_error = _LIVE_STATE["last_error"]
+    now = time.time()
+    loops, loops_known = _live_estimated_loops(session, now)
+    elapsed = 0
+    if session.get("started_at"):
+        end = session.get("ended_at") or now
+        elapsed = max(0, int(end - float(session["started_at"])))
+    dest = session.get("destination") or ""
+    _url, key = _live_destination_saved(dest) if dest else ("", "")
+    return {
+        "status": status, "session": session, "log_tail": log_tail,
+        "last_error": last_error, "elapsed_seconds": elapsed,
+        "loops": loops, "loops_known": loops_known,
+        "key_masked": _social_mask(key) if key else "—",
+    }
+
+
+def _live_history():
+    """Past live sessions, newest first (from the sessions file)."""
+    return _live_load_sessions()[:10]
+
+
+# -- Routes: loop live -----------------------------------------------
+@app.route("/admin/social/live", methods=["GET", "POST"])
+def _admin_social_live_page():
+    """LOOP_LIVE_V1: loop a finished video as a live stream. Admin
+    only; every action is CSRF-checked. Stream keys are secrets —
+    masked on screen, never logged, never in the repo."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    message = ""
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+        action = request.form.get("action", "").strip()
+        keys = _live_load_keys()
+        if action == "save_key":
+            dest = request.form.get("destination", "").strip()
+            if dest not in _LIVE_DESTINATIONS:
+                message = "সঠিক গন্তব্য নির্বাচন করুন।"
+            else:
+                rtmp_url = request.form.get("rtmp_url", "").strip()
+                stream_key = request.form.get("stream_key", "").strip()
+                if not stream_key:
+                    message = "Stream Key দিন — Key ছাড়া লাইভ চালু হবে না।"
+                elif rtmp_url and not rtmp_url.startswith(("rtmp://", "rtmps://")):
+                    message = "Server URL সঠিক নয় — rtmp:// বা rtmps:// দিয়ে শুরু হতে হবে।"
+                else:
+                    entry = keys.setdefault("destinations", {}).setdefault(dest, {})
+                    if rtmp_url:
+                        entry["rtmp_url"] = rtmp_url
+                    elif not entry.get("rtmp_url"):
+                        entry["rtmp_url"] = _LIVE_DESTINATIONS[dest].get("default_rtmp") or ""
+                    entry["stream_key"] = stream_key
+                    entry["updated_at"] = time.time()
+                    _live_save_keys(keys)
+                    message = (_LIVE_DESTINATIONS[dest]["label"] +
+                               " — Stream Key সংরক্ষণ হয়েছে (Key কখনো দেখানো হবে না)।")
+        elif action == "remove_key":
+            dest = request.form.get("destination", "").strip()
+            if dest in keys.get("destinations", {}):
+                del keys["destinations"][dest]
+                _live_save_keys(keys)
+                message = "Key মুছে ফেলা হয়েছে — আবার লাইভ করতে নতুন Key বসাতে হবে।"
+            else:
+                message = "এই গন্তব্যের কোনো Key সংরক্ষিত নেই।"
+        elif action == "set_youtube_restored":
+            keys["youtube_restored"] = request.form.get("youtube_restored") == "1"
+            _live_save_keys(keys)
+            message = ("YouTube চ্যানেল ফিরে এসেছে বলে চিহ্নিত হয়েছে — এখন YouTube লাইভ "
+                       "চালু করা যাবে।" if keys["youtube_restored"] else
+                       "YouTube আবার বন্ধ হিসেবে চিহ্নিত হয়েছে — চ্যানেল ফিরে না আসা পর্যন্ত "
+                       "YouTube লাইভ চালু হবে না।")
+        elif action == "start":
+            try:
+                duration = int(request.form.get("duration", "0") or 0)
+            except (TypeError, ValueError):
+                duration = 0
+            _ok, message = _live_start(
+                request.form.get("video", ""),
+                request.form.get("destination", ""),
+                duration,
+                request.form.get("label_on") == "1",
+                request.form.get("session_key", ""))
+        elif action == "stop":
+            _ok, message = _live_stop()
+        else:
+            message = "সঠিক কাজ নির্বাচন করুন।"
+    videos = _social_finished_videos()
+    keys = _live_load_keys()
+    destinations = []
+    for key, meta in _LIVE_DESTINATIONS.items():
+        saved_url, saved_key = _live_destination_saved(key)
+        destinations.append({
+            "key": key, "label": meta["label"],
+            "default_rtmp": meta.get("default_rtmp") or "",
+            "persistent_key": meta.get("persistent_key"),
+            "key_note": meta.get("key_note") or "",
+            "guide": meta.get("guide") or [],
+            "warning": meta.get("warning") or "",
+            "saved_url": saved_url or meta.get("default_rtmp") or "",
+            "saved_key_masked": _social_mask(saved_key) if saved_key else "—",
+            "has_key": bool(saved_key),
+        })
+    return render_template(
+        "admin_social_live.html", csrf=_admin_csrf(), message=message,
+        videos=videos, destinations=destinations,
+        durations=_LIVE_DURATIONS, state=_live_status(),
+        history=_live_history(),
+        youtube_restored=bool(keys.get("youtube_restored")),
+    )
+
+
 # -- Routes ---------------------------------------------------------------
 # SOCIAL_DESIGN_V1: the two social pages (admin_social.html,
 # admin_social_post.html) are a professional redesign — platform cards
@@ -9663,6 +10371,8 @@ if __name__ == "__main__":
     # SOCIAL_SCHEDULE_V1: the in-app scheduler thread (posts
     # scheduled for a time go out from here — no external service).
     _schedule_start_worker()
+    # LOOP_LIVE_V1: the live monitor thread (watches the FFmpeg child).
+    _live_start_worker()
     app.run(host="127.0.0.1", port=8787, debug=False)
 
 

@@ -1,0 +1,126 @@
+{% extends "admin_base.html" %}
+{% block title %}লুপ লাইভ{% endblock %}
+{% block heading %}🔴 লুপ লাইভ{% endblock %}
+{% block subtitle %}তৈরি ভিডিও লুপ করে লাইভ হিসেবে চালান — Facebook / YouTube / TikTok / Instagram / অন্য RTMP{% endblock %}
+{% block content %}
+{# LOOP_LIVE_V1: one live session at a time, one destination. Stream keys
+   are secrets — masked on screen, never logged. The page works with
+   zero destinations configured (setup steps shown per platform). #}
+<style>
+.sp-live{box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.sp-gold-btn{background:#d9a441;border-color:#a97e2c;color:#14141f;font-weight:700}
+.sp-badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.sp-badge.live{color:#7be495;border-color:#7be495}
+.sp-badge.starting{color:#f0c35c;border-color:#f0c35c}
+.sp-badge.failed{color:#ef8a8a;border-color:#ef8a8a}
+.sp-badge.stopped{color:var(--muted)}
+.sp-live-log{background:#111;color:#ddd;border-radius:8px;padding:10px;font-family:monospace;font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
+.sp-live-warn{border:1px solid #a97e2c;border-radius:10px;padding:10px 12px;margin:10px 0;background:rgba(217,164,65,.08)}
+.sp-live-danger{border:1px solid #ef8a8a;border-radius:10px;padding:10px 12px;margin:10px 0;background:rgba(239,138,138,.08)}
+.sp-live-dest{border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--inner)}
+.sp-live-dest form{margin:6px 0}
+@media(max-width:760px){.sp-live-dest input{width:100%}}
+</style>
+{% if message %}<div class="card">{{ message }}</div>{% endif %}
+
+<div class="card sp-live">
+<h2>লাইভের অবস্থা</h2>
+{% if state.status == "live" %}
+<p><span class="sp-badge live">● LIVE চলছে</span></p>
+{% elif state.status == "starting" %}
+<p><span class="sp-badge starting">● চালু হচ্ছে…</span></p>
+{% elif state.status == "failed" %}
+<p><span class="sp-badge failed">✖ ব্যর্থ হয়েছে</span></p>
+{% elif state.status == "stopped" %}
+<p><span class="sp-badge stopped">■ বন্ধ হয়েছে</span></p>
+{% else %}
+<p><span class="sp-badge">○ বন্ধ আছে</span></p>
+{% endif %}
+{% if state.session %}
+<p><b>{{ state.session.video }}</b> → {{ state.session.destination_label }}</p>
+<p class="muted">শুরু: {{ state.session.started_at_text }} (ঢাকা সময়) · চলছে: {{ state.elapsed_seconds }} সেকেন্ড
+{% if state.loops_known %} · আনুমানিক লুপ: {{ state.loops }} বার{% endif %}
+ · সময়: {{ durations[state.session.duration_minutes] }}
+ · লেবেল: {% if state.session.label_on %}চালু (“Recorded video”){% else %}বন্ধ{% endif %}</p>
+{% endif %}
+{% if state.last_error %}<p style="color:#ef8a8a">{{ state.last_error }}</p>{% endif %}
+{% if state.status in ("starting", "live") %}
+<form method="post" action="/admin/social/live" onsubmit="return confirm('লাইভটি বন্ধ করবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="stop"><button type="submit" class="danger">■ লাইভ বন্ধ করুন</button></form>
+<script>setTimeout(function(){location.reload();}, 15000);</script>
+{% elif state.status == "failed" %}
+<p class="muted">FFmpeg-এর লগ (Key লুকানো আছে):</p>
+<pre class="sp-live-log">{{ state.log_tail | join("\n") }}</pre>
+{% endif %}
+<p class="muted">⚠️ লাইভ চলার পুরো সময় অ্যাপ আর পিসি চালু থাকতে হবে। অ্যাপ বন্ধ হলে লাইভও বন্ধ হয়ে যাবে। একবারে একটি গন্তব্যে একটি লাইভ চলে।</p>
+</div>
+
+{% if state.status not in ("starting", "live") %}
+<div class="card sp-live">
+<h2>লাইভ চালু করুন</h2>
+{% if not videos %}<p class="muted">এখনো কোনো তৈরি ভিডিও নেই — আগে <a href="/admin/generate">ভিডিও বানান</a>।</p>{% endif %}
+<form method="post" action="/admin/social/live">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="start">
+<p><label>ভিডিও<br><select name="video" required>
+{% for v in videos %}<option value="{{ v.name }}">{{ v.name }}{% if v.title %} — {{ v.title }}{% endif %} ({{ v.size_mb }} MB)</option>{% endfor %}
+</select></label></p>
+<p><label>গন্তব্য<br><select name="destination" required>
+{% for d in destinations %}<option value="{{ d.key }}">{{ d.label }}{% if not d.has_key and d.key != "youtube" %} — Key সংরক্ষিত নেই{% endif %}{% if d.key == "youtube" and not youtube_restored %} — চ্যানেল বন্ধ আছে{% endif %}</option>{% endfor %}
+</select></label></p>
+<p><label>কতক্ষণ চলবে<br><select name="duration">
+{% for mins, label in durations.items() %}<option value="{{ mins }}">{{ label }}</option>{% endfor %}
+</select></label></p>
+<p><label><input type="checkbox" name="label_on" value="1" checked> ভিডিওতে “Recorded video” লেখা জ্বালিয়ে রাখুন (Facebook-এর নিয়মে এটা বাধ্যতামূলক)</label></p>
+<p><label>এই লাইভের Key (ঐচ্ছিক — TikTok/Instagram-এর নতুন Key এখানে বসান; সংরক্ষণ হবে না)<br><input type="password" name="session_key" placeholder="ফাঁকা রাখলে সংরক্ষিত Key চলবে" autocomplete="off"></label></p>
+<div class="sp-live-warn"><b>শুরু করার আগে:</b> প্ল্যাটফর্মে লাইভের শিরোনামে “রেকর্ড করা ভিডিও” লিখে দিন — দর্শককে জানাতে হবে এটা আগে থেকে বানানো ভিডিও, এখনকার ঘটনা নয়। Instagram-এ লাইভ শুরুর পর সেখানে “Go live” চাপতে হবে।</div>
+<button type="submit" class="sp-gold-btn">🔴 লাইভ চালু করুন</button>
+</form>
+</div>
+{% endif %}
+
+<div class="card sp-live">
+<h2>গন্তব্য আর Stream Key</h2>
+<p class="muted">Stream Key পাসওয়ার্ডের মতো গোপন — কাউকে দেখাবেন না, কোথাও পোস্ট করবেন না। এখানে Key শুধু •••• + শেষ ৪ অক্ষর দেখা যাবে।</p>
+{% for d in destinations %}
+<div class="sp-live-dest">
+<p><b>{{ d.label }}</b> — Key: {{ d.saved_key_masked }} · Server URL: {{ d.saved_url or "—" }}</p>
+{% if d.warning %}<div class="sp-live-danger">{{ d.warning }}</div>{% endif %}
+{% if d.key == "youtube" %}
+<form method="post" action="/admin/social/live"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="set_youtube_restored"><label><input type="checkbox" name="youtube_restored" value="1" {% if youtube_restored %}checked{% endif %}> আমার YouTube চ্যানেল ফিরে এসেছে — YouTube লাইভ চালু করতে দাও</label> <button type="submit" class="secondary">সংরক্ষণ করুন</button></form>
+{% endif %}
+<ol class="muted">
+{% for step in d.guide %}<li>{{ step }}</li>{% endfor %}
+</ol>
+<p class="muted">{{ d.key_note }}</p>
+<form method="post" action="/admin/social/live">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="save_key">
+<input type="hidden" name="destination" value="{{ d.key }}">
+<label>Server URL<br><input type="text" name="rtmp_url" value="{{ d.saved_url }}" placeholder="{{ d.default_rtmp or 'rtmp(s)://…' }}"></label>
+<label>Stream Key<br><input type="password" name="stream_key" placeholder="নতুন Key বসান" autocomplete="off"></label>
+<button type="submit" class="sp-gold-btn">Key সংরক্ষণ করুন</button>
+</form>
+{% if d.has_key %}
+<form method="post" action="/admin/social/live" onsubmit="return confirm('{{ d.label }}-এর সংরক্ষিত Key মুছে ফেলবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_key"><input type="hidden" name="destination" value="{{ d.key }}"><button type="submit" class="danger">Key মুছুন</button></form>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+
+<div class="card sp-live">
+<h2>আগের লাইভগুলো ({{ history|length }}টি)</h2>
+{% if not history %}<p class="muted">এখনো কোনো লাইভ চালানো হয়নি।</p>{% endif %}
+{% for s in history %}
+<div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;background:var(--inner)">
+<p><b>{{ s.video }}</b> → {{ s.destination_label }} —
+{% if s.status == "live" %}<span class="sp-badge live">LIVE</span>
+{% elif s.status == "starting" %}<span class="sp-badge starting">চালু হচ্ছে…</span>
+{% elif s.status == "failed" %}<span class="sp-badge failed">ব্যর্থ</span>
+{% elif s.status == "stopped" %}<span class="sp-badge stopped">বন্ধ হয়েছে</span>
+{% elif s.status == "ended" %}<span class="sp-badge stopped">অ্যাপ বন্ধ হয়েছিল</span>
+{% else %}<span class="sp-badge">{{ s.status }}</span>{% endif %}</p>
+<p class="muted">শুরু: {{ s.started_at_text }} (ঢাকা সময়){% if s.end_note %} · {{ s.end_note }}{% endif %}{% if s.error %} · <span style="color:#ef8a8a">{{ s.error }}</span>{% endif %}</p>
+</div>
+{% endfor %}
+</div>
+{% endblock %}

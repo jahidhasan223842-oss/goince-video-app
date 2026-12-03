@@ -2049,3 +2049,96 @@ limit or behaviour removed):
   on another. If the app is closed at the scheduled time, the post
   must appear as "দেরিতে পাঠানো" after the next start — that is the
   designed behaviour, not a bug.
+
+## §35 — Loop live streaming (LOOP_LIVE_V1, 2026-12-03)
+
+- **What it is.** A finished video can be looped as a LIVE broadcast
+  from the app: new sidebar entry "🔴 লুপ লাইভ" → /admin/social/live.
+  Pick a finished video + one destination, choose "বন্ধ না করা পর্যন্ত"
+  or auto-stop after 30 min / 1 hr / 2 hr, and Start / Stop. Engine is
+  the app's own FFmpeg: `ffmpeg -re -stream_loop -1 -i <video> -vf
+  scale=720:1280/pad/drawtext -c:v libx264 -c:a aac -f flv
+  <rtmp-url>/<key>` (re-encoded, never stream-copy, so loops restart
+  cleanly; -t when a duration is chosen). The FFmpeg child runs as its
+  own process group; a monitor thread (every 5s) promotes "starting" →
+  "live" after 10s, marks a crashed FFmpeg "failed" with the redacted
+  log tail, and notes an auto-stop. Stop is one click: SIGTERM to the
+  process group, then SIGKILL, verified gone. Loop count is estimated
+  from elapsed time / video length (FFmpeg reports none) and labelled
+  "আনুমানিক". History of past sessions is kept (newest first).
+- **Destinations (all real RTMP, researched 2026-12-03).**
+  - Facebook Page: Live Producer gives server URL + stream key
+    (persistent key available). WARNING in the UI, in Bengali:
+    Facebook's Live Policies require pre-recorded content to be
+    clearly marked as pre-recorded, and Live "should not be used to
+    broadcast looping videos" — a continuous loop does not belong on
+    Facebook. Built because donal asked for it; the risk is his.
+  - YouTube: Studio stream key (rtmp://a.rtmp.youtube.com/live2/).
+    BLOCKED in code until he ticks "আমার চ্যানেল ফিরে এসেছে": the
+    Goince channel (@Goince1) was removed by YouTube on 2026-10-10
+    (Circumvention policy) and the appeal (submitted 2026-12-03) is
+    still awaiting a reply — YouTube live cannot start until the
+    channel comes back.
+  - TikTok: RTMP is real via TikTok LIVE Producer
+    (livecenter.tiktok.com/producer) — a FRESH server URL + stream
+    key for every broadcast, expiring after inactivity; needs LIVE
+    access (18+, 1,000 followers; LIVE Studio opens at 50 followers
+    on a 30+ day-old account in most regions). TikTok's LIVE
+    guidelines say previously recorded content is not recommended —
+    warned in the UI. (This CORRECTS the §34 line that said TikTok
+    offers no plain API — that was written before this research.
+    There is still no TikTok *posting* API for recorded videos; the
+    RTMP live path is a different thing.)
+  - Instagram: RTMP is real via Instagram Live Producer — Professional
+    account, public, 1,000+ followers; fresh URL + key per session
+    (rtmps://live-upload.instagram.com:443/rtmp/); the key dies when
+    the Live Producer tab closes, so the tab must stay open and he
+    must click "Go live" on Instagram; roughly a 1-hour cap.
+  - Custom RTMP: any RTMP(S) URL + key (e.g. Twitch).
+  - NOT built: multi-destination simulcast (one session, one
+    destination — later build); a fake "TikTok/Instagram post" button
+    (there is none — only the real RTMP live path above).
+- **Pre-recorded honesty.** The label "Recorded video" is burned into
+  the stream with FFmpeg drawtext (white on a dark box, bottom
+  centre), ON by default. It is English, not Bangla, on purpose:
+  FFmpeg drawtext cannot shape Bengali conjuncts, so a Bangla label
+  would render broken — the Bengali wording lives on the page
+  instead (a reminder to write "রেকর্ড করা ভিডিও" in the live's
+  title on the platform). Nothing is ever presented as happening now.
+- **Keys are secrets.** Stream keys live in .live_keys.json (chmod
+  600, gitignored, never pushed); TikTok/Instagram keys are meant to
+  be pasted fresh per broadcast into the "এই লাইভের Key" field, which
+  is never saved. Display is masked (•••••• + last 4); _live_clean_log
+  strips keys and full RTMP URLs from logs, errors and the displayed
+  command. Starting with no key fails in Bengali naming what is
+  missing.
+- **Honest limits (in the UI, not hidden).** The app AND the PC must
+  stay running while live — a clean shutdown kills the FFmpeg child
+  (atexit); a crash leaves the session "ended — অ্যাপ বন্ধ হয়েছিল",
+  and the next start tries to kill the orphaned FFmpeg process group
+  by its stored PID. The page says plainly to check the platform
+  after any restart.
+- **Verification (scratch copy in ~/workspace, never /tmp):**
+  `py_compile` OK; full suite **141 tests PASS** (122 existing + 19
+  new in tests/test_loop_live.py: command construction incl. the
+  escaped [wght] font brackets; label on/off; -t only with a
+  duration; key redaction in command/log/error; key storage chmod
+  600 + masked display; YouTube blocked until restored; missing key
+  fails naming the destination; session key not persisted; no
+  double-start; stop terminates (mocked) + one history row per
+  session; monitor promotes starting→live, crash→failed with log
+  tail, auto-stop note; loop estimate; page renders with zero
+  destinations + anon redirect; REAL ffmpeg checks — the exact
+  filter graph renders a 720x1280 file, and a real FFmpeg against a
+  closed localhost RTMP port fails fast and is reported failed, never
+  silently live). `tests/smoke_test.py` passes (marker LOOP_LIVE_V1
+  + admin_social_live.html pinned). One fix found by the run itself:
+  an unclosed stderr pipe (ResourceWarning) — dead children now
+  close their streams.
+- NOT live-verified (no real keys or accounts from the VM): donal
+  must on his PC after `git pull` + restart — open Facebook Live
+  Producer, copy the Goince Page server URL + stream key, paste them
+  on the 🔴 লুপ লাইভ page and save; start a test loop on Facebook
+  and watch it go live, then press Stop and confirm it ends. YouTube
+  cannot start until the channel appeal comes back. TikTok/Instagram
+  need a fresh key pasted for each live.
