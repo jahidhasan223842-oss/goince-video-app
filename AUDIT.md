@@ -1637,3 +1637,84 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   pages (desktop + phone, both themes if he uses them), check the
   cards, the two-column composer, the sticky phone preview and the
   step numbers, then post one real video to the Goince Page.
+
+## §30 — Social fixes: video preview, thumbnail choice, Page logo, goince-admin skin (2026-12-03, user request)
+
+Donal's four complaints on the redesigned social pages, all fixed in
+`SOCIAL_FIXES_V1` (design + small backend additions; no route, field,
+limit or behaviour removed):
+- **1. Selected-video preview was missing.** `/admin/social/post` now
+  shows a real `<video>` player (controls, muted, loop) right under
+  the picker, fed by the existing admin-only `/output/<name>` route
+  (the admin wall covers it — same session, no new route), plus the
+  filename, size (MB) and duration (server ffprobe value on load,
+  `loadedmetadata` when the selection changes). If the video cannot
+  play, its first frame (`/admin/social/frame/<video>`) is shown
+  instead — never a blank box.
+- **2. Thumbnail source choice.** Step ৩ is now a choice of three:
+  (a) the video's **product photo** — the job's own image
+  (`selected_image_url` → `image` → first of `images` from the job
+  record, downloaded at post time, JPEG/PNG ≤2 MB, same rules as an
+  upload); (b) the video's **first frame** (default); (c) an
+  **uploaded JPG/PNG**. A job with no stored product photo gets that
+  option disabled with the one-line note "— এই ভিডিওর প্রোডাক্টের ছবি
+  নেই". A photo that cannot be downloaded falls back to the first
+  frame with a note — it never blocks the post. An attached file is
+  still an explicit upload choice (see the incident below). The
+  honest limits are unchanged: TikTok/Instagram take no custom
+  thumbnail via API; the thumbnail goes via `thumbnails.set` and a
+  failure is a note, never a block.
+- **3. Facebook Page logo was blank.** The Page's real profile
+  picture is now fetched from the Graph API
+  (`/{page-id}?fields=picture`, Page token) and stored as
+  `picture_url` in the account's `extra` — at connect time (OAuth
+  callback, token-paste save, Page-token direct save) and re-fetched
+  on every **Test** (`_social_test_account`, Facebook only). It
+  renders in the accounts list and in the post page: next to the
+  destination checkbox and in the Facebook preview header. The
+  picture URL is a Meta CDN link — stored only as a display URL and
+  re-fetched on Test, never treated as permanent. Fallback (fetch
+  fails or no picture): the Page name's first letter in a
+  Facebook-blue circle — never a blank white box. Instagram was NOT
+  given the same treatment (its picture field differs); that is a
+  separate small change if wanted.
+- **4. Goince-admin design language.** The two social pages now use
+  the goince.com admin panel's treatment on top of SOCIAL_DESIGN_V1
+  (layout unchanged): floating cards with a light shadow, dark-mode
+  colour character, gold primary accent (gold "পোস্ট করুন" button,
+  gold step numbers, gold "ভিডিও পোস্ট করুন →" link). **Source
+  honesty:** the goince repo could NOT be read in this run — the
+  read-only clone failed an execution-risk check, so no CSS was
+  taken from it. The skin follows the description recorded in
+  MEMORY.md (cards float above the background with a light shadow;
+  dark-mode colour character; gold buttons) — and the gold hex
+  `#d9a441` is an approximation of the documented gold-button accent,
+  not the exact goince value. The video-app admin is dark-only (no
+  light theme exists), so only the dark-mode character was applied;
+  a light theme was NOT built.
+- **Incident during the build, fixed:** the first full run failed
+  the existing `test_youtube_thumbnail_success_and_failure` — a
+  posted thumbnail file with no `thumb_source` was treated as
+  "frame", so the upload was silently ignored. Fixed by treating an
+  attached file as an explicit upload choice (the pre-choice
+  behaviour); the test now passes unchanged.
+- **Verification (scratch copy in /tmp, mocked HTTP, dummy tokens
+  only):** `py_compile` OK; `tests/smoke_test.py` PASS (marker
+  `SOCIAL_FIXES_V1` pinned in app.py + both templates); full suite
+  **85 tests PASS** (social 43, Gemini 13, voice 15, motion 14,
+  quotas) — 4 new: post page renders the video preview element +
+  thumbnail source choice (photo disabled with note when the job has
+  no photo, enabled when it does); product-photo thumbnail posts to
+  YouTube (mocked download + thumbnails.set) and falls back to the
+  frame with a note when the download fails; Page picture fetched on
+  Test, stored, rendered in the list + post page, initial-letter
+  fallback when the picture call fails; goince skin classes present
+  on both pages. Both templates were read back in full after
+  editing — every Jinja block, form, field and id is intact.
+- NOT live-verified (VM has no browser and no real account): donal
+  must on his PC after `git pull` + restart — pick a video and check
+  the player preview; check the three thumbnail choices (product
+  photo needs a job with a stored product image); press **Test** on
+  the Goince line so its logo is fetched, then check the logo in the
+  accounts list and the preview header; then post one real video to
+  the Goince Page.

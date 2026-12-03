@@ -25,10 +25,20 @@
 .sp-token{border-left:3px solid var(--brand,var(--blue));margin-top:12px}
 .sp-manual-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:10px;margin-top:10px}
 .sp-manual{background:var(--inner);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+/* SOCIAL_FIXES_V1: goince-admin skin — floating cards with a light
+   shadow and a gold primary accent (see AUDIT §30); Page logo avatars
+   (real picture when stored, else the account's initial letter). */
+.sp-card{box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.sp-acct{box-shadow:0 4px 14px rgba(0,0,0,.28)}
+.sp-manual{box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.sp-gold-btn{background:#d9a441;border-color:#a97e2c;color:#14141f;font-weight:700}
+.sp-avatar-wrap{position:relative;width:40px;height:40px;flex-shrink:0}
+.sp-avatar-fallback{position:absolute;inset:0;display:grid;place-items:center;border-radius:50%;background:var(--brand,var(--blue));color:#fff;font-weight:800;font-size:18px}
+.sp-avatar-wrap img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
 @media(max-width:760px){.sp-grid{grid-template-columns:1fr}}
 </style>
 {% if message %}<div class="card">{{ message }}{% if readd %}<br><br><a class="btn" href="#{{ readd.anchor }}">🔗 আবার যুক্ত করুন</a>{% endif %}</div>{% endif %}
-<div class="sp-topbar"><a class="btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a></div>
+<div class="sp-topbar"><a class="btn sp-gold-btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a></div>
 <p class="muted">Token ও Client Secret শুধু এই সার্ভারের <code>.social_accounts.json</code> ফাইলে থাকে (chmod 600, repo-তে যায় না)। এখানে কখনো পুরো token দেখানো হয় না — শুধু শেষ ৪ অক্ষর।</p>
 <div class="sp-grid">
 {% for p in platforms %}
@@ -39,6 +49,9 @@
 <div class="sp-accts">
 {% for a in p.accounts %}
 <div class="sp-acct">
+{# SOCIAL_FIXES_V1: the Page's real logo (stored picture URL) — or its
+   initial letter when no picture is stored. Never a blank box. #}
+<span class="sp-avatar-wrap"><span class="sp-avatar-fallback">{{ a.label[:1] }}</span>{% if a.picture_url %}<img src="{{ a.picture_url }}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'">{% endif %}</span>
 <div class="sp-acct-info"><b>{{ a.label }}</b> <span class="muted">— {{ a.auth_label }}</span>{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার Connect করুন</span>{% endif %}{% if a.added_text or a.expires_text %}<br><span class="muted">{% if a.added_text %}যুক্ত: {{ a.added_text }}{% endif %}{% if a.added_text and a.expires_text %} • {% endif %}{% if a.expires_text %}Token-এর মেয়াদ: {{ a.expires_text }} পর্যন্ত{% endif %}</span>{% endif %}</div>
 <div class="sp-acct-token">{{ a.masked_token }}</div>
 <div class="sp-acct-actions"><form method="post" action="/admin/social"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="secondary">Test</button></form>

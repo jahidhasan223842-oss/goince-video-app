@@ -6528,6 +6528,10 @@ def _social_public_accounts(platform=None):
             "auth_label": auth_label,
             "added_text": _social_date_text(acct.get("added_at")),
             "expires_text": _social_date_text(expires_at) if not expired else "",
+            # SOCIAL_FIXES_V1: stored Page picture URL (display only) —
+            # "" when never fetched or the fetch failed; the UI then shows
+            # the account's initial letter instead, never a blank box.
+            "picture_url": str(extra.get("picture_url") or ""),
             "extra": extra,
         })
     return out
@@ -6815,11 +6819,18 @@ def _social_fb_paste(token):
     # A Page token: /me is the Page itself.
     page_id, page_name = str(me["id"]), str(me.get("name") or me["id"])
     data = _social_load()
+    # SOCIAL_FIXES_V1: store the Page picture at connect time (Test
+    # re-fetches it later). A failed fetch leaves it empty — the UI
+    # shows the Page's initial letter instead.
+    extra = {"page_name": page_name, "auth_method": "token"}
+    pic = _social_fb_page_picture(long_token, page_id)
+    if pic:
+        extra["picture_url"] = pic
     count = _social_save_accounts(data, [{
         "id": "facebook:" + page_id, "platform": "facebook",
         "label": page_name, "remote_id": page_id,
         "access_token": long_token, "expires_at": None,
-        "extra": {"page_name": page_name, "auth_method": "token"}}])
+        "extra": extra}])
     return ("saved", count,
             f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}")
 
@@ -6908,6 +6919,27 @@ def _social_graph_base():
     return "https://graph.facebook.com/" + _SOCIAL_GRAPH_VERSION
 
 
+def _social_fb_page_picture(token, page_id):
+    """Profile picture URL of a Facebook Page (display only). Returns ""
+    on any failure — the UI then shows the Page's initial letter
+    instead, never a blank box. The URL is a Meta CDN link: it is
+    stored only as a display URL and re-fetched on Test (and at
+    connect time), never treated as permanent."""
+    try:
+        resp = requests.get(_social_graph_base() + "/" + str(page_id),
+                            params={"fields": "picture", "access_token": token},
+                            timeout=30)
+        body = _social_http_ok(resp)
+        pic = body.get("picture") if isinstance(body.get("picture"), dict) else {}
+        data = pic.get("data") if isinstance(pic.get("data"), dict) else {}
+        url = str(data.get("url") or "").strip()
+        if resp.status_code == 200 and url.startswith("https://"):
+            return url
+    except Exception:
+        pass
+    return ""
+
+
 # -- Video inventory -----------------------------------------------------
 
 def _social_video_info(path):
@@ -6987,9 +7019,25 @@ def _social_finished_videos():
         video = job.get("video")
         name = Path(str(video or "")).name if video else ""
         if name.startswith("product_ad_") and name.endswith(".mp4"):
+            # SOCIAL_FIXES_V1: the job's own product photo (for the
+            # YouTube thumbnail choice): selected image first, then the
+            # primary image, then the first gallery image. Remote URL
+            # (the shop's own image) — "" when the job has none.
+            product = job.get("product") or {}
+            photo = ""
+            if isinstance(product, dict):
+                photo = str(product.get("selected_image_url") or product.get("image") or "")
+                if not photo:
+                    images = product.get("images")
+                    if isinstance(images, list):
+                        for raw in images:
+                            if str(raw or "").strip():
+                                photo = str(raw).strip()
+                                break
             by_name[name] = {"name": name, "job_id": str(job_id),
                              "title": str((job.get("product") or {}).get("title") or ""),
-                             "caption": _social_caption_for_job(job)}
+                             "caption": _social_caption_for_job(job),
+                             "product_image_url": photo}
     try:
         files = sorted((p for p in OUT.iterdir() if p.is_file() and p.name.startswith("product_ad_")
                         and p.suffix.lower() == ".mp4"),
@@ -6998,7 +7046,8 @@ def _social_finished_videos():
         files = []
     rows = []
     for path in files[:30]:
-        row = by_name.get(path.name, {"name": path.name, "job_id": "", "title": "", "caption": ""})
+        row = by_name.get(path.name, {"name": path.name, "job_id": "", "title": "", "caption": "",
+                                      "product_image_url": ""})
         try:
             size = path.stat().st_size
             updated = time.strftime("%Y-%m-%d %H:%M", time.localtime(path.stat().st_mtime))
@@ -7183,6 +7232,48 @@ def _social_save_thumbnail(upload):
         return None, "Thumbnail ফাইলটি সঠিক ছবি নয়।"
     try:
         handle = _admin_tempfile.NamedTemporaryFile(prefix="goince-thumb-", suffix=ext, delete=False)
+        handle.write(raw)
+        handle.close()
+        return Path(handle.name), None
+    except OSError:
+        return None, "Thumbnail সংরক্ষণ করা যায়নি।"
+
+
+def _social_download_product_photo(url):
+    """Download the job's product photo for a YouTube thumbnail.
+    Returns (temp_path, error). Same image rules as an upload:
+    JPEG/PNG, ≤2 MB. The caller must delete the temp file afterwards.
+    A download failure is NOT fatal — the caller falls back to the
+    video's first frame and says so in a note, never blocking the post."""
+    if not url or not re.match(r"^https?://", str(url or "").strip(), re.I):
+        return None, "প্রোডাক্টের ছবির লিংক পাওয়া যায়নি।"
+    import io
+    try:
+        resp = requests.get(str(url).strip(), timeout=30, stream=True,
+                            headers={"User-Agent": "GoinceVideo/1.0"})
+        if resp.status_code != 200:
+            return None, f"ছবি ডাউনলোড ব্যর্থ (HTTP {resp.status_code})।"
+        chunks, total = [], 0
+        for chunk in resp.iter_content(64 * 1024):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > _THUMB_MAX_BYTES:
+                return None, "প্রোডাক্টের ছবি ২ MB-এর বেশি।"
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        if not raw:
+            return None, "প্রোডাক্টের ছবি খালি।"
+        with Image.open(io.BytesIO(raw)) as img:
+            img.verify()
+            fmt = img.format
+            if fmt not in ("JPEG", "PNG"):
+                return None, "প্রোডাক্টের ছবি JPG/PNG নয়।"
+    except Exception as exc:
+        return None, "প্রোডাক্টের ছবি আনা যায়নি: " + _social_clean_log(str(exc))[:200]
+    try:
+        ext = ".png" if fmt == "PNG" else ".jpg"
+        handle = _admin_tempfile.NamedTemporaryFile(prefix="goince-thumb-photo-", suffix=ext, delete=False)
         handle.write(raw)
         handle.close()
         return Path(handle.name), None
@@ -7495,6 +7586,16 @@ def _social_test_account(acct, data):
             body = _social_http_ok(resp)
             if resp.status_code != 200 or not body.get("id"):
                 return False, _social_error_text(body, f"Test ব্যর্থ (HTTP {resp.status_code}) — token-এর মেয়াদ শেষ হতে পারে, আবার Connect করুন।")
+            # SOCIAL_FIXES_V1: refresh the Page's profile picture on
+            # every Test (the CDN URL is display-only and can change).
+            # A failed picture fetch never fails the Test itself.
+            if platform == "facebook":
+                pic = _social_fb_page_picture(token, node)
+                if pic:
+                    extra = dict(acct.get("extra") or {})
+                    if extra.get("picture_url") != pic:
+                        extra["picture_url"] = pic
+                        _social_update_account(data, acct["id"], {"extra": extra})
             return True, "সংযোগ ঠিক আছে: " + str(body.get("name") or body.get("username") or node)
         if platform == "tiktok":
             token, err = _social_access_token(acct, data)
@@ -7537,6 +7638,9 @@ def _social_test_account(acct, data):
 # with brand-colour accents, and a two-column composer with a sticky
 # phone-frame preview. Design only: every route, field, id, limit and
 # behaviour below is unchanged.
+# SOCIAL_FIXES_V1: selected-video preview, thumbnail source choice
+# (frame / product photo / upload), Facebook Page picture, and the
+# goince-admin skin (floating cards, light shadow, gold accent).
 
 @app.route("/admin/social", methods=["GET", "POST"])
 def _admin_social_page():
@@ -7675,12 +7779,22 @@ def _admin_social_page():
                                       for p in pending.get("pages", []) if isinstance(p, dict)]
                 else:
                     data = _social_load()
-                    new_accounts = [{
-                        "id": "facebook:" + str(p["id"]), "platform": "facebook",
-                        "label": str(p.get("name") or p["id"]), "remote_id": str(p["id"]),
-                        "access_token": str(p["access_token"]), "expires_at": None,
-                        "extra": {"page_name": str(p.get("name") or ""), "auth_method": "token"}}
-                        for p in pages]
+                    # SOCIAL_FIXES_V1: store each Page's picture at
+                    # connect time (Test re-fetches it later). A failed
+                    # fetch leaves it empty — the UI shows the Page's
+                    # initial letter instead.
+                    new_accounts = []
+                    for p in pages:
+                        page_id = str(p["id"])
+                        extra = {"page_name": str(p.get("name") or ""), "auth_method": "token"}
+                        pic = _social_fb_page_picture(str(p["access_token"]), page_id)
+                        if pic:
+                            extra["picture_url"] = pic
+                        new_accounts.append({
+                            "id": "facebook:" + page_id, "platform": "facebook",
+                            "label": str(p.get("name") or p["id"]), "remote_id": page_id,
+                            "access_token": str(p["access_token"]), "expires_at": None,
+                            "extra": extra})
                     count = _social_save_accounts(data, new_accounts)
                     _social_fb_paste_drop(paste_id)
                     session.pop("_social_fb_paste", None)
@@ -7788,11 +7902,19 @@ def _social_callback(platform):
                     continue
                 page_token = str(page.get("access_token") or "")
                 if platform == "facebook":
+                    # SOCIAL_FIXES_V1: store the Page picture at connect
+                    # time (Test re-fetches it later). A failed fetch
+                    # leaves picture_url empty — the UI shows the
+                    # Page's initial letter instead.
+                    extra = {"page_name": str(page.get("name") or "")}
+                    pic = _social_fb_page_picture(page_token, str(page["id"]))
+                    if pic:
+                        extra["picture_url"] = pic
                     new_accounts.append({
                         "id": "facebook:" + str(page["id"]), "platform": "facebook",
                         "label": str(page.get("name") or page["id"]), "remote_id": str(page["id"]),
                         "access_token": page_token, "expires_at": None,
-                        "extra": {"page_name": str(page.get("name") or "")}})
+                        "extra": extra})
                 else:
                     ig_resp = requests.get(
                         _social_graph_base() + "/" + str(page["id"]),
@@ -7880,6 +8002,12 @@ def _admin_social_post_page():
     fields = None
     thumb_url = ""
     thumb_path = None
+    # SOCIAL_FIXES_V1: thumbnail source choice (frame / product photo /
+    # upload) + the selected video's size for the preview line.
+    thumb_source = "frame"
+    product_photo_url = ""
+    product_photo_available = False
+    selected_size = ""
     try:
         if request.method == "GET":
             selected_job_id = request.args.get("job_id", "").strip()
@@ -7896,6 +8024,10 @@ def _admin_social_post_page():
                 match = next((v for v in videos if v["name"] == selected_name), None)
                 if match and match.get("caption"):
                     caption = match["caption"]
+                if match:
+                    product_photo_url = str(match.get("product_image_url") or "")
+                    product_photo_available = bool(product_photo_url)
+                    selected_size = str(match.get("size_mb", ""))
         else:
             if not _admin_csrf_ok():
                 abort(400)
@@ -7906,6 +8038,22 @@ def _admin_social_post_page():
             match = next((v for v in videos if v["name"] == selected_name), None)
             if match:
                 product_title = match.get("title", "")
+                product_photo_url = str(match.get("product_image_url") or "")
+                product_photo_available = bool(product_photo_url)
+                selected_size = str(match.get("size_mb", ""))
+            # SOCIAL_FIXES_V1: which thumbnail source the user picked
+            # (frame = video's first frame, photo = the job's product
+            # photo, upload = their own JPG/PNG). Unknown value -> frame.
+            # An attached file is an explicit choice too: if the form
+            # carries a file while the source is still the default
+            # frame, treat it as an upload (the pre-choice behaviour).
+            thumb_source = (request.form.get("thumb_source") or "frame").strip()
+            if thumb_source not in ("frame", "photo", "upload"):
+                thumb_source = "frame"
+            if thumb_source == "frame":
+                _thumb_upload = request.files.get("thumb_file")
+                if _thumb_upload and str(_thumb_upload.filename or "").strip():
+                    thumb_source = "upload"
             fields, field_error = _social_fields_from_form(request.form, caption, product_title)
             if not selected_name or Path(selected_name).name != selected_name \
                     or not selected_name.startswith("product_ad_") or not selected_name.endswith(".mp4"):
@@ -7919,7 +8067,18 @@ def _admin_social_post_page():
             elif field_error:
                 message = field_error
             else:
-                thumb_path, thumb_error = _social_save_thumbnail(request.files.get("thumb_file"))
+                # SOCIAL_FIXES_V1: thumbnail by the chosen source. An
+                # invalid upload still blocks (as before); a product
+                # photo that cannot be fetched falls back to the video's
+                # first frame with a note — it never blocks the post.
+                thumb_path, thumb_error, thumb_note = None, None, ""
+                if thumb_source == "upload":
+                    thumb_path, thumb_error = _social_save_thumbnail(request.files.get("thumb_file"))
+                elif thumb_source == "photo":
+                    thumb_path, dl_err = _social_download_product_photo(product_photo_url)
+                    if dl_err:
+                        thumb_note = ("প্রোডাক্টের ছবি আনা যায়নি (" + dl_err
+                                      + ") — ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।")
                 if thumb_error:
                     message = thumb_error
                 else:
@@ -7952,6 +8111,8 @@ def _admin_social_post_page():
                                         "error": _social_clean_log(err) if err else None})
                     succeeded = sum(1 for r in results if r["ok"])
                     message = f"{succeeded}/{len(results)}টি প্ল্যাটফর্মে পোস্ট হয়েছে।" if succeeded else "কোনো প্ল্যাটফর্মেই পোস্ট হয়নি — নিচে প্রতিটির আসল error দেখুন।"
+                    if thumb_note:
+                        message += " " + thumb_note
         if fields is None:
             product_title = ""
             match = next((v for v in videos if v["name"] == selected_name), None)
@@ -7969,6 +8130,9 @@ def _admin_social_post_page():
             selected_video=selected_name, selected_job_id=selected_job_id,
             caption=caption, fields=fields, thumb_url=thumb_url,
             video_info=video_info, warnings=warnings, results=results,
+            thumb_source=thumb_source, product_photo_url=product_photo_url,
+            product_photo_available=product_photo_available,
+            selected_size=selected_size,
         )
     finally:
         if thumb_path:

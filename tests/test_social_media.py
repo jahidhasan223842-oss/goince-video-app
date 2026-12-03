@@ -1127,5 +1127,176 @@ class SocialMediaTests(unittest.TestCase):
         self.assertIn("https://t.me/goince/7", html)
 
 
+    # -- SOCIAL_FIXES_V1: video preview, thumbnail choice, Page picture,
+    # goince-admin skin ----------------------------------------------
+    def test_post_page_video_preview_and_thumbnail_choice(self):
+        self._login()
+        self._seed([self._all_accounts()[0], self._all_accounts()[3]],
+                   self._seed_clients())
+        # Default dummy job has no product image -> photo option disabled.
+        page = self.client.get("/admin/social/post?video=" + VIDEO_NAME)
+        self.assertEqual(page.status_code, 200)
+        html = self._page_html(page)
+        for marker in ('id="videoPreview"', 'id="videoPreviewFrame"',
+                       'id="vp-info"', 'src="/output/' + VIDEO_NAME + '"',
+                       'name="thumb_source"', 'id="thumbSourcePhoto"',
+                       'id="pv-fb-avatar-img"', 'id="pv-fb-avatar-letter"'):
+            self.assertIn(marker, html)
+        photo_input = re.search(
+            r'<input[^>]*name="thumb_source"[^>]*value="photo"[^>]*>', html)
+        self.assertIsNotNone(photo_input, "photo radio not found")
+        self.assertIn("disabled", photo_input.group(0))
+        self.assertIn("এই ভিডিওর প্রোডাক্টের ছবি নেই", html)
+        # With a product photo on the job, the option is enabled.
+        self.app._AD_VIDEO_JOBS[JOB_ID]["product"]["image"] = \
+            "https://example.com/photo.jpg"
+        html = self._page_html(
+            self.client.get("/admin/social/post?video=" + VIDEO_NAME))
+        photo_input = re.search(
+            r'<input[^>]*name="thumb_source"[^>]*value="photo"[^>]*>', html)
+        self.assertIsNotNone(photo_input, "photo radio not found")
+        self.assertNotIn("disabled", photo_input.group(0))
+        self.assertIn('data-photo-url="https://example.com/photo.jpg"', html)
+        self.assertIn('id="thumbPhotoImg"', html)
+
+    def test_product_photo_thumbnail_posts_to_youtube(self):
+        self._login()
+        self._seed([self._all_accounts()[3]], self._seed_clients())
+        self.app._AD_VIDEO_JOBS[JOB_ID]["product"]["image"] = \
+            "https://example.com/photo.jpg"
+        jpeg = self._tiny_jpeg()
+
+        class _PhotoResp:
+            def __init__(self, status, raw):
+                self.status_code = status
+                self._raw = raw
+
+            def iter_content(self, chunk_size=65536):
+                yield self._raw
+
+        def fake_get(url, params=None, timeout=None, stream=None,
+                     headers=None, **kw):
+            if url == "https://example.com/photo.jpg":
+                return _PhotoResp(200, jpeg)
+            raise AssertionError("unexpected GET " + url)
+
+        def fake_post(url, data=None, headers=None, json=None, **kw):
+            if "thumbnails/set" in url:
+                self.assertIn("videoId=YTVID9", url)
+                self.assertEqual(headers.get("Content-Type"), "image/jpeg")
+                self.assertEqual(data, jpeg)
+                return FakeResponse(200, {"items": [{"default": {"url": "https://i.ytimg.com/9.jpg"}}]})
+            if "upload/youtube" in url:
+                return FakeResponse(200, {}, headers={"Location": "https://upload.example/session/9"})
+            raise AssertionError("unexpected POST " + url)
+
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get), \
+             mock.patch.object(self.app.requests, "post", side_effect=fake_post), \
+             mock.patch.object(self.app.requests, "put",
+                               return_value=FakeResponse(200, {"id": "YTVID9"})):
+            resp = self._post_video(["youtube:UC123"],
+                                    extra={"thumb_source": "photo",
+                                           "yt_title": "YT Title",
+                                           "yt_description": "YT Desc",
+                                           "yt_tags": ""})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("https://www.youtube.com/watch?v=YTVID9", html)
+        self.assertIn("Thumbnail বসানো হয়েছে", html)
+
+        # Photo download fails -> post still succeeds with the frame
+        # thumbnail and a note; thumbnails.set is never called.
+        def fake_get_fail(url, params=None, timeout=None, stream=None,
+                          headers=None, **kw):
+            if url == "https://example.com/photo.jpg":
+                return _PhotoResp(404, b"")
+            raise AssertionError("unexpected GET " + url)
+
+        def fake_post_nothumb(url, data=None, headers=None, json=None, **kw):
+            if "thumbnails/set" in url:
+                raise AssertionError("thumbnail must not be attempted")
+            if "upload/youtube" in url:
+                return FakeResponse(200, {}, headers={"Location": "https://upload.example/session/9"})
+            raise AssertionError("unexpected POST " + url)
+
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get_fail), \
+             mock.patch.object(self.app.requests, "post", side_effect=fake_post_nothumb), \
+             mock.patch.object(self.app.requests, "put",
+                               return_value=FakeResponse(200, {"id": "YTVID9"})):
+            resp = self._post_video(["youtube:UC123"],
+                                    extra={"thumb_source": "photo",
+                                           "yt_title": "YT Title",
+                                           "yt_description": "YT Desc",
+                                           "yt_tags": ""})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("https://www.youtube.com/watch?v=YTVID9", html)
+        self.assertIn("প্রোডাক্টের ছবি আনা যায়নি", html)
+        self.assertIn("প্রথম ফ্রেম", html)
+
+    def test_facebook_picture_fetched_on_test_and_shown(self):
+        self._login()
+        self._seed([self._fb_token_account()], self._seed_clients())
+
+        def fake_get(url, params=None, timeout=None, **kw):
+            fields = (params or {}).get("fields", "")
+            if url.endswith("/111") and fields == "picture":
+                return FakeResponse(200, {"picture": {"data": {"url": "https://example.com/pic.jpg"}}})
+            if url.endswith("/111"):
+                return FakeResponse(200, {"id": "111", "name": "Goince"})
+            raise AssertionError("unexpected GET " + url)
+
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get):
+            resp = self.client.post("/admin/social", data={
+                "csrf_token": self._admin_csrf(), "action": "test_account",
+                "account_id": "facebook:111"}, follow_redirects=True)
+        html = self._page_html(resp)
+        self.assertIn("সংযোগ ঠিক আছে", html)
+        # Stored picture renders in the accounts list and on the post page.
+        html = self._page_html(self.client.get("/admin/social"))
+        self.assertIn("https://example.com/pic.jpg", html)
+        html = self._page_html(self.client.get("/admin/social/post"))
+        self.assertIn('data-picture="https://example.com/pic.jpg"', html)
+        self.assertIn('id="pv-fb-avatar-img"', html)
+
+        # Picture fetch fails -> Test still succeeds, initial letter
+        # fallback shows instead of a blank box, nothing stored.
+        self._seed([self._fb_token_account()], self._seed_clients())
+
+        def fake_get_nopic(url, params=None, timeout=None, **kw):
+            fields = (params or {}).get("fields", "")
+            if url.endswith("/111") and fields == "picture":
+                return FakeResponse(400, {"error": {"message": "bad pic", "code": 400}})
+            if url.endswith("/111"):
+                return FakeResponse(200, {"id": "111", "name": "Goince"})
+            raise AssertionError("unexpected GET " + url)
+
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get_nopic):
+            resp = self.client.post("/admin/social", data={
+                "csrf_token": self._admin_csrf(), "action": "test_account",
+                "account_id": "facebook:111"}, follow_redirects=True)
+        self.assertIn("সংযোগ ঠিক আছে", self._page_html(resp))
+        html = self._page_html(self.client.get("/admin/social"))
+        self.assertNotIn("example.com/pic.jpg", html)
+        self.assertIn("sp-avatar-fallback", html)
+
+    def test_goince_admin_skin_on_social_pages(self):
+        self._login()
+        self._seed([self._fb_token_account()], self._seed_clients())
+        html = self._page_html(self.client.get("/admin/social"))
+        for marker in ("sp-gold-btn", "sp-avatar-wrap", "sp-avatar-fallback"):
+            self.assertIn(marker, html)
+        connect_css = html.split("<style>")[2]
+        self.assertIn("box-shadow", connect_css)
+        self.assertIn("#d9a441", connect_css)
+        html = self._page_html(self.client.get("/admin/social/post"))
+        for marker in ("sp-post-btn", "sp-composer", "sp-vidprev",
+                       "sp-thumbsrc", "sp-avatar-wrap"):
+            self.assertIn(marker, html)
+        post_css = html.split("<style>")[2]
+        self.assertIn("box-shadow", post_css)
+        self.assertIn("#d9a441", post_css)
+
+
 if __name__ == "__main__":
     unittest.main()
