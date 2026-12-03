@@ -116,7 +116,7 @@
 <p class="muted">এই Caption-ই প্রতিটি প্ল্যাটফর্মের ঘরে বসে যাবে — চাইলে নিচে প্রতিটা প্ল্যাটফর্মের জন্য আলাদা করে বদলাতে পারবেন। Instagram caption সর্বোচ্চ ২২০০ অক্ষর, Telegram ১০২৪ অক্ষর।</p>
 
 <h2><span class="sp-step">৩</span> Thumbnail</h2>
-<p class="muted">YouTube-এর থাম্বনেইল আর TikTok-এর কভার কোন ফ্রেম দিয়ে বসবে — একটা বাছুন। Instagram/Facebook-এ ভিডিওর প্রথম ফ্রেমটিই কভার হবে।</p>
+<p class="muted">YouTube-এর থাম্বনেইল, TikTok-এর কভার আর Facebook-এর থাম্বনেইল কোন ফ্রেম দিয়ে বসবে — একটা বাছুন। Instagram-এ ভিডিওর প্রথম ফ্রেমটিই কভার হবে।</p>
 {# SOCIAL_FIXES_V1: three thumbnail sources — (a) the video's product
    photo, (b) the video's first frame, (c) an uploaded JPG/PNG.
    The product-photo option is disabled with a note when this video's
@@ -125,8 +125,11 @@
    the video + 3 suggested frames (start / middle / end, like YouTube
    Studio's suggested frames); the picked frame becomes the YouTube
    thumbnail (exact frame via thumbnails.set) and the TikTok cover
-   (video_cover_timestamp_ms). Instagram/Facebook keep the first
-   frame — their APIs take no custom cover. #}
+   (video_cover_timestamp_ms).
+   SOCIAL_FB_THUMB_V1: the picked frame / product photo / upload also
+   becomes the Facebook thumbnail (the `thumb` part on the upload,
+   falling back to POST /{video-id}/thumbnails). Only Instagram keeps
+   the first frame — its API takes no custom cover. #}
 <div class="sp-thumbsrc">
 <label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="photo" id="thumbSourcePhoto" {% if thumb_source == "photo" %}checked{% endif %} {% if not product_photo_available %}disabled{% endif %}> প্রোডাক্টের ছবি <img class="sp-thumbsrc-photo" id="thumbPhotoImg" {% if product_photo_url %}src="{{ product_photo_url }}"{% endif %} alt="" onerror="this.style.display='none'" {% if not product_photo_available %}hidden{% endif %}> <span class="muted" id="thumbPhotoNote" {% if product_photo_available %}hidden{% endif %}>— এই ভিডিওর প্রোডাক্টের ছবি নেই</span></label>
 <label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="frame" {% if thumb_source == "frame" %}checked{% endif %}> ভিডিওর প্রথম ফ্রেম <img id="thumbImg" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt="" style="width:44px;aspect-ratio:9/16;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#000;margin-left:auto"{% if not thumb_url %} hidden{% endif %}></label>
@@ -140,11 +143,11 @@
 <button type="button" data-frame-suggest="end"><img id="fpSugEnd" alt=""><span>শেষ</span></button>
 </div>
 <input type="hidden" name="cover_ms" id="coverMs" value="{{ cover_ms }}">
-<p class="muted">স্লাইডার টেনে বা উপরের ছবিতে ক্লিক করে ফ্রেম বাছুন — ভিডিওর ওই মুহূর্তের ছবিটিই যাবে। এই ফ্রেম <b>YouTube</b> থাম্বনেইল আর <b>TikTok</b> কভার হিসেবে যাবে। Instagram/Facebook-এ কভার ভিডিওর প্রথম ফ্রেমই থাকবে — ওখানে আলাদা কভার দেওয়া যায় না।</p>
+<p class="muted">স্লাইডার টেনে বা উপরের ছবিতে ক্লিক করে ফ্রেম বাছুন — ভিডিওর ওই মুহূর্তের ছবিটিই যাবে। এই ফ্রেম <b>YouTube</b> থাম্বনেইল, <b>TikTok</b> কভার আর <b>Facebook</b> থাম্বনেইল হিসেবে যাবে। Instagram-এ কভার ভিডিওর প্রথম ফ্রেমই থাকবে — ওখানে আলাদা কভার দেওয়া যায় না।</p>
 </div>
 <label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="upload" {% if thumb_source == "upload" %}checked{% endif %}> নিজের ছবি আপলোড <input type="file" name="thumb_file" id="thumbFile" accept=".jpg,.jpeg,.png" style="margin:0;width:auto;flex:1"></label>
 </div>
-<p class="muted">JPG/PNG, সর্বোচ্চ ২ MB। এই ছবি শুধু <b>YouTube</b>-এ থাম্বনেইল হিসেবে বসবে (verified channel লাগে; না বসলে আসল error দেখাবে)। কিছু না দিলে ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।</p>
+<p class="muted">JPG/PNG, সর্বোচ্চ ২ MB। এই ছবি <b>YouTube</b> আর <b>Facebook</b>-এ থাম্বনেইল হিসেবে বসবে (YouTube-এ verified channel লাগে; না বসলে আসল error দেখাবে)। কিছু না দিলে ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।</p>
 <button type="button" class="secondary" id="thumbReset">প্রথম ফ্রেম ব্যবহার করুন</button>
 
 <h2><span class="sp-step">৪</span> কোথায় পোস্ট করবেন</h2>

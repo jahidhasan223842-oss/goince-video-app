@@ -1310,7 +1310,7 @@ class SocialMediaTests(unittest.TestCase):
                        'name="cover_ms"', 'data-frame-suggest="start"',
                        'data-frame-suggest="middle"',
                        'data-frame-suggest="end"', 'id="frameTime"',
-                       "YouTube</b> থাম্বনেইল আর <b>TikTok</b> কভার"):
+                       "YouTube</b> থাম্বনেইল, <b>TikTok</b> কভার আর <b>Facebook</b> থাম্বনেইল"):
             self.assertIn(marker, html)
         # Playing preview: ONE shared video element (muted, loop,
         # playsinline) inside the phone frame; every pane has a media
@@ -1451,6 +1451,171 @@ class SocialMediaTests(unittest.TestCase):
         resp = anon.get("/admin/social/post", follow_redirects=False)
         self.assertEqual(resp.status_code, 302)
         self.assertIn("/admin/login", resp.headers.get("Location", ""))
+
+
+    # -- SOCIAL_FB_THUMB_V1: Facebook custom thumbnail --------------
+    def test_facebook_framepick_thumbnail_sent_as_thumb(self):
+        self._login()
+        self._seed([self._all_accounts()[0]], self._seed_clients())
+        self._real_video(seconds=2)
+        seen = {}
+
+        def fake_post(url, data=None, files=None, **kw):
+            if "graph-video.facebook.com" in url:
+                thumb = None
+                if files and "thumb" in files:
+                    thumb = files["thumb"][1].read()
+                seen["upload"] = {"files": list((files or {}).keys()),
+                                  "thumb": thumb}
+                return FakeResponse(200, {"id": "FBVID1"})
+            raise AssertionError("unexpected POST " + url)
+
+        with mock.patch.object(self.app.requests, "post", side_effect=fake_post):
+            resp = self._post_video(
+                ["facebook:111"],
+                extra={"thumb_source": "framepick", "cover_ms": "1000"})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIsNotNone(seen.get("upload"), "Facebook upload not called")
+        self.assertEqual(seen["upload"]["files"], ["source", "thumb"])
+        self.assertTrue(seen["upload"]["thumb"][:3] == b"\xff\xd8\xff",
+                        "thumb is not the extracted JPEG frame")
+        self.assertGreater(len(seen["upload"]["thumb"]), 100)
+        self.assertIn("https://www.facebook.com/FBVID1", html)
+        self.assertIn("Thumbnail বসানো হয়েছে", html)
+
+    def test_facebook_product_photo_thumbnail_sent_as_thumb(self):
+        self._login()
+        self._seed([self._all_accounts()[0]], self._seed_clients())
+        self.app._AD_VIDEO_JOBS[JOB_ID]["product"]["image"] = \
+            "https://example.com/photo.jpg"
+        jpeg = self._tiny_jpeg()
+
+        class _PhotoResp:
+            def __init__(self, status, raw):
+                self.status_code = status
+                self._raw = raw
+
+            def iter_content(self, chunk_size=65536):
+                yield self._raw
+
+        def fake_get(url, params=None, timeout=None, stream=None,
+                     headers=None, **kw):
+            if url == "https://example.com/photo.jpg":
+                return _PhotoResp(200, jpeg)
+            raise AssertionError("unexpected GET " + url)
+
+        seen = {}
+
+        def fake_post(url, data=None, files=None, **kw):
+            if "graph-video.facebook.com" in url:
+                seen["upload"] = {"files": list((files or {}).keys()),
+                                  "thumb": files["thumb"][1].read()
+                                  if files and "thumb" in files else None}
+                return FakeResponse(200, {"id": "FBVID1"})
+            raise AssertionError("unexpected POST " + url)
+
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get), \
+             mock.patch.object(self.app.requests, "post", side_effect=fake_post):
+            resp = self._post_video(["facebook:111"],
+                                    extra={"thumb_source": "photo"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(seen["upload"]["files"], ["source", "thumb"])
+        self.assertEqual(seen["upload"]["thumb"], jpeg)
+        self.assertIn("https://www.facebook.com/FBVID1",
+                      resp.get_data(as_text=True))
+        self.assertIn("Thumbnail বসানো হয়েছে", resp.get_data(as_text=True))
+
+    def test_facebook_no_thumbnail_source_sends_no_thumb(self):
+        self._login()
+        self._seed([self._all_accounts()[0]], self._seed_clients())
+        calls = []
+
+        def fake_post(url, data=None, files=None, **kw):
+            calls.append({"url": url, "files": list((files or {}).keys())})
+            return FakeResponse(200, {"id": "FBVID1"})
+
+        with mock.patch.object(self.app.requests, "post", side_effect=fake_post):
+            resp = self._post_video(["facebook:111"])
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["files"], ["source"])
+        self.assertIn("https://www.facebook.com/FBVID1",
+                      resp.get_data(as_text=True))
+        self.assertNotIn("Thumbnail বসানো হয়েছে",
+                         resp.get_data(as_text=True))
+
+    def _facebook_thumb_rejected_flow(self, thumbnails_ok):
+        """Upload with `thumb` is refused, then the retry without it
+        succeeds and the thumbnails endpoint is attempted."""
+        self._login()
+        self._seed([self._all_accounts()[0]], self._seed_clients())
+        self._real_video(seconds=2)
+        calls = []
+
+        def fake_post(url, data=None, files=None, **kw):
+            if "graph-video.facebook.com" in url:
+                keys = list((files or {}).keys())
+                calls.append({"kind": "upload", "thumb": "thumb" in keys})
+                if "thumb" in keys:
+                    return FakeResponse(
+                        400, {"error": {"message": "Invalid thumb parameter",
+                                        "code": 100}})
+                return FakeResponse(200, {"id": "FBVID2"})
+            if "/thumbnails" in url:
+                calls.append({"kind": "thumbnails",
+                              "files": list((files or {}).keys()),
+                              "preferred": (data or {}).get("is_preferred")})
+                if thumbnails_ok:
+                    return FakeResponse(200, {"id": "THUMB1"})
+                return FakeResponse(400, {"error": {"message": "bad image",
+                                                    "code": 100}})
+            raise AssertionError("unexpected POST " + url)
+
+        with mock.patch.object(self.app.requests, "post", side_effect=fake_post):
+            resp = self._post_video(
+                ["facebook:111"],
+                extra={"thumb_source": "framepick", "cover_ms": "1000"})
+        return resp, calls
+
+    def test_facebook_thumb_rejected_falls_back_to_thumbnails_endpoint(self):
+        resp, calls = self._facebook_thumb_rejected_flow(True)
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        uploads = [c for c in calls if c["kind"] == "upload"]
+        self.assertEqual(len(uploads), 2, "expected upload + retry, got %r" % (calls,))
+        self.assertTrue(uploads[0]["thumb"], "first upload must carry thumb")
+        self.assertFalse(uploads[1]["thumb"], "retry must drop thumb")
+        thumbs = [c for c in calls if c["kind"] == "thumbnails"]
+        self.assertEqual(len(thumbs), 1)
+        self.assertEqual(thumbs[0]["files"], ["source"])
+        self.assertEqual(thumbs[0]["preferred"], "true")
+        self.assertIn("https://www.facebook.com/FBVID2", html)
+        self.assertIn("Thumbnail বসানো হয়েছে", html)
+
+    def test_facebook_thumbnail_fallback_failure_still_posts(self):
+        resp, calls = self._facebook_thumb_rejected_flow(False)
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        # The post itself succeeded; only the thumbnail failed, as a note.
+        self.assertIn("https://www.facebook.com/FBVID2", html)
+        self.assertIn("Thumbnail বসানো যায়নি", html)
+        self.assertIn("1/1টি প্ল্যাটফর্মে পোস্ট হয়েছে।", html)
+
+    def test_post_page_facebook_thumbnail_note(self):
+        self._login()
+        self._seed([self._all_accounts()[0]], self._seed_clients())
+        html = self._page_html(
+            self.client.get("/admin/social/post?video=" + VIDEO_NAME))
+        # The picked thumbnail now goes to Facebook too; the wrong line
+        # that the Facebook cover stays the first frame is gone.
+        self.assertIn("Facebook</b> থাম্বনেইল হিসেবে যাবে", html)
+        self.assertIn("YouTube</b> আর <b>Facebook</b>-এ থাম্বনেইল", html)
+        self.assertNotIn("Instagram/Facebook-এ কভার ভিডিওর প্রথম ফ্রেমই থাকবে", html)
+        self.assertNotIn("Instagram/Facebook-এ ভিডিওর প্রথম ফ্রেমটিই কভার হবে", html)
+        # The Instagram honest lines are kept as-is.
+        self.assertIn("কাস্টম থাম্বনেইল API দিয়ে বসানো যায় না", html)
+        self.assertIn("কভার ভিডিওর ফ্রেম থেকেই হবে", html)
 
 
 if __name__ == "__main__":

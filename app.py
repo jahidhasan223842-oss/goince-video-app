@@ -7093,7 +7093,10 @@ def _social_fit_warnings(info, size_bytes):
 #   frame — no custom thumbnail via the API.
 # - Facebook (graph-video /{page-id}/videos): description only; the
 #   endpoint takes no separate title/tags (the title is derived from
-#   the description's first line, as before).
+#   the description's first line, as before). Custom thumbnail via the
+#   `thumb` file part on the upload; if Meta rejects it, the thumbnail
+#   is set right after via POST /{video-id}/thumbnails (source part,
+#   is_preferred=true). A thumbnail failure never blocks the post.
 # - Telegram (Bot API sendVideo): caption ≤1024 chars.
 # Where a platform does not accept a field, the UI does not offer it —
 # it says so in one honest line instead.
@@ -7337,30 +7340,104 @@ def _social_youtube_thumbnail(token, video_id, thumb_path):
 
 # -- Publishers: each returns (ok, post_url_or_None, error_or_None) -------
 
+def _social_facebook_video_upload(page_id, token, title, description, video_path, thumb_path=None):
+    """One multipart upload to graph-video. Returns (ok, video_id, error).
+    SOCIAL_FB_THUMB_V1: a custom thumbnail rides along as the `thumb`
+    file part (Meta's documented field on POST /{page-id}/videos).
+    A missing thumbnail file is treated as no thumbnail, never an
+    error — the video still uploads with its default frame."""
+    video_handle = None
+    thumb_handle = None
+    try:
+        video_handle = open(video_path, "rb")
+        files = {"source": (video_path.name, video_handle, "video/mp4")}
+        if thumb_path is not None:
+            thumb_handle = open(thumb_path, "rb")
+            files["thumb"] = (Path(thumb_path).name, thumb_handle,
+                              _THUMB_EXTS.get(Path(thumb_path).suffix.lower(), "image/jpeg"))
+        resp = requests.post(
+            "https://graph-video.facebook.com/" + _SOCIAL_GRAPH_VERSION + "/" + str(page_id) + "/videos",
+            data={"access_token": token, "title": title, "description": description},
+            files=files, timeout=600)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or not body.get("id"):
+            return False, None, _social_error_text(body, f"Facebook upload ব্যর্থ (HTTP {resp.status_code})")
+        return True, str(body["id"]), None
+    except Exception as exc:
+        return False, None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
+    finally:
+        for handle in (video_handle, thumb_handle):
+            if handle is not None:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
+
+
+def _social_facebook_thumbnail(token, video_id, thumb_path):
+    """Set a custom thumbnail on a live Facebook video via
+    POST /{video-id}/thumbnails (image as the `source` part,
+    is_preferred=true so Facebook shows it). Returns (ok, error).
+    SOCIAL_FB_THUMB_V1: fallback when the `thumb` part on the upload
+    itself is rejected by Meta."""
+    try:
+        thumb_path = Path(thumb_path)
+        if not thumb_path.is_file():
+            return False, "Thumbnail ফাইল পাওয়া যায়নি।"
+        mime = _THUMB_EXTS.get(thumb_path.suffix.lower(), "image/jpeg")
+        with open(thumb_path, "rb") as handle:
+            resp = requests.post(
+                _social_graph_base() + "/" + str(video_id) + "/thumbnails",
+                data={"access_token": token, "is_preferred": "true"},
+                files={"source": (thumb_path.name, handle, mime)}, timeout=120)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or isinstance(body.get("error"), dict):
+            return False, _social_error_text(body, f"Facebook thumbnail বসানো ব্যর্থ (HTTP {resp.status_code})")
+        return True, None
+    except Exception as exc:
+        return False, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
+
+
 def _social_publish_facebook(acct, video_path, caption, data, meta=None):
     token, err = _social_access_token(acct, data)
     if err:
         return False, None, err, None
     if video_path.stat().st_size > 1024 * 1024 * 1024:
         return False, None, "ভিডিও ১ GB-এর বেশি — Facebook resumable upload এখনো এই অ্যাপে নেই। ছোট ভিডিও বানান।", None
+    # SOCIAL_FB_THUMB_V1: the videos endpoint takes a custom thumbnail
+    # as the `thumb` file part. If Meta rejects it, the video is
+    # uploaded without it and the thumbnail is set right after via
+    # POST /{video-id}/thumbnails. A thumbnail failure in either path
+    # is a note, never a block or a failed post.
     # SOCIAL_POST_FIELDS_V1: the videos endpoint takes no separate
     # title/tags — description only; title is the first line, as before.
     description = (meta or {}).get("description") if meta else None
     if description is None:
         description = caption or ""
     title = description.strip().splitlines()[0][:100] if description.strip() else str(acct.get("label") or "Goince video")
-    try:
-        with open(video_path, "rb") as handle:
-            resp = requests.post(
-                "https://graph-video.facebook.com/" + _SOCIAL_GRAPH_VERSION + "/" + str(acct["remote_id"]) + "/videos",
-                data={"access_token": token, "title": title, "description": description},
-                files={"source": (video_path.name, handle, "video/mp4")}, timeout=600)
-        body = _social_http_ok(resp)
-        if resp.status_code != 200 or not body.get("id"):
-            return False, None, _social_error_text(body, f"Facebook upload ব্যর্থ (HTTP {resp.status_code})"), None
-        return True, "https://www.facebook.com/" + str(body["id"]), None, None
-    except Exception as exc:
-        return False, None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
+    thumb_path = (meta or {}).get("thumbnail_path") if meta else None
+    if thumb_path is not None:
+        try:
+            if not Path(thumb_path).is_file():
+                thumb_path = None
+        except Exception:
+            thumb_path = None
+    ok, video_id, err = _social_facebook_video_upload(
+        acct["remote_id"], token, title, description, video_path, thumb_path)
+    if not ok:
+        # Rejected because of the thumbnail? Upload again without it,
+        # then set the thumbnail on the live video instead.
+        if thumb_path is not None and "thumb" in str(err or "").lower():
+            ok, video_id, err = _social_facebook_video_upload(
+                acct["remote_id"], token, title, description, video_path, None)
+            if ok:
+                tok, terr = _social_facebook_thumbnail(token, video_id, thumb_path)
+                note = ("Thumbnail বসানো হয়েছে।" if tok
+                        else "ভিডিও পোস্ট হয়েছে, তবে Thumbnail বসানো যায়নি: " + str(terr))
+                return True, "https://www.facebook.com/" + video_id, None, note
+        return False, None, err, None
+    note = "Thumbnail বসানো হয়েছে।" if thumb_path is not None else None
+    return True, "https://www.facebook.com/" + video_id, None, note
 
 
 def _social_publish_instagram(acct, video_path, caption, data, meta=None):
@@ -8058,7 +8135,8 @@ def _admin_social_post_page():
     # SOCIAL_FRAMEPICK_V1: "framepick" — a frame the user picked from
     # the video itself (scrubber / suggested frames); its timestamp in
     # milliseconds goes to YouTube (exact frame via thumbnails.set) and
-    # TikTok (video_cover_timestamp_ms).
+    # TikTok (video_cover_timestamp_ms). The extracted frame itself
+    # also goes to Facebook as the `thumb` part (SOCIAL_FB_THUMB_V1).
     thumb_source = "frame"
     cover_ms = 0
     product_photo_url = ""
@@ -8177,7 +8255,13 @@ def _admin_social_post_page():
                                    # cover; None for the other sources.
                                    "cover_ms": cover_ms if thumb_source == "framepick" else None},
                         "instagram": {"caption": fields["ig_caption"]},
-                        "facebook": {"description": fields["fb_description"]},
+                        "facebook": {"description": fields["fb_description"],
+                                     # SOCIAL_FB_THUMB_V1: the picked
+                                     # thumbnail (framepick / product
+                                     # photo / upload) rides to Facebook
+                                     # as the `thumb` part; None means
+                                     # the default first frame.
+                                     "thumbnail_path": thumb_path},
                         "telegram": {"caption": fields["tg_caption"]},
                     }
                     for account_id in chosen:
