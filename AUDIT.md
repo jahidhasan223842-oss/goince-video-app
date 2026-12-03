@@ -1550,3 +1550,90 @@ voice (Edge TTS). Edge must never interrupt the Gemini chain.
   — open `/admin/social`, click any Remove to see the confirm dialog
   (cancel it to check nothing is deleted), and after a real removal
   check the "আবার যুক্ত করুন" button jumps to the token form.
+
+## §29 — Social pages redesigned: professional, advanced, unique (2026-12-03, user request)
+- **User's ask:** the two social pages did not look professional, so
+  redesign them after studying how the world's video-posting tools do
+  it. Design only — zero behaviour change.
+- **Patterns used (not copied):** Buffer / Publer / Metricool / Postiz
+  (one composer, write once, per-channel live preview, per-network
+  text/limits shown where they apply); Later (media-first, preview of
+  exactly how the post will look before it goes live); Meta Business
+  Suite (two-column composer — edit left, preview right, Preview
+  before publishing); YouTube Studio upload (clear step structure,
+  fields with visible counters, thumbnail as a real preview); TikTok
+  Studio (phone-shaped preview). The result is Goince's own design,
+  not a clone of any of them: the app's own palette stays the base,
+  platform brand colours appear only as small accents (icon dots,
+  card top border, active tab underline).
+- **What changed on `/admin/social` (marker `SOCIAL_DESIGN_V1`):**
+  platform cards in a responsive grid (single column ≤760px); each
+  card has a brand-colour dot + top accent border and a status pill
+  ("● Connected (Nটি)" green / "যুক্ত হয়নি" muted); connected
+  accounts are clean rows (label + auth method + dates, masked token,
+  Test/Remove) instead of a table; the Facebook token-paste panel
+  has a brand left border; the manual-only list (WhatsApp / Likee /
+  SnackVideo / IMO) is a grid of small cards. The accounts table's
+  misplaced `<p>` (a paragraph inside `<tbody>`) now sits correctly
+  below the account rows — same text.
+- **What changed on `/admin/social/post`:**
+  - **Two-column composer:** left = the edit column (video picker,
+    caption, thumbnail, destinations, per-platform fields, Post
+    button), right = a **sticky** live preview. The main column has a
+    numbered step flow (১ ভিডিও → ২ Caption → ৩ Thumbnail → ৪ কোথায়
+    পোস্ট করবেন → ৫ প্রতিটি প্ল্যাটফর্মের লেখা), after YouTube
+    Studio's step structure.
+  - **Phone-frame preview:** the preview now sits in a phone mockup
+    (rounded frame + notch + per-platform chrome header with brand
+    dot); the preview tabs are underline tabs with a brand-colour
+    underline on the active tab. Same tabs, same panes, same live
+    update behaviour.
+  - **Destination checkboxes** are selectable rows (checked row gets
+    the admin blue border); each platform heading carries its brand
+    dot.
+  - **Theme variables everywhere:** the old hard-coded dark surfaces
+    in this page's own styles (`#0b1629`, `#182941`, `#213b5b`,
+    `#354b69`, `#c3dcff`) are replaced with the admin's theme
+    variables (`--inner`, `--line`, `--text`, `--muted`, `--blue`),
+    so the pages follow the theme system instead of freezing one
+    palette. NOTE — the admin today is dark-only: `admin_base.html`
+    sets `color-scheme:dark` and dark variables; there is no light
+    theme in this codebase (no `prefers-color-scheme`, no theme
+    toggle). The redesign therefore uses theme variables throughout
+    and adds no hard-coded white/black surfaces, so it stays correct
+    if a light theme is ever added — but a light theme itself was
+    NOT built here.
+  - Mobile ≤760px: single column, preview below the form, no
+    horizontal overflow (grid clamps with `min(360px, 100%)`).
+- **Deliberately NOT changed:** every route, form action, field name,
+  id, limit, counter, validation message, preview behaviour, token
+  paste flow, OAuth Connect, Test/Remove, the Remove-confirm dialogs
+  (`data-confirm` + `onsubmit`) and the "আবার যুক্ত করুন" re-add
+  button; all Bangla text is exactly as before (no translation); all
+  help text, guides, limit notes and honest-limit lines are kept
+  (TikTok/Instagram take no custom thumbnail; Facebook takes
+  description only; TikTok approval warning; Meta HTTPS warning).
+  No scheduling, no drafts, no analytics — the app posts immediately,
+  as before. No new feature of any kind.
+- **Verification (scratch copy in /tmp, mocked HTTP, dummy tokens
+  only):** `py_compile` OK; `tests/smoke_test.py` PASS (marker
+  `SOCIAL_DESIGN_V1` pinned in app.py + both templates); full suite
+  **81 tests PASS** (social 39, Gemini 13, voice 15, motion 14,
+  quotas) — 2 new: (1) both pages render 200 with every form field
+  name, preview tabs, token-paste form, Remove-confirm attribute and
+  re-add button; honest-limit lines present; this page's own styles
+  contain no hard-coded dark surfaces; anonymous users still redirect
+  to `/admin/login`; (2) a mocked post to Facebook + Telegram still
+  returns per-platform results with both post URLs. Both templates
+  were read back in full after editing — every Jinja block, form,
+  field and id is intact, and the preview/counter/resync script is
+  byte-identical to before. One test was mine, not the code's: it
+  asserted the old hex values were absent from the whole rendered
+  page, but `admin_base.html` itself legitimately defines those hexes
+  as theme variables — the assertion now scopes to the page's own
+  `<style>` block.
+- NOT live-verified (VM has no browser — no live visual check was
+  done): donal must on his PC after `git pull` + restart — open both
+  pages (desktop + phone, both themes if he uses them), check the
+  cards, the two-column composer, the sticky phone preview and the
+  step numbers, then post one real video to the Goince Page.

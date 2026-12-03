@@ -1028,5 +1028,104 @@ class SocialMediaTests(unittest.TestCase):
         self.assertEqual(data["accounts"][0]["label"], "Goince 2")
 
 
+    # -- SOCIAL_DESIGN_V1: professional redesign, zero behaviour change --
+    def test_social_design_redesign_keeps_everything(self):
+        self._login()
+        self._seed([self._fb_token_account()], self._seed_clients())
+        html = self._page_html(self.client.get("/admin/social"))
+        # New layout: platform cards with status pills, account rows.
+        for marker in ("sp-grid", "sp-card", "sp-status", "sp-acct",
+                       'id="platform-facebook"', 'id="platform-tiktok"',
+                       'id="fb-token-paste"'):
+            self.assertIn(marker, html)
+        # Every form field / flow still present.
+        for field in ('name="client_id"', 'name="client_secret"',
+                      'name="fb_token"', 'name="bot_token"', 'name="chat_id"'):
+            self.assertIn(field, html)
+        # Remove confirm + re-add path untouched.
+        self.assertIn(self._bn("মুছে ফেলবেন?"), html)
+        self.assertIn('onsubmit="return confirm(this.dataset.confirm);"', html)
+        self.assertIn("Remove চাপলে", html)
+        self.assertIn("Token দিয়ে যুক্ত করুন", html)
+        self.assertIn("Graph API Explorer", html)
+        # Honest-limit lines kept: TikTok approval, Meta HTTPS warning.
+        self.assertIn("অনুমোদন", html)
+        self.assertIn("HTTPS", html)
+        # Manual-only platforms kept.
+        for name in ("WhatsApp", "Likee", "SnackVideo", "IMO"):
+            self.assertIn(name, html)
+        # Remove -> flash still carries the re-add button + paste form.
+        resp = self.client.post("/admin/social", data={
+            "csrf_token": self._admin_csrf(), "action": "remove_account",
+            "account_id": "facebook:111"}, follow_redirects=False)
+        html = self._page_html(resp)
+        self.assertIn("আবার যুক্ত করুন", html)
+        self.assertIn('href="#fb-token-paste"', html)
+        self.assertIn('name="fb_token"', html)
+
+        # Post page: two-column composer + phone-frame preview.
+        self._seed([self._all_accounts()[0], self._all_accounts()[4]],
+                   self._seed_clients())
+        page = self.client.get("/admin/social/post")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        for marker in ("sp-layout", "sp-main", "sp-side", "sp-phone",
+                       "pv-chrome", "sp-dest-row", 'id="postForm"',
+                       'id="videoSelect"', 'id="sharedCaption"',
+                       'id="thumbFile"', 'id="thumbReset"', 'id="thumbImg"'):
+            self.assertIn(marker, html)
+        for tab in ("youtube", "instagram", "tiktok", "facebook", "telegram"):
+            self.assertIn('data-pv="%s"' % tab, html)
+            self.assertIn('data-pv-pane="%s"' % tab, html)
+        for field in ("video", "caption", "accounts", "thumb_file",
+                      "yt_title", "yt_description", "yt_tags", "tt_title",
+                      "ig_caption", "fb_description", "tg_caption"):
+            self.assertIn('name="%s"' % field, html)
+        for counter in ("yt_title", "yt_description", "yt_tags", "tt_title",
+                        "ig_caption", "fb_description", "tg_caption"):
+            self.assertIn('data-counter-for="%s"' % counter, html)
+        # Honest-limit lines kept on the post page.
+        self.assertIn("কাস্টম থাম্বনেইল API দিয়ে বসানো যায় না", html)
+        self.assertIn("Facebook ভিডিওতে আলাদা Title/Tags দেওয়া যায় না", html)
+        self.assertIn("কভার ভিডিওর ফ্রেম থেকেই হবে", html)
+        # Theme variables, not hard-coded dark surfaces in this page's
+        # own <style> block: the old declarations (background:#0b1629
+        # etc.) are gone. (admin_base.html's own <style> legitimately
+        # defines the theme variables and uses those hexes, so scope
+        # the check to this page's style block — the second <style>.)
+        page_css = html.split("<style>")[2]
+        for old_decl in ("background:#0b1629", "background:#182941",
+                         "background:#213b5b", "border:1px solid #354b69",
+                         "color:#c3dcff"):
+            self.assertNotIn(old_decl, page_css)
+        self.assertIn("var(--inner)", page_css)
+        # Anonymous users still go to the login page.
+        anon = self.app.app.test_client()
+        for path in ("/admin/social", "/admin/social/post"):
+            resp = anon.get(path, follow_redirects=False)
+            self.assertEqual(resp.status_code, 302, path)
+            self.assertIn("/admin/login", resp.headers.get("Location", ""))
+
+    def test_mocked_post_returns_per_platform_results_after_redesign(self):
+        self._login()
+        self._seed([self._all_accounts()[0], self._all_accounts()[4]],
+                   self._seed_clients())
+
+        def fake_post(url, data=None, files=None, **kw):
+            if "graph-video.facebook.com" in url:
+                return FakeResponse(200, {"id": "FBVID2"})
+            if "sendVideo" in url:
+                return FakeResponse(200, {"ok": True, "result": {"message_id": 7}})
+            raise AssertionError("unexpected POST " + url)
+
+        with mock.patch.object(self.app.requests, "post", side_effect=fake_post):
+            resp = self._post_video(["facebook:111", "telegram:@goince"])
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertEqual(html.count("পোস্ট হয়েছে"), 2)
+        self.assertIn("https://www.facebook.com/FBVID2", html)
+        self.assertIn("https://t.me/goince/7", html)
+
+
 if __name__ == "__main__":
     unittest.main()

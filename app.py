@@ -7532,6 +7532,11 @@ def _social_test_account(acct, data):
 
 
 # -- Routes ---------------------------------------------------------------
+# SOCIAL_DESIGN_V1: the two social pages (admin_social.html,
+# admin_social_post.html) are a professional redesign — platform cards
+# with brand-colour accents, and a two-column composer with a sticky
+# phone-frame preview. Design only: every route, field, id, limit and
+# behaviour below is unchanged.
 
 @app.route("/admin/social", methods=["GET", "POST"])
 def _admin_social_page():

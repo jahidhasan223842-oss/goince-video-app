@@ -3,23 +3,50 @@
 {% block heading %}সোশ্যাল মিডিয়া যোগ করুন{% endblock %}
 {% block subtitle %}ভিডিও পোস্ট করার আগে আপনার Page / চ্যানেল / অ্যাকাউন্ট এখানে যুক্ত করুন — প্রতিটি প্ল্যাটফর্মে আপনার নিজের developer app লাগবে{% endblock %}
 {% block content %}
-<style>.card:target{outline:2px solid var(--blue);outline-offset:3px}</style>
+{# SOCIAL_DESIGN_V1: professional platform cards — brand colour only as a
+   small dot / top accent; every form, field, id, guide and help text is
+   unchanged, only the layout and styling are new. #}
+<style>
+.card:target{outline:2px solid var(--blue);outline-offset:3px}
+.sp-topbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:4px 0 6px}
+.sp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:14px;align-items:start;margin-top:12px}
+.sp-card{border-top:3px solid var(--brand,var(--blue));margin:0}
+.sp-card-head{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.sp-card-head h2{margin:0;flex:1;min-width:0}
+.sp-dot{width:11px;height:11px;border-radius:50%;background:var(--brand,var(--blue));display:inline-block;flex-shrink:0;vertical-align:middle}
+.sp-status{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.sp-status.on{color:var(--green);border-color:var(--green)}
+.sp-accts{display:grid;gap:8px;margin:10px 0}
+.sp-acct{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;background:var(--inner);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.sp-acct-info{flex:1;min-width:180px}
+.sp-acct-token{color:var(--muted);font-size:13px;padding-top:2px}
+.sp-acct-actions{display:flex;gap:6px;flex-wrap:wrap}
+.sp-acct-actions form{margin:0}
+.sp-token{border-left:3px solid var(--brand,var(--blue));margin-top:12px}
+.sp-manual-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:10px;margin-top:10px}
+.sp-manual{background:var(--inner);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+@media(max-width:760px){.sp-grid{grid-template-columns:1fr}}
+</style>
 {% if message %}<div class="card">{{ message }}{% if readd %}<br><br><a class="btn" href="#{{ readd.anchor }}">🔗 আবার যুক্ত করুন</a>{% endif %}</div>{% endif %}
-<p><a class="btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a></p>
+<div class="sp-topbar"><a class="btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a></div>
 <p class="muted">Token ও Client Secret শুধু এই সার্ভারের <code>.social_accounts.json</code> ফাইলে থাকে (chmod 600, repo-তে যায় না)। এখানে কখনো পুরো token দেখানো হয় না — শুধু শেষ ৪ অক্ষর।</p>
+<div class="sp-grid">
 {% for p in platforms %}
-<div class="card" id="platform-{{ p.key }}">
-<h2>{{ p.label }}</h2>
+{% set brand = {'facebook': '#1877F2', 'instagram': '#E1306C', 'tiktok': '#FE2C55', 'youtube': '#FF0000', 'telegram': '#229ED9'}[p.key] %}
+<div class="card sp-card" id="platform-{{ p.key }}" style="--brand:{{ brand }}">
+<div class="sp-card-head"><span class="sp-dot"></span><h2>{{ p.label }}</h2>{% if p.accounts %}<span class="sp-status on">● Connected ({{ p.accounts|length }}টি)</span>{% else %}<span class="sp-status">যুক্ত হয়নি</span>{% endif %}</div>
 {% if p.accounts %}
-<p><span class="status">● Connected ({{ p.accounts|length }}টি)</span></p>
-<table><thead><tr><th>অ্যাকাউন্ট</th><th>Token</th><th></th></tr></thead><tbody>
+<div class="sp-accts">
 {% for a in p.accounts %}
-<tr><td><b>{{ a.label }}</b> <span class="muted">— {{ a.auth_label }}</span>{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার Connect করুন</span>{% endif %}{% if a.added_text or a.expires_text %}<br><span class="muted">{% if a.added_text %}যুক্ত: {{ a.added_text }}{% endif %}{% if a.added_text and a.expires_text %} • {% endif %}{% if a.expires_text %}Token-এর মেয়াদ: {{ a.expires_text }} পর্যন্ত{% endif %}</span>{% endif %}</td><td>{{ a.masked_token }}</td>
-<td><form method="post" action="/admin/social" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="secondary">Test</button></form>
-<form method="post" action="/admin/social" style="display:inline" data-confirm="{{ '"' + a.label + '" মুছে ফেলবেন? সংযোগ ছিন্ন হবে — এই অ্যাকাউন্টে আর ভিডিও পোস্ট হবে না। ' + p.readd_hint }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="danger">Remove</button></form></td></tr>
+<div class="sp-acct">
+<div class="sp-acct-info"><b>{{ a.label }}</b> <span class="muted">— {{ a.auth_label }}</span>{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার Connect করুন</span>{% endif %}{% if a.added_text or a.expires_text %}<br><span class="muted">{% if a.added_text %}যুক্ত: {{ a.added_text }}{% endif %}{% if a.added_text and a.expires_text %} • {% endif %}{% if a.expires_text %}Token-এর মেয়াদ: {{ a.expires_text }} পর্যন্ত{% endif %}</span>{% endif %}</div>
+<div class="sp-acct-token">{{ a.masked_token }}</div>
+<div class="sp-acct-actions"><form method="post" action="/admin/social"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="secondary">Test</button></form>
+<form method="post" action="/admin/social" data-confirm="{{ '"' + a.label + '" মুছে ফেলবেন? সংযোগ ছিন্ন হবে — এই অ্যাকাউন্টে আর ভিডিও পোস্ট হবে না। ' + p.readd_hint }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="danger">Remove</button></form></div>
+</div>
 {% endfor %}
+</div>
 <p class="muted">Remove চাপলে {{ p.label }}-এর সংযোগ ছিন্ন হবে — {{ p.readd_hint }}</p>
-</tbody></table>
 {% else %}
 <p class="muted">এখনো যুক্ত হয়নি।</p>
 {% endif %}
@@ -67,7 +94,7 @@
 {# FACEBOOK_TOKEN_PASTE_V1: token paste is the working path — Meta's
    Facebook Login for Business enforces HTTPS for redirect URIs, so
    the local http callback URL cannot be registered. #}
-<div class="card" id="fb-token-paste" style="margin-top:10px">
+<div class="card sp-token" id="fb-token-paste">
 <h3>অথবা Token দিয়ে যুক্ত করুন — এটাই কাজের পথ</h3>
 <p>OAuth-এর <b>Connect</b> বোতাম রাখা আছে, কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক বলে এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/admin/social/callback/facebook</code> URL-টি Meta-তে বসানো যায় না — তাই Connect চাপলে callback ব্যর্থ হবে। Token দিয়ে যুক্ত করাই এই অ্যাপের কাজের পথ।</p>
 <p>১. <b>Graph API Explorer</b> (developers.facebook.com/tools/explorer) খুলুন → উপরে <b>Meta App: “Goince Video Post”</b> বাছুন → <b>User Token</b> → <b>Add a Permission</b> → <code>pages_show_list, pages_read_engagement, pages_manage_posts</code> টিক দিন → <b>Generate Access Token</b> → Facebook-এ অনুমতি দিন → token-টি কপি করুন।<br>
@@ -111,12 +138,13 @@
 {% endif %}
 </div>
 {% endfor %}
+</div>
 <div class="card">
 <h2>ম্যানুয়াল — অ্যাপ থেকে পোস্ট করতে হবে</h2>
 <p class="muted">নিচেরগুলোতে ভিডিও পোস্ট করার কোনো public API নেই, তাই এই পোর্টাল থেকে সরাসরি পোস্ট করা যায় না — ভিডিও ডাউনলোড করে সংশ্লিষ্ট অ্যাপ থেকে পোস্ট করুন।</p>
-<ul>
-{% for key, line in manual_only.items() %}<li>{{ line }}</li>{% endfor %}
-</ul>
+<div class="sp-manual-grid">
+{% for key, line in manual_only.items() %}<div class="sp-manual">{{ line }}</div>{% endfor %}
+</div>
 </div>
 <script>
 /* SOCIAL_REMOVE_SAFETY_V1: a "#..." jump (e.g. the "আবার যুক্ত করুন"
