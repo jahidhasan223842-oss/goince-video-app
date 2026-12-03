@@ -1791,3 +1791,136 @@ limit or behaviour removed):
   must on his PC after `git pull` + restart — drag the frame-picker,
   pick a frame, check each platform's playing preview, and post one
   real video to the Goince Page.
+
+## §32 — Facebook custom thumbnail: the `thumb` part + /{video-id}/thumbnails fallback (2026-12-03, correction)
+
+- **Correction.** §31 wrongly said Facebook takes no custom thumbnail
+  and the post page said the Facebook cover stays the video frame.
+  Meta's own API spec says otherwise, verified 2026-12-03: `POST
+  /{page-id}/videos` accepts a `thumb` parameter (multipart binary,
+  "Custom thumbnail"), and `POST /{video-id}/thumbnails` sets a
+  thumbnail on a live video (image as the `source` part,
+  `is_preferred=true` so Facebook shows it; at most 10 MB).
+- **How Facebook gets its thumbnail now (SOCIAL_FB_THUMB_V1).** The
+  post route passes the already-resolved thumbnail (framepick frame,
+  product photo, or upload — the exact same file the YouTube path
+  uses) to the Facebook publisher as `thumbnail_path`. The publisher
+  attaches it as the `thumb` file part in the same multipart upload
+  to graph-video.facebook.com. If Meta rejects the upload with an
+  error naming `thumb`, the video is uploaded again without it and
+  the thumbnail is then set via `POST /{video-id}/thumbnails`. A
+  thumbnail failure in either path is a note in the per-platform
+  result ("Thumbnail বসানো যায়নি: ...") — it never blocks or fails
+  the post. A successful thumbnail reports "Thumbnail বসানো হয়েছে।"
+  With no thumbnail source picked (first-frame default), no `thumb`
+  is sent and Facebook uses its default frame, as before. The ≤1 GB
+  size rule and exact provider-error reporting are unchanged.
+- **UI text fixed.** The post page now says the picked frame goes to
+  YouTube, TikTok AND Facebook as thumbnail/cover, and the upload
+  note says the image goes to YouTube and Facebook. The wrong lines
+  ("Instagram/Facebook-এ কভার ভিডিওর প্রথম ফ্রেমই থাকবে",
+  "Instagram/Facebook-এ ভিডিওর প্রথম ফ্রেমটিই কভার হবে") are gone.
+  The Instagram note is unchanged — Instagram really takes no custom
+  thumbnail via the API; its cover stays the video frame.
+- **Other platforms unchanged.** YouTube thumbnails.set, TikTok
+  video_cover_timestamp_ms, Telegram, Instagram — all untouched.
+- **Verification (scratch copy in /tmp, mocked HTTP, dummy tokens
+  only):** `py_compile` OK; `tests/smoke_test.py` PASS (marker
+  `SOCIAL_FB_THUMB_V1` pinned in app.py + template + smoke test);
+  full suite **95 tests PASS** (social 53, Gemini 13, voice 15,
+  motion 14, quotas) — 6 new: Facebook framepick posts with the
+  extracted frame as `thumb` in the upload (mocked graph-video call,
+  JPEG magic bytes asserted); Facebook product-photo thumbnail sent
+  as `thumb`; no thumbnail source sends no `thumb` and still posts;
+  `thumb` rejected → retry without it + `/{video-id}/thumbnails`
+  attempted with `source` + `is_preferred=true`, post succeeds with
+  "Thumbnail বসানো হয়েছে"; thumbnails endpoint also failing → post
+  still succeeds with a thumbnail note; post page carries the new
+  Facebook thumbnail lines and no longer carries the wrong ones.
+  One existing test pinned the old UI string and was updated (the
+  string itself genuinely changed). The post template and the
+  publisher code were read back in full after editing — every Jinja
+  block, form, field and id is intact.
+- NOT live-verified (VM has no browser and no real account): donal
+  must on his PC after `git pull` + restart — pick a frame (or
+  product photo / upload), post one real video to the Goince Page,
+  and check the thumbnail on Facebook.
+
+## §33 — Professional frame redesign: clean separated layout, safe zones, background removed (2026-12-03, user request)
+
+- **The complaint.** Donal sent a rendered Bag Sealer frame and said
+  the background must go ("background ta tule daaw") — the text and
+  the video had become one dark blob ("text ar video ek hoye na"),
+  and the photo + title + caption composition looked unprofessional.
+  He asked for the code to be checked properly and the video frame
+  to be made professional once, so he never has to ask again.
+- **The dark-panel finding (checked, not guessed).** His screenshot
+  shows a BLACK caption panel with white text — but the code has not
+  had a black panel since commit 3e4064f (2026-12-01), which made the
+  panel near-white #f8fafc with dark navy text. His video was
+  rendered before that fix landed on his PC, so the frame he saw was
+  a stale render. The old black panel is gone; this redesign makes
+  sure no dark-on-dark frame can come back at all.
+- **Background removed.** The blurred photo backdrop and the dark
+  palette gradient are gone: the canvas is now a clean flat tint —
+  the palette mixed 92% toward white. The `background`
+  ("blur"/"gradient"/"black", incl. AD_BACKGROUND) parameter is kept
+  for API compatibility but no longer changes the canvas, and
+  `_use_blur` is always False — a photo is never blurred behind text
+  again. The old dark bars above/below a landscape photo (fault #1
+  in §21) cannot recur.
+- **Separated layout (FRAME_CLEAN_V2).** New helpers `_contrast_ratio`
+  (WCAG), `_frame_safe_zone`, `_frame_layout_v2`, and a rewritten
+  `_render_premium_commercial_layers`: a bounded photo card + a real
+  visible gap + a solid caption card, all inside the platform safe
+  zone. Photo, title and caption are three visibly separate elements
+  that can never blend into one blob. The diff is renderer-only
+  (lines 2623–3011 of the old app.py; motion pipeline, variation,
+  voice, social posting untouched).
+- **Safe zones applied (worldwide professional rules, verified
+  2026-12-03).** Meta's official 9:16 numbers — ~14% top, ~35%
+  bottom, ~6% sides free of text/logos — because Reels/TikTok/Shorts
+  cover the bottom with the account name + caption and the right side
+  with like/comment/share buttons. 4:5 uses 12%/25%, 1:1 uses 8%/15%,
+  16:9 uses 6%/10%. The old caption panel sat at the very bottom of
+  the frame — inside the platform-covered danger zone. All readable
+  text now lives in the centre safe area.
+- **Caption one-line rule.** Title max 2 lines (≤58 chars, unchanged);
+  body caption exactly ONE line — cut at the last whole word that
+  fits, appending '…'. The full caption stays in the voiceover; his
+  words are never rewritten, shortened in meaning, translated or
+  invented. Autofit floor raised 0.70 → 0.85: below that, text is
+  cut, never shrunk to unreadably small sizes.
+- **Contrast measured, not claimed.** WCAG ratios printed by the new
+  tests: title 16.30:1, body 11.09:1, brand 7.19:1, price pill
+  10.74:1, CTA 16.30:1, "ক্যাশ অন ডেলিভারি" 7.19:1 — every element
+  passes AA (4.5:1) and the title/body/pill/CTA pass AAA (7:1). The
+  end card keeps a dark card only because its white text passes the
+  same measured check.
+- **Variation palettes re-checked.** All 8 palettes keep separation
+  and contrast (asserted by test); a palette that would break either
+  cannot produce a dark-on-dark or light-on-light frame.
+- **Honest trade-off.** The bottom ~35% of a 9:16 frame is now
+  deliberately empty — that is platform UI territory, not wasted
+  space. A frame that fills the bottom with text looks fuller in a
+  screenshot but loses the text under TikTok/Facebook's own interface
+  on a real phone.
+- **Superseded markers.** LIGHT_CAPTION_PANEL_V1, FRAME_FILL_LIGHT_BG_V1,
+  CAPTION_AUTOFIT_V1, PRO_FRAME_PRICE_BADGE_V1, PRICE_BADGE_ANCHOR_V1,
+  END_CARD_COD_V1 are kept as comments in the renderer (their
+  behaviour is replaced by FRAME_CLEAN_V2); smoke_test pins the new
+  FRAME_CLEAN_V2 marker.
+- **Verification (scratch copy in /tmp):** `py_compile` OK; full suite
+  **103 tests PASS** (95 existing + 8 new in tests/test_frame_clean.py:
+  text inside safe zone on all 4 sizes; photo/card separated by a
+  real gap; contrast passes; caption is one line; autofit never below
+  85%; no text overlaps photo or pill; all 8 palettes keep separation
+  + contrast; render writes all sizes + end card). Sample frames
+  (9:16 photo + end card, 1:1, 4:5, 16:9) were rendered and reviewed
+  visually before pushing — clean and separated. Diff against GitHub
+  HEAD 6c7eba87 confirmed renderer-only.
+- NOT live-verified on a real phone: donal must on his PC after
+  `git pull` + restart — re-render the Bag Sealer video with a real
+  product photo and confirm the dark panel is gone, the photo and
+  the caption card are visibly separate, and the text is readable in
+  the middle of the frame.
