@@ -1718,3 +1718,76 @@ limit or behaviour removed):
   the Goince line so its logo is fetched, then check the logo in the
   accounts list and the preview header; then post one real video to
   the Goince Page.
+
+## §31 — Frame-picker thumbnail + playing video preview (2026-12-03, user request)
+
+- **Worldwide patterns used.** Thumbnail/cover picking: YouTube Studio
+  desktop offers 3 suggested frames or an upload (verified channel);
+  the YouTube mobile app lets you pick ANY frame of a Short; Instagram
+  Reels "Edit cover" — slide to choose any frame or upload from camera
+  roll; TikTok "Select cover" — drag the frame to any point in the
+  video, saved before posting (cannot be changed after); Facebook
+  custom thumbnail on desktop upload. Previews: Publer ("the most
+  accurate post preview in the industry"), Planable and Later all show
+  the post exactly as it will look live — the standard is the REAL
+  video playing, per platform, with that platform's chrome, not a
+  static mockup. This build combines both into one UI.
+- **Frame-picker (step ৩, 4th thumbnail source).** "ভিডিও থেকে ফ্রেম
+  বাছুন": a scrubber (range slider) over the selected video's duration
+  — dragging it seeks the video and shows the live frame — plus 3
+  suggested frames (শুরু / মাঝখান / শেষ, like YouTube Studio's
+  suggested frames). The suggested thumbnails are captured client-side
+  with canvas from an offscreen video element (same origin, so the
+  canvas is not tainted) — no extra server round-trip; the live frame
+  itself comes from seeking the video element. The chosen frame is
+  shown large with its timestamp (mm:ss) and stored as `cover_ms`
+  (hidden field, milliseconds). The other 3 sources (first frame /
+  product photo / upload) are untouched; the UI makes clear which
+  source is active.
+- **Which platform gets its cover how.** YouTube: the exact frame is
+  extracted server-side with ffmpeg at the picked timestamp
+  (`_social_frame_at`, cached like the first-frame helper) and sent via
+  the existing `thumbnails.set` path. TikTok: `video_cover_timestamp_ms`
+  (the real Content Posting API parameter, in `post_info` of the
+  init call) — a rejection surfaces as the exact provider error, never
+  silently dropped. Facebook: cover stays the video frame (no
+  thumbnail parameter in the API) — the UI says so. Instagram: cover
+  stays the video frame — custom thumbnails are not possible via the
+  API, and the UI says so plainly next to the picker. A frame that
+  cannot be extracted falls back to the first frame with a note — it
+  never blocks the post. The timestamp is clamped to the video's
+  duration when known (ffprobe), so ffmpeg and TikTok get a frame that
+  exists.
+- **Playing preview.** Every per-platform preview tab now PLAYS the
+  actual selected video (muted, loop, playsinline, autoplay) inside
+  the phone frame with that platform's chrome — ONE shared `<video>`
+  element moved between tabs (moving it does not restart playback);
+  click the video to pause/resume. Switching the picked video switches
+  the preview video. On mobile (≤760px) the preview sits below the
+  form and still plays. If the video cannot play, its first frame
+  shows instead — never a blank box. Two ordering bugs were caught
+  during the build and fixed before pushing: the picker reset paused
+  the video after playback started, and switching tabs resumed
+  playback over a picked frame.
+- **Design unchanged.** SOCIAL_DESIGN_V1 two-column composer +
+  goince-admin skin (floating cards, light shadow, gold accents) kept;
+  the picker and the playing preview sit inside it. All Bangla text
+  kept (new strings in Bangla); the TikTok note keeps the exact line
+  "কভার ভিডিওর ফ্রেম থেকেই হবে". No scheduling, drafts or analytics.
+- **Verification (scratch copy in /tmp, mocked HTTP, dummy tokens
+  only):** `py_compile` OK; `tests/smoke_test.py` PASS (marker
+  `SOCIAL_FRAMEPICK_V1` pinned in app.py + template); full suite
+  **89 tests PASS** (social 47, Gemini 13, voice 15, motion 14,
+  quotas) — 4 new: post page renders the frame-picker (scrubber + 3
+  suggested frames + hidden cover_ms) and a playing video element in
+  the preview; frame-pick posts to YouTube with the exact
+  ffmpeg-extracted JPEG frame via thumbnails.set (mocked, real 2s
+  test video) and to TikTok with video_cover_timestamp_ms = 1000;
+  unextractable frame falls back to the first frame with a note;
+  switching the picked video updates both video elements' sources.
+  The post template was read back in full after editing — every Jinja
+  block, form, field and id is intact.
+- NOT live-verified (VM has no browser and no real account): donal
+  must on his PC after `git pull` + restart — drag the frame-picker,
+  pick a frame, check each platform's playing preview, and post one
+  real video to the Goince Page.

@@ -1296,6 +1296,161 @@ class SocialMediaTests(unittest.TestCase):
         post_css = html.split("<style>")[2]
         self.assertIn("box-shadow", post_css)
         self.assertIn("#d9a441", post_css)
+    # -- SOCIAL_FRAMEPICK_V1: frame-picker thumbnail + playing preview --
+    def test_framepicker_and_playing_preview_render(self):
+        self._login()
+        self._seed([self._all_accounts()[0], self._all_accounts()[3]],
+                   self._seed_clients())
+        html = self._page_html(
+            self.client.get("/admin/social/post?video=" + VIDEO_NAME))
+        # Frame-picker: 4th source, scrubber, 3 suggested frames,
+        # hidden cover_ms field, and the honest per-platform note.
+        for marker in ('value="framepick"', 'id="framePicker"',
+                       'id="frameScrubber"', 'id="coverMs"',
+                       'name="cover_ms"', 'data-frame-suggest="start"',
+                       'data-frame-suggest="middle"',
+                       'data-frame-suggest="end"', 'id="frameTime"',
+                       "YouTube</b> থাম্বনেইল আর <b>TikTok</b> কভার"):
+            self.assertIn(marker, html)
+        # Playing preview: ONE shared video element (muted, loop,
+        # playsinline) inside the phone frame; every pane has a media
+        # slot; the Instagram/Facebook honest lines are kept.
+        self.assertIn('id="pvVideo"', html)
+        pv = re.search(r'<video[^>]*id="pvVideo"[^>]*>', html)
+        self.assertIsNotNone(pv, "pvVideo element not found")
+        for attr in ("muted", "loop", "playsinline", "autoplay"):
+            self.assertIn(attr, pv.group(0))
+        self.assertIn('src="/output/' + VIDEO_NAME + '"', pv.group(0))
+        for tab in ("youtube", "instagram", "tiktok", "facebook", "telegram"):
+            self.assertIn('data-pv-pane="%s"' % tab, html)
+        self.assertEqual(html.count('class="pv-media"'), 5)
+        self.assertIn("কাস্টম থাম্বনেইল API দিয়ে বসানো যায় না", html)
+        self.assertIn("কভার ভিডিওর ফ্রেম থেকেই হবে", html)
+        # Existing sources + preview player are still there.
+        for marker in ('id="videoPreview"', 'name="thumb_source"',
+                       'id="thumbSourcePhoto"', 'id="thumbFile"'):
+            self.assertIn(marker, html)
+
+    def _real_video(self, seconds=2):
+        """Replace the dummy file with a real 2s test video (ffmpeg)."""
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not available")
+        real = ROOT / "output" / VIDEO_NAME
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", "color=c=red:s=320x240:d=%d" % seconds,
+                        "-pix_fmt", "yuv420p", str(real)],
+                       check=True, timeout=60)
+
+    def test_framepick_posts_to_youtube_and_tiktok(self):
+        self._login()
+        self._seed([self._all_accounts()[2], self._all_accounts()[3]],
+                   self._seed_clients())
+        self._real_video(seconds=2)
+        seen = {"tt_init": None, "thumb": None}
+
+        def fake_post(url, data=None, headers=None, json=None, **kw):
+            if "video/init" in url:
+                seen["tt_init"] = json
+                return FakeResponse(200, {"data": {
+                    "publish_id": "PUB9",
+                    "upload_url": "https://open-upload.tiktokapis.com/video/upload/?upload_id=9"}})
+            if "creator_info" in url:
+                return FakeResponse(200, {"data": {}})
+            if "status/fetch" in url:
+                return FakeResponse(200, {"data": {"status": "PUBLISH_COMPLETE",
+                                                   "share_url": "https://www.tiktok.com/@goince/video/999"}})
+            if "thumbnails/set" in url:
+                seen["thumb"] = data
+                return FakeResponse(200, {"items": [{"default": {"url": "https://i.ytimg.com/9.jpg"}}]})
+            if "upload/youtube" in url:
+                return FakeResponse(200, {}, headers={"Location": "https://upload.example/session/9"})
+            raise AssertionError("unexpected POST " + url)
+
+        def fake_put(url, data=None, headers=None, **kw):
+            if "open-upload.tiktokapis.com" in url:
+                return FakeResponse(201, {})
+            if "upload.example" in url:
+                return FakeResponse(200, {"id": "YTVID9"})
+            raise AssertionError("unexpected PUT " + url)
+
+        with mock.patch.object(self.app.requests, "post", side_effect=fake_post), \
+             mock.patch.object(self.app.requests, "put", side_effect=fake_put), \
+             mock.patch("time.sleep", return_value=None):
+            resp = self._post_video(
+                ["tiktok:tt-open-1", "youtube:UC123"],
+                extra={"thumb_source": "framepick", "cover_ms": "1000",
+                       "yt_title": "YT Title", "yt_description": "YT Desc",
+                       "yt_tags": "", "tt_title": "TT Title"})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        # TikTok got the exact picked timestamp as its cover.
+        self.assertIsNotNone(seen["tt_init"], "TikTok init not called")
+        self.assertEqual(seen["tt_init"]["post_info"].get("video_cover_timestamp_ms"), 1000)
+        self.assertEqual(seen["tt_init"]["post_info"]["title"], "TT Title")
+        # YouTube got the ffmpeg-extracted frame at 1.0s as a JPEG.
+        self.assertIsNotNone(seen["thumb"], "thumbnails.set not called")
+        self.assertTrue(seen["thumb"][:3] == b"\xff\xd8\xff",
+                        "thumbnail is not a JPEG frame")
+        self.assertGreater(len(seen["thumb"]), 100)
+        self.assertIn("https://www.youtube.com/watch?v=YTVID9", html)
+        self.assertIn("https://www.tiktok.com/@goince/video/999", html)
+        self.assertIn("Thumbnail বসানো হয়েছে", html)
+
+    def test_framepick_fallback_when_frame_unextractable(self):
+        self._login()
+        self._seed([self._all_accounts()[3]], self._seed_clients())
+        jpeg = self._tiny_jpeg()
+        frame_path = Path(tempfile.gettempdir()) / "goince-framepick-test.jpg"
+        frame_path.write_bytes(jpeg)
+        self.addCleanup(lambda: frame_path.unlink(missing_ok=True))
+        seen = {"thumb": None}
+
+        def fake_post(url, data=None, headers=None, json=None, **kw):
+            if "thumbnails/set" in url:
+                seen["thumb"] = data
+                return FakeResponse(200, {"items": [{"default": {"url": "https://i.ytimg.com/9.jpg"}}]})
+            if "upload/youtube" in url:
+                return FakeResponse(200, {}, headers={"Location": "https://upload.example/session/9"})
+            raise AssertionError("unexpected POST " + url)
+
+        with mock.patch.object(self.app, "_social_frame_at", return_value=None), \
+             mock.patch.object(self.app, "_social_frame_path", return_value=frame_path), \
+             mock.patch.object(self.app.requests, "post", side_effect=fake_post), \
+             mock.patch.object(self.app.requests, "put",
+                               return_value=FakeResponse(200, {"id": "YTVID9"})):
+            resp = self._post_video(["youtube:UC123"],
+                                    extra={"thumb_source": "framepick",
+                                           "cover_ms": "5000",
+                                           "yt_title": "YT Title",
+                                           "yt_description": "YT Desc",
+                                           "yt_tags": ""})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        # Post still succeeds; the first frame was used instead, with a
+        # note — never a block.
+        self.assertIn("https://www.youtube.com/watch?v=YTVID9", html)
+        self.assertIn("বাছা ফ্রেম আনা যায়নি", html)
+        self.assertIn("প্রথম ফ্রেম", html)
+        self.assertEqual(seen["thumb"], jpeg)
+
+    def test_switching_video_updates_preview_source(self):
+        self._login()
+        self._seed([self._all_accounts()[0]], self._seed_clients())
+        html = self._page_html(
+            self.client.get("/admin/social/post?video=" + VIDEO_NAME))
+        # Both the main player and the shared phone-preview video carry
+        # the selected video; the cover field starts at 0 (first frame).
+        for el in ("videoPreview", "pvVideo"):
+            m = re.search(r'<video[^>]*id="%s"[^>]*>' % el, html)
+            self.assertIsNotNone(m, el + " not found")
+            self.assertIn('src="/output/' + VIDEO_NAME + '"', m.group(0))
+        self.assertIn('name="cover_ms"', html)
+        self.assertIn('id="coverMs" value="0"', html)
+        # Anonymous users still go to the login page.
+        anon = self.app.app.test_client()
+        resp = anon.get("/admin/social/post", follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/admin/login", resp.headers.get("Location", ""))
 
 
 if __name__ == "__main__":

@@ -23,7 +23,9 @@
 .sp-phone-notch::before{content:"";width:74px;height:7px;border-radius:4px;background:var(--line)}
 .pv-chrome{display:flex;align-items:center;gap:8px;padding:10px 14px;font-weight:700;border-bottom:1px solid var(--line)}
 .pv-card{max-width:340px;margin:0 auto;background:var(--inner);border:0;border-radius:0;overflow:hidden}
-.pv-card img{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000}
+.pv-media{position:relative;aspect-ratio:9/16;background:#000;overflow:hidden}
+.pv-media img.pv-thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000}
+.pv-media video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000;cursor:pointer}
 .pv-body{padding:12px}
 .pv-title{font-weight:700;margin:0 0 6px;overflow-wrap:anywhere}
 .pv-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0}
@@ -52,6 +54,19 @@
 .sp-avatar-fallback{position:absolute;inset:0;display:grid;place-items:center;border-radius:50%;background:var(--brand,var(--blue));color:#fff;font-weight:800;font-size:16px}
 .sp-avatar-wrap img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
 .sp-dest-row .sp-avatar-wrap{width:30px;height:30px}
+/* SOCIAL_FRAMEPICK_V1: frame-picker (scrubber + 3 suggested frames,
+   like TikTok/Instagram "drag to pick a frame" + YouTube Studio's
+   3 suggested frames) and the shared playing video in the preview. */
+.fp-picker{margin:10px 0 4px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--inner)}
+.fp-picker input[type="range"]{width:100%;margin:6px 0 2px}
+.fp-time{font-weight:700;font-size:15px}
+.fp-suggest{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0 4px}
+.fp-suggest button{background:var(--inner);border:1px solid var(--line);border-radius:10px;padding:6px;color:var(--text);cursor:pointer}
+.fp-suggest button.active{border-color:#d9a441;box-shadow:0 0 0 1px #d9a441}
+.fp-suggest img{width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:6px;background:#000;display:block}
+.fp-suggest img:not([src]){display:none}
+.fp-suggest span{display:block;margin-top:4px;font-size:12px;color:var(--muted)}
+.fp-suggest button:disabled{opacity:.45;cursor:not-allowed}
 .pv-avatar{position:relative;width:28px;height:28px;flex-shrink:0}
 .pv-avatar .sp-avatar-fallback{font-size:14px}
 .pv-avatar img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
@@ -101,14 +116,32 @@
 <p class="muted">এই Caption-ই প্রতিটি প্ল্যাটফর্মের ঘরে বসে যাবে — চাইলে নিচে প্রতিটা প্ল্যাটফর্মের জন্য আলাদা করে বদলাতে পারবেন। Instagram caption সর্বোচ্চ ২২০০ অক্ষর, Telegram ১০২৪ অক্ষর।</p>
 
 <h2><span class="sp-step">৩</span> Thumbnail</h2>
-<p class="muted">YouTube-এর থাম্বনেইল কোন ছবি দিয়ে বসবে — একটা বাছুন। Instagram/TikTok/Facebook-এ ভিডিওর প্রথম ফ্রেমটিই কভার হবে।</p>
+<p class="muted">YouTube-এর থাম্বনেইল আর TikTok-এর কভার কোন ফ্রেম দিয়ে বসবে — একটা বাছুন। Instagram/Facebook-এ ভিডিওর প্রথম ফ্রেমটিই কভার হবে।</p>
 {# SOCIAL_FIXES_V1: three thumbnail sources — (a) the video's product
    photo, (b) the video's first frame, (c) an uploaded JPG/PNG.
    The product-photo option is disabled with a note when this video's
-   job has no stored product photo. #}
+   job has no stored product photo.
+   SOCIAL_FRAMEPICK_V1: (d) "ভিডিও থেকে ফ্রেম বাছুন" — a scrubber over
+   the video + 3 suggested frames (start / middle / end, like YouTube
+   Studio's suggested frames); the picked frame becomes the YouTube
+   thumbnail (exact frame via thumbnails.set) and the TikTok cover
+   (video_cover_timestamp_ms). Instagram/Facebook keep the first
+   frame — their APIs take no custom cover. #}
 <div class="sp-thumbsrc">
 <label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="photo" id="thumbSourcePhoto" {% if thumb_source == "photo" %}checked{% endif %} {% if not product_photo_available %}disabled{% endif %}> প্রোডাক্টের ছবি <img class="sp-thumbsrc-photo" id="thumbPhotoImg" {% if product_photo_url %}src="{{ product_photo_url }}"{% endif %} alt="" onerror="this.style.display='none'" {% if not product_photo_available %}hidden{% endif %}> <span class="muted" id="thumbPhotoNote" {% if product_photo_available %}hidden{% endif %}>— এই ভিডিওর প্রোডাক্টের ছবি নেই</span></label>
 <label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="frame" {% if thumb_source == "frame" %}checked{% endif %}> ভিডিওর প্রথম ফ্রেম <img id="thumbImg" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt="" style="width:44px;aspect-ratio:9/16;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#000;margin-left:auto"{% if not thumb_url %} hidden{% endif %}></label>
+<label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="framepick" id="thumbSourceFramepick" {% if thumb_source == "framepick" %}checked{% endif %}> ভিডিও থেকে ফ্রেম বাছুন</label>
+<div class="fp-picker" id="framePicker" {% if thumb_source != "framepick" %}hidden{% endif %}>
+<input type="range" id="frameScrubber" min="0" max="0" step="0.1" value="0" aria-label="ফ্রেম বাছুন">
+<p class="muted" style="margin:2px 0">বাছা ফ্রেম: <span class="fp-time" id="frameTime">00:00</span> <span id="frameNote"></span></p>
+<div class="fp-suggest">
+<button type="button" data-frame-suggest="start"><img id="fpSugStart" alt=""><span>শুরু</span></button>
+<button type="button" data-frame-suggest="middle"><img id="fpSugMiddle" alt=""><span>মাঝখান</span></button>
+<button type="button" data-frame-suggest="end"><img id="fpSugEnd" alt=""><span>শেষ</span></button>
+</div>
+<input type="hidden" name="cover_ms" id="coverMs" value="{{ cover_ms }}">
+<p class="muted">স্লাইডার টেনে বা উপরের ছবিতে ক্লিক করে ফ্রেম বাছুন — ভিডিওর ওই মুহূর্তের ছবিটিই যাবে। এই ফ্রেম <b>YouTube</b> থাম্বনেইল আর <b>TikTok</b> কভার হিসেবে যাবে। Instagram/Facebook-এ কভার ভিডিওর প্রথম ফ্রেমই থাকবে — ওখানে আলাদা কভার দেওয়া যায় না।</p>
+</div>
 <label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="upload" {% if thumb_source == "upload" %}checked{% endif %}> নিজের ছবি আপলোড <input type="file" name="thumb_file" id="thumbFile" accept=".jpg,.jpeg,.png" style="margin:0;width:auto;flex:1"></label>
 </div>
 <p class="muted">JPG/PNG, সর্বোচ্চ ২ MB। এই ছবি শুধু <b>YouTube</b>-এ থাম্বনেইল হিসেবে বসবে (verified channel লাগে; না বসলে আসল error দেখাবে)। কিছু না দিলে ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।</p>
@@ -159,7 +192,7 @@
 <div class="content">
 <label>TikTok Title (hashtag সহ) <span class="counter" data-counter-for="tt_title"></span></label>
 <textarea name="tt_title" id="tt_title" rows="4" maxlength="2200" data-limit="2200" data-utf16="1" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit">{{ fields.tt_title }}</textarea>
-<p class="muted">সর্বোচ্চ ২২০০ অক্ষর। #hashtag লিখলেই ট্যাগ হবে। কভার ভিডিওর ফ্রেম থেকেই হবে — আলাদা ছবি দেওয়া যায় না।</p>
+<p class="muted">সর্বোচ্চ ২২০০ অক্ষর। #hashtag লিখলেই ট্যাগ হবে। কভার ভিডিওর ফ্রেম থেকেই হবে — আলাদা ছবি দেওয়া যায় না; উপরে "ভিডিও থেকে ফ্রেম বাছুন" বাছলে সেই ফ্রেমটিই TikTok কভার হবে।</p>
 <button type="button" class="secondary" data-resync="tiktok">Caption থেকে আবার নিন</button>
 </div></details>
 
@@ -186,7 +219,7 @@
 </div>
 <aside class="sp-side">
 <h2>প্রিভিউ — পোস্টের পর কেমন দেখাবে</h2>
-<p class="muted">এটা শুধু ধারণা দেওয়ার প্রিভিউ — আসল প্ল্যাটফর্মে দেখতে কিছুটা আলাদা হতে পারে। অ্যাকাউন্ট যুক্ত না থাকলেও প্রিভিউ দেখা যায়।</p>
+<p class="muted">এটা শুধু ধারণা দেওয়ার প্রিভিউ — আসল প্ল্যাটফর্মে দেখতে কিছুটা আলাদা হতে পারে। অ্যাকাউন্ট যুক্ত না থাকলেও প্রিভিউ দেখা যায়। প্রিভিউতে আসল ভিডিওটিই চলবে — ভিডিওতে ক্লিক করলে চালু/বন্ধ হবে।</p>
 <div class="pv-tabs" role="tablist">
 <button type="button" data-pv="youtube" class="active" style="--brand:#FF0000">YouTube</button>
 <button type="button" data-pv="instagram" style="--brand:#E1306C">Instagram</button>
@@ -198,29 +231,29 @@
 <div class="sp-phone-notch" aria-hidden="true"></div>
 <div data-pv-pane="youtube"><div class="pv-card">
 <div class="pv-chrome"><span class="sp-dot" style="--brand:#FF0000"></span> YouTube</div>
-<img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt="">
+<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""><video id="pvVideo" muted loop playsinline autoplay preload="metadata" {% if selected_video %}src="/output/{{ selected_video }}"{% endif %}{% if thumb_url %} poster="{{ thumb_url }}"{% endif %}></video></div>
 <div class="pv-body"><p class="pv-title" id="pv-yt-title"></p><p class="pv-meta" id="pv-yt-channel">আপনার চ্যানেল</p><div id="pv-yt-tags"></div></div>
 </div></div>
 <div data-pv-pane="instagram" hidden><div class="pv-card">
 <div class="pv-chrome"><span class="sp-dot" style="--brand:#E1306C"></span> Instagram</div>
-<img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt="">
+<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
 <div class="pv-body"><p class="pv-meta" id="pv-ig-user">আপনার Instagram</p><p class="pv-text" id="pv-ig-caption"></p></div>
 </div></div>
 <div data-pv-pane="tiktok" hidden><div class="pv-card">
 <div class="pv-chrome"><span class="sp-dot" style="--brand:#FE2C55"></span> TikTok</div>
-<img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt="">
+<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
 <div class="pv-body"><p class="pv-text" id="pv-tt-title"></p><p class="pv-meta" id="pv-tt-user">আপনার TikTok</p></div>
 </div></div>
 <div data-pv-pane="facebook" hidden><div class="pv-card">
 {# SOCIAL_FIXES_V1: the Page's real logo in the preview header (or its
    initial letter when no picture is stored) — never a blank box. #}
 <div class="pv-chrome"><span class="pv-avatar" style="--brand:#1877F2"><span class="sp-avatar-fallback" id="pv-fb-avatar-letter">F</span><img id="pv-fb-avatar-img" alt="" hidden></span> Facebook</div>
-<img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt="">
+<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
 <div class="pv-body"><p class="pv-meta" id="pv-fb-page">আপনার Page</p><p class="pv-text" id="pv-fb-desc"></p></div>
 </div></div>
 <div data-pv-pane="telegram" hidden><div class="pv-card">
 <div class="pv-chrome"><span class="sp-dot" style="--brand:#229ED9"></span> Telegram</div>
-<img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt="">
+<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
 <div class="pv-body"><p class="pv-text" id="pv-tg-caption"></p></div>
 </div></div>
 </div>
@@ -278,8 +311,35 @@
       btn.classList.add("active");
       var key=btn.getAttribute("data-pv");
       $$("[data-pv-pane]").forEach(function(p){p.hidden=p.getAttribute("data-pv-pane")!==key;});
+      movePvVideo();
     });
   });
+  /* SOCIAL_FRAMEPICK_V1: ONE playing video shared across the preview
+     tabs (Publer/Planable standard — the real video plays inside the
+     phone frame with each platform's chrome). The element is moved
+     into the active pane; moving it does not restart playback. */
+  var pvVideo=document.getElementById("pvVideo");
+  function activePaneMedia(){
+    var pane=document.querySelector('[data-pv-pane]:not([hidden])');
+    return pane?pane.querySelector(".pv-media"):null;
+  }
+  function movePvVideo(){
+    if(!pvVideo){return;}
+    var slot=activePaneMedia();
+    if(slot&&pvVideo.parentNode!==slot){slot.appendChild(pvVideo);}
+    /* A picked frame stays paused on its frame; otherwise keep playing. */
+    if(pvVideo.getAttribute("src")&&checkedThumbSource()!=="framepick"){
+      var p=pvVideo.play();if(p&&p.catch){p.catch(function(){});}
+    }
+  }
+  if(pvVideo){
+    pvVideo.addEventListener("click",function(){
+      if(pvVideo.paused){pvVideo.play();}else{pvVideo.pause();}
+    });
+    pvVideo.addEventListener("error",function(){
+      pvVideo.style.display="none";
+    });
+  }
   var dirty={};
   ["yt_title","yt_description","tt_title","ig_caption","fb_description","tg_caption"].forEach(function(id){
     var el=document.getElementById(id);
@@ -312,6 +372,7 @@
     $$(".pv-thumb, #thumbImg").forEach(function(img){
       if(src){img.src=src;img.hidden=false;}else{img.hidden=true;}
     });
+    if(pvVideo&&src){pvVideo.poster=src;}
   }
   /* SOCIAL_FIXES_V1: selected-video preview + thumbnail source choice
      (frame / product photo / upload). The photo option follows the
@@ -327,6 +388,14 @@
   function applyThumbSource(){
     var src=checkedThumbSource();
     var name=videoSel.value;
+    var picker=$("#framePicker");
+    if(picker){picker.hidden=src!=="framepick";}
+    if(src==="framepick"){
+      /* The picked frame: pause both players on it so the frame is
+         visible in the main preview and in the phone preview. */
+      seekPreviewVideos(coverMs()/1000);
+      return;
+    }
     if(src==="photo"){
       var photo=currentPhotoUrl();
       if(photo){setThumbs(photo);return;}
@@ -337,6 +406,116 @@
     }
     setThumbs(name?frameUrl(name):"");
   }
+  /* SOCIAL_FRAMEPICK_V1: frame-picker — scrubber + 3 suggested frames
+     (start / middle / end, like YouTube Studio). The live frame comes
+     from the video element itself (seeking shows the exact frame);
+     the suggested thumbnails are captured client-side with canvas
+     from an offscreen video (same origin, so the canvas is not
+     tainted) — no extra server round-trip. The choice is stored in
+     milliseconds in the hidden cover_ms field. */
+  var scrubber=$("#frameScrubber"), coverMsInput=$("#coverMs"),
+      frameTimeEl=$("#frameTime"), frameNoteEl=$("#frameNote");
+  function fmtTime(sec){
+    sec=Math.max(0,Math.floor(sec||0));
+    var m=Math.floor(sec/60), s=sec%60;
+    return (m<10?"0"+m:m)+":"+(s<10?"0"+s:s);
+  }
+  function videoDuration(){
+    if(videoPrev&&isFinite(videoPrev.duration)&&videoPrev.duration>0){return videoPrev.duration;}
+    return 0;
+  }
+  function coverMs(){
+    var v=coverMsInput?parseInt(coverMsInput.value||"0",10):0;
+    return isNaN(v)||v<0?0:v;
+  }
+  function seekPreviewVideos(sec){
+    sec=Math.max(0,sec||0);
+    [videoPrev,pvVideo].forEach(function(v){
+      if(!v){return;}
+      try{v.pause();v.currentTime=sec;}catch(e){}
+    });
+  }
+  function setCoverMs(ms){
+    var dur=videoDuration();
+    if(dur>0){ms=Math.min(ms,Math.max(0,dur*1000-100));}
+    if(ms<0){ms=0;}
+    ms=Math.round(ms);
+    if(coverMsInput){coverMsInput.value=String(ms);}
+    if(frameTimeEl){frameTimeEl.textContent=fmtTime(ms/1000);}
+    if(scrubber){scrubber.value=String(ms/1000);}
+    $$(".fp-suggest button").forEach(function(b){
+      b.classList.toggle("active",parseInt(b.getAttribute("data-ms")||"-1",10)===ms);
+    });
+    seekPreviewVideos(ms/1000);
+  }
+  var grabber=document.createElement("video");
+  grabber.muted=true;grabber.preload="auto";
+  var grabCanvas=document.createElement("canvas");
+  function captureFrame(sec,cb){
+    function onSeek(){
+      grabber.removeEventListener("seeked",onSeek);
+      try{
+        grabCanvas.width=144;grabCanvas.height=256;
+        grabCanvas.getContext("2d").drawImage(grabber,0,0,144,256);
+        cb(grabCanvas.toDataURL("image/jpeg",0.8));
+      }catch(e){cb("");}
+    }
+    grabber.addEventListener("seeked",onSeek);
+    try{grabber.currentTime=Math.max(0,Math.min(sec,(grabber.duration||sec)-0.05));}
+    catch(e){grabber.removeEventListener("seeked",onSeek);cb("");}
+  }
+  function buildSuggestions(){
+    var dur=videoDuration();
+    var btns=$$(".fp-suggest button");
+    if(!dur||!videoSel.value){
+      if(scrubber){scrubber.disabled=true;scrubber.max="0";}
+      btns.forEach(function(b){b.disabled=true;});
+      if(frameNoteEl){frameNoteEl.textContent="— ভিডিওর সময় জানা যায়নি, ফ্রেম বাছা যাবে না";}
+      return;
+    }
+    if(scrubber){scrubber.disabled=false;scrubber.max=String(dur);}
+    if(frameNoteEl){frameNoteEl.textContent="";}
+    btns.forEach(function(b){b.disabled=false;});
+    var times={"start":0.5,"middle":dur/2,"end":Math.max(0.5,dur-0.5)};
+    var keys=["start","middle","end"], i=0;
+    function next(){
+      if(i>=keys.length){return;}
+      var key=keys[i++];
+      var ms=Math.round(times[key]*1000);
+      captureFrame(times[key],function(dataUrl){
+        var img=document.querySelector('[data-frame-suggest="'+key+'"] img');
+        var btn=document.querySelector('[data-frame-suggest="'+key+'"]');
+        if(img&&dataUrl){img.src=dataUrl;}
+        if(btn){btn.setAttribute("data-ms",String(ms));}
+        next();
+      });
+    }
+    if(grabber.getAttribute("src")!==("/output/"+encodeURIComponent(videoSel.value))){
+      grabber.src="/output/"+encodeURIComponent(videoSel.value);
+      grabber.load();
+      grabber.addEventListener("loadedmetadata",function onMeta(){
+        grabber.removeEventListener("loadedmetadata",onMeta);
+        i=0;next();
+      },{once:true});
+    }else{
+      i=0;next();
+    }
+  }
+  if(scrubber){
+    scrubber.addEventListener("input",function(){
+      setCoverMs(parseFloat(scrubber.value||"0")*1000);
+    });
+  }
+  $$(".fp-suggest button").forEach(function(btn){
+    btn.addEventListener("click",function(){
+      var ms=parseInt(btn.getAttribute("data-ms")||"0",10);
+      var fp=document.querySelector('input[name="thumb_source"][value="framepick"]');
+      if(fp){fp.checked=true;}
+      var picker=$("#framePicker");
+      if(picker){picker.hidden=false;}
+      setCoverMs(ms);
+    });
+  });
   function refreshPhotoOption(){
     var radio=$("#thumbSourcePhoto");
     var img=$("#thumbPhotoImg");
@@ -381,13 +560,28 @@
     if(!name){
       if(videoPrevWrap){videoPrevWrap.hidden=true;}
       if(videoPrev){videoPrev.removeAttribute("src");videoPrev.load();}
+      if(pvVideo){pvVideo.removeAttribute("src");pvVideo.load();}
       setVpInfo("");
+      setCoverMs(0);
+      buildSuggestions();
       return;
     }
     if(videoPrevWrap){videoPrevWrap.hidden=false;}
     if(videoPrevFrame){videoPrevFrame.hidden=true;}
     if(videoPrev){videoPrev.hidden=false;videoPrev.src="/output/"+encodeURIComponent(name);}
     setVpInfo("");
+    /* Reset the picker first (it pauses the players), then start the
+       phone preview playing — the other order leaves it paused. */
+    setCoverMs(0);
+    buildSuggestions();
+    /* SOCIAL_FRAMEPICK_V1: the phone preview plays the same video. */
+    if(pvVideo){
+      pvVideo.style.display="";
+      pvVideo.src="/output/"+encodeURIComponent(name);
+      pvVideo.poster=frameUrl(name);
+      pvVideo.load();
+      var p=pvVideo.play();if(p&&p.catch){p.catch(function(){});}
+    }
   }
   if(videoPrev){
     videoPrev.addEventListener("error",function(){
@@ -397,6 +591,10 @@
     videoPrev.addEventListener("loadedmetadata",function(){
       if(isFinite(videoPrev.duration)){
         setVpInfo(Math.max(0,Math.round(videoPrev.duration))+" সেকেন্ড");
+        /* SOCIAL_FRAMEPICK_V1: duration known — arm the scrubber
+           and capture the 3 suggested frames. */
+        if(scrubber){scrubber.max=String(videoPrev.duration);}
+        buildSuggestions();
       }
     });
   }

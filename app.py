@@ -7204,6 +7204,41 @@ def _social_frame_path(video_path):
     return None
 
 
+def _social_frame_at(video_path, ms):
+    """Frame at a timestamp (milliseconds) as a JPEG, cached in the
+    system temp dir. SOCIAL_FRAMEPICK_V1: the frame-picker's exact
+    frame for YouTube thumbnails.set. Returns a Path, or None when
+    ffmpeg is missing/fails or the timestamp is out of range."""
+    try:
+        ms = int(ms)
+    except (TypeError, ValueError):
+        return None
+    if ms < 0:
+        return None
+    try:
+        stat = video_path.stat()
+    except OSError:
+        return None
+    cache_dir = Path(_admin_tempfile.gettempdir()) / "goince-social-thumbs"
+    key = f"{video_path.name}-{int(stat.st_mtime)}-{stat.st_size}-{ms}ms.jpg"
+    out = cache_dir / key
+    if out.is_file() and out.stat().st_size > 0:
+        return out
+    if not shutil.which("ffmpeg"):
+        return None
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-ss", f"{ms / 1000:.3f}",
+             "-i", str(video_path), "-frames:v", "1", "-q:v", "4", str(out)],
+            capture_output=True, text=True, timeout=60)
+        if result.returncode == 0 and out.is_file() and out.stat().st_size > 0:
+            return out
+    except Exception:
+        return None
+    return None
+
+
 _THUMB_EXTS = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 _THUMB_MAX_BYTES = 2 * 1024 * 1024  # app form cap (MAX_CONTENT_LENGTH)
 
@@ -7411,6 +7446,20 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
         title = caption or ""
     if _social_utf16_len(title) > 2200:
         return False, None, "TikTok Title ২২০০ অক্ষরের বেশি হতে পারবে না — ছোট করুন।", None
+    # SOCIAL_FRAMEPICK_V1: the frame-picker's timestamp becomes the
+    # TikTok cover via the real Content Posting API parameter
+    # video_cover_timestamp_ms (milliseconds). Only sent when the user
+    # picked a frame; a rejection surfaces as the exact provider error
+    # through the init-error path below — never silently dropped.
+    post_info = {"title": title, "privacy_level": "PUBLIC",
+                 "disable_duet": False, "disable_comment": False, "disable_stitch": False}
+    cover_ms = (meta or {}).get("cover_ms") if meta else None
+    try:
+        cover_ms = int(cover_ms) if cover_ms is not None else None
+    except (TypeError, ValueError):
+        cover_ms = None
+    if cover_ms is not None and cover_ms >= 0:
+        post_info["video_cover_timestamp_ms"] = cover_ms
     size = video_path.stat().st_size
     chunk_size = 10 * 1024 * 1024
     total_chunks = max(1, -(-size // chunk_size))
@@ -7422,8 +7471,7 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
         init = requests.post(
             "https://open.tiktokapis.com/v2/post/publish/video/init/",
             headers=headers,
-            json={"post_info": {"title": title, "privacy_level": "PUBLIC",
-                                "disable_duet": False, "disable_comment": False, "disable_stitch": False},
+            json={"post_info": post_info,
                   "source_info": {"source": "FILE_UPLOAD", "video_size": size,
                                   "chunk_size": chunk_size, "total_chunk_count": total_chunks}},
             timeout=60)
@@ -7641,6 +7689,9 @@ def _social_test_account(acct, data):
 # SOCIAL_FIXES_V1: selected-video preview, thumbnail source choice
 # (frame / product photo / upload), Facebook Page picture, and the
 # goince-admin skin (floating cards, light shadow, gold accent).
+# SOCIAL_FRAMEPICK_V1: frame-picker thumbnail (scrubber + 3 suggested
+# frames, YouTube exact frame + TikTok video_cover_timestamp_ms) and a
+# real playing video inside every per-platform preview tab.
 
 @app.route("/admin/social", methods=["GET", "POST"])
 def _admin_social_page():
@@ -8004,7 +8055,12 @@ def _admin_social_post_page():
     thumb_path = None
     # SOCIAL_FIXES_V1: thumbnail source choice (frame / product photo /
     # upload) + the selected video's size for the preview line.
+    # SOCIAL_FRAMEPICK_V1: "framepick" — a frame the user picked from
+    # the video itself (scrubber / suggested frames); its timestamp in
+    # milliseconds goes to YouTube (exact frame via thumbnails.set) and
+    # TikTok (video_cover_timestamp_ms).
     thumb_source = "frame"
+    cover_ms = 0
     product_photo_url = ""
     product_photo_available = False
     selected_size = ""
@@ -8048,12 +8104,29 @@ def _admin_social_post_page():
             # carries a file while the source is still the default
             # frame, treat it as an upload (the pre-choice behaviour).
             thumb_source = (request.form.get("thumb_source") or "frame").strip()
-            if thumb_source not in ("frame", "photo", "upload"):
+            if thumb_source not in ("frame", "photo", "upload", "framepick"):
                 thumb_source = "frame"
             if thumb_source == "frame":
                 _thumb_upload = request.files.get("thumb_file")
                 if _thumb_upload and str(_thumb_upload.filename or "").strip():
                     thumb_source = "upload"
+            # SOCIAL_FRAMEPICK_V1: the picked frame's timestamp (ms).
+            # Unknown / negative values become 0 (first frame); a value
+            # past the video's end is clamped to just before the end
+            # when the duration is known, so ffmpeg and TikTok get a
+            # frame that exists.
+            try:
+                cover_ms = int((request.form.get("cover_ms") or "0").strip())
+            except (TypeError, ValueError):
+                cover_ms = 0
+            if cover_ms < 0:
+                cover_ms = 0
+            if thumb_source == "framepick" and (OUT / selected_name).is_file():
+                _dur = _social_video_info(OUT / selected_name).get("duration")
+                if _dur:
+                    _max_ms = max(0, int(_dur * 1000) - 100)
+                    if cover_ms > _max_ms:
+                        cover_ms = _max_ms
             fields, field_error = _social_fields_from_form(request.form, caption, product_title)
             if not selected_name or Path(selected_name).name != selected_name \
                     or not selected_name.startswith("product_ad_") or not selected_name.endswith(".mp4"):
@@ -8071,6 +8144,10 @@ def _admin_social_post_page():
                 # invalid upload still blocks (as before); a product
                 # photo that cannot be fetched falls back to the video's
                 # first frame with a note — it never blocks the post.
+                # SOCIAL_FRAMEPICK_V1: the picked frame is extracted
+                # with ffmpeg at the chosen timestamp; if it cannot be
+                # extracted, the first frame is used instead, with a
+                # note — never a block.
                 thumb_path, thumb_error, thumb_note = None, None, ""
                 if thumb_source == "upload":
                     thumb_path, thumb_error = _social_save_thumbnail(request.files.get("thumb_file"))
@@ -8079,6 +8156,11 @@ def _admin_social_post_page():
                     if dl_err:
                         thumb_note = ("প্রোডাক্টের ছবি আনা যায়নি (" + dl_err
                                       + ") — ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।")
+                elif thumb_source == "framepick":
+                    thumb_path = _social_frame_at(OUT / selected_name, cover_ms)
+                    if thumb_path is None:
+                        thumb_path = _social_frame_path(OUT / selected_name)
+                        thumb_note = "বাছা ফ্রেম আনা যায়নি — ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।"
                 if thumb_error:
                     message = thumb_error
                 else:
@@ -8089,7 +8171,11 @@ def _admin_social_post_page():
                         "youtube": {"title": fields["yt_title"], "description": fields["yt_description"],
                                     "tags": _social_parse_tags(fields["yt_tags"]),
                                     "thumbnail_path": thumb_path},
-                        "tiktok": {"title": fields["tt_title"]},
+                        "tiktok": {"title": fields["tt_title"],
+                                   # SOCIAL_FRAMEPICK_V1: the picked
+                                   # frame's timestamp is the TikTok
+                                   # cover; None for the other sources.
+                                   "cover_ms": cover_ms if thumb_source == "framepick" else None},
                         "instagram": {"caption": fields["ig_caption"]},
                         "facebook": {"description": fields["fb_description"]},
                         "telegram": {"caption": fields["tg_caption"]},
@@ -8132,7 +8218,7 @@ def _admin_social_post_page():
             video_info=video_info, warnings=warnings, results=results,
             thumb_source=thumb_source, product_photo_url=product_photo_url,
             product_photo_available=product_photo_available,
-            selected_size=selected_size,
+            selected_size=selected_size, cover_ms=cover_ms,
         )
     finally:
         if thumb_path:
