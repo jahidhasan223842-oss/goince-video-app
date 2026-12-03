@@ -1924,3 +1924,128 @@ limit or behaviour removed):
   product photo and confirm the dark panel is gone, the photo and
   the caption card are visibly separate, and the text is readable in
   the middle of the frame.
+
+## §34 — In-app scheduled posting: set a time, the app posts it (2026-12-03, user request)
+
+- **The ask.** Donal wants a schedule-time option on the post page so a
+  video can be scheduled — BUT the scheduling must live ONLY in this
+  app, NOT as the platform's own scheduled post. When the time comes,
+  the app posts it. (He explicitly does NOT want platform-native
+  scheduling.) A second idea in the same message — looping a 30-second
+  video as a live stream on social media — was answered separately
+  (not built here; see below).
+- **Post page: "এখনই পোস্ট করুন" vs "সময় ঠিক করে রাখুন".** Step 6 on
+  /admin/social/post: two radios + a date+time picker (the browser's
+  datetime-local, interpreted as Asia/Dhaka). The submit button follows
+  the mode ("📣 পোস্ট করুন" / "🕒 সময়সূচি করুন"); the picker defaults
+  to 10 minutes ahead and refuses past times client-side. The schedule
+  picker works with zero accounts connected, like the preview. The
+  "post now" flow is untouched (one shared per-platform meta builder,
+  `_social_meta_for_post`, now serves both paths, so a scheduled send
+  builds exactly the payload "post now" would have built).
+- **What a schedule stores.** Everything the post page already holds:
+  video, selected account ids, caption, per-platform fields, thumbnail
+  choice (frame / product photo / framepick + cover_ms / upload).
+  An uploaded thumbnail is copied to `.scheduled_thumbs/<id>.<ext>` at
+  schedule time (the request's temp file would be gone by send time);
+  frame/photo thumbnails are resolved again at send time, exactly like
+  "post now" (photo download failure still falls back to the first
+  frame with a note, never blocks). Account display labels are stored
+  too, so a post still names its accounts if one is removed later.
+- **Storage.** `.scheduled_posts.json` (chmod 600, gitignored, like
+  `.social_accounts.json`): id, video, account ids + labels, caption,
+  fields, thumb choice, scheduled time (UTC epoch + the Dhaka text he
+  picked), status, created/sent/claimed times, attempt count,
+  per-account results, error, note, late flag. NEVER a token — accounts
+  are referenced by id only.
+- **The scheduler.** A daemon thread started with the Flask app
+  (`_schedule_start_worker()` in `__main__`; never on import, so tests
+  stay quiet). One tick at startup, then one tick every 60 seconds.
+  Each tick: (1) recover stuck sends, (2) claim due posts, (3) send
+  them through the existing `_social_publish_one()` — no duplicated
+  upload logic.
+- **Honest limit: the app must be RUNNING at the scheduled time.**
+  The app (and the PC) has to be up when the time comes — there is no
+  external service. If it was off, the post goes out as soon as the
+  app starts again, marked "late" (দেরিতে পাঠানো) — never silently
+  dropped. This is stated in the UI (post page step 6 + scheduled
+  list) and in code. A post claimed more than 5 minutes past its time
+  is marked late.
+- **No double-send.** A post is claimed (status scheduled → "sending",
+  under one lock) BEFORE any upload starts, so the tick and a manual
+  "send now" can never both send it. A crash mid-send leaves status
+  "sending"; the next tick turns a "sending" post older than 30
+  minutes into "failed" with an explicit "check the platform first,
+  then press Retry" note — a retry is always explicit, never
+  automatic, because the provider may already have the video.
+- **Validation re-runs at send time.** Video still there, caption
+  ≤5000, per-platform limits re-checked (limits may have changed, the
+  video may have been deleted, the file may have been edited). A
+  failure records the exact provider error (a single failed account's
+  error becomes the post's own error; multi-account failures keep the
+  exact error per account in the results). If an account was removed
+  after scheduling, that account's result says so in Bengali naming
+  the account, and the post stays failed (not deleted).
+- **Scheduled list.** /admin/social/scheduled (linked from the post
+  page step 6 and the /admin/social top bar, with a count of waiting
+  posts): upcoming first (earliest time first), then sent / partial /
+  failed / cancelled, newest first. Each row shows the video, Dhaka
+  time, accounts, status badge (+ "দেরিতে পাঠানো" when late),
+  per-account results with post URLs or exact errors, and: Cancel +
+  Edit-time (scheduled only), "এখনই পাঠান" (scheduled) / "🔁 Retry"
+  (failed/partial — the Retry note warns to check the platform first
+  so a post that already went through is not doubled). Send-now runs
+  in a background thread (an upload takes minutes — the browser does
+  not wait) and reports "পাঠানো শুরু হয়েছে — রিফ্রেশ করে ফলাফল
+  দেখুন।"
+- **Statuses.** scheduled / sending / sent / partial (some accounts
+  succeeded) / failed / cancelled, plus a `late` flag. "Sending" is
+  never shown as final: it either completes or is recovered as failed.
+- **The loop-live-stream idea (NOT built).** Donal also asked whether
+  a 30-second video could be looped as a live stream on social media
+  with an on/off switch. Answer given before building: it is possible
+  in principle but it is NOT the same feature and NOT a scheduled
+  post — it needs a 24/7 RTMP live stream (ffmpeg streaming the video
+  on loop to a platform's live RTMP endpoint), which Facebook Pages
+  and YouTube support via a stream key but TikTok/Instagram do not
+  offer as a plain API, and it needs the PC + app running the whole
+  time (a loop that stops when the PC sleeps is not a live stream).
+  It was left out of this build on purpose; if he wants it, it is a
+  separate build (RTMP loop streamer + stream-key storage + start/stop
+  control), not part of scheduling.
+- **Smoke-test repair (pre-existing failure, fixed in this commit).**
+  The FRAME_CLEAN_V2 rewrite had dropped two markers the smoke test
+  pins — CANVAS_PROPORTIONAL_LAYOUT_V1 and VARIATION_END_CARD_V1 —
+  so `tests/smoke_test.py` was failing at HEAD 5bb15410. Both
+  behaviours still exist in the new renderer (all geometry is computed
+  proportionally from W/H in `_frame_layout_v2`; the CTA end card gets
+  its own bigger type + COD line), so the markers are restored there
+  as comments — no behaviour change. The smoke test now also pins
+  SOCIAL_SCHEDULE_V1 and the new admin_social_scheduled.html template.
+- **Verification (scratch copy in ~/workspace, never /tmp):**
+  `py_compile` OK; full suite **122 tests PASS** (103 existing + 19
+  new in tests/test_social_schedule.py: picker renders with zero
+  accounts; schedule stores the right UTC time for a Dhaka date+time
+  (UTC+6, no DST); past time refused; accounts + field limits enforced
+  at schedule time; post-now unchanged; tick sends only due posts;
+  future/cancelled untouched; late flag after a missed time; no
+  double-send across repeated ticks; stuck "sending" → failed, never
+  auto-retried; cancel / edit-time / send-now via the list page;
+  failed send keeps the post + exact provider error, then retry
+  succeeds; removed account fails naming it; validation re-runs at
+  send time (over-long caption, missing video); uploaded thumbnail
+  persists until send and reaches Facebook as the `thumb` part).
+  `tests/smoke_test.py` passes (syntax, functions, templates, Jinja
+  compile, markers). The scheduler worker was started in-process and
+  verified alive + idempotent (second start is a no-op). Diff against
+  GitHub HEAD 5bb15410: only additions, plus the one shared
+  per-platform meta builder replacing the inline dict in the post-now
+  path (same values, same comments, now in the helper).
+- NOT live-verified (no real accounts from the VM): donal must on his
+  PC after `git pull` + restart — schedule one test post a few minutes
+  ahead (Facebook Goince page), leave the app RUNNING, and watch it go
+  out at that time; then check the scheduled list shows it as sent
+  with the post link. Also try Cancel on a waiting post and Edit-time
+  on another. If the app is closed at the scheduled time, the post
+  must appear as "দেরিতে পাঠানো" after the next start — that is the
+  designed behaviour, not a bug.

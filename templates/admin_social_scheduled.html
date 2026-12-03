@@ -1,0 +1,81 @@
+{% extends "admin_base.html" %}
+{% block title %}সূচিকৃত পোস্ট{% endblock %}
+{% block heading %}সূচিকৃত পোস্ট{% endblock %}
+{% block subtitle %}সময় ঠিক করে রাখা ভিডিও পোস্ট — সময় হলে এই অ্যাপ নিজে পোস্ট করবে (Facebook/YouTube-এর নিজের Schedule নয়){% endblock %}
+{% block content %}
+{# SOCIAL_SCHEDULE_V1: the in-app schedule list — upcoming first, then
+   sent / partial / failed / cancelled. Cancel + Edit-time work only
+   while a post is still scheduled; Send-now / Retry runs the same
+   send path in a background thread (uploads take minutes). #}
+<style>
+.sp-sched{box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.sp-gold-btn{background:#d9a441;border-color:#a97e2c;color:#14141f;font-weight:700}
+.sp-badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.sp-badge.scheduled{color:#f0c35c;border-color:#f0c35c}
+.sp-badge.sent{color:var(--green);border-color:var(--green)}
+.sp-badge.partial{color:#efbf8c;border-color:#efbf8c}
+.sp-badge.failed{color:#ef8a8a;border-color:#ef8a8a}
+.sp-badge.cancelled{color:var(--muted)}
+.sp-badge.late{color:#ef8a8a;border-color:#ef8a8a}
+.sp-sched-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.sp-sched-actions form{margin:0}
+.sp-sched-actions input[type="datetime-local"]{width:auto;margin:0}
+@media(max-width:760px){.sp-sched-actions{flex-direction:column;align-items:stretch}}
+</style>
+{% if message %}<div class="card">{{ message }}</div>{% endif %}
+<div class="card sp-sched">
+<p class="muted">⚠️ সময়সূচি শুধু এই অ্যাপের নিজের — Facebook/YouTube-এর নিজের Schedule ব্যবহার হয় না। সময় হলে অ্যাপটি নিজে পোস্ট করবে; <b>ওই সময় অ্যাপটি চালু থাকতে হবে</b>। অ্যাপ বন্ধ থাকলে চালু করার পরেই পোস্ট যাবে — তখন "দেরিতে পাঠানো" লেখা থাকবে, পোস্ট হারাবে না।</p>
+<p><a class="btn sp-gold-btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a> <a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a></p>
+</div>
+
+<div class="card sp-sched">
+<h2>অপেক্ষায় ({{ upcoming|length }}টি)</h2>
+{% if not upcoming %}<p class="muted">এখনো কোনো সূচিকৃত পোস্ট নেই — <a href="/admin/social/post">পোস্ট পেজ</a> থেকে "সময় ঠিক করে রাখুন" বাছুন।</p>{% endif %}
+{% for p in upcoming %}
+<div style="border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--inner)">
+<p><b>{{ p.video }}</b> — <span class="sp-badge scheduled">অপেক্ষায়</span></p>
+<p class="muted">সময়: <b>{{ p.scheduled_at_text }}</b> (ঢাকা সময়) · অ্যাকাউন্ট: {{ p.account_labels_display | join(", ") }}</p>
+{% if p.caption %}<p class="muted" style="white-space:pre-wrap">{{ p.caption }}</p>{% endif %}
+<div class="sp-sched-actions">
+<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="send_now"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="sp-gold-btn">▶️ এখনই পাঠান</button></form>
+<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="edit_time"><input type="hidden" name="post_id" value="{{ p.id }}"><input type="datetime-local" name="schedule_at" value="{{ p.scheduled_at_text[:10] }}T{{ p.scheduled_at_text[11:] }}" required><button type="submit" class="secondary">সময় বদলান</button></form>
+<form method="post" action="/admin/social/scheduled" onsubmit="return confirm('এই পোস্টের সময়সূচি বাতিল করবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="danger">বাতিল করুন</button></form>
+</div>
+</div>
+{% endfor %}
+</div>
+
+<div class="card sp-sched">
+<h2>আগের পোস্টগুলো ({{ done|length }}টি)</h2>
+{% if not done %}<p class="muted">এখনো কিছু পাঠানো হয়নি।</p>{% endif %}
+{% for p in done %}
+<div style="border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--inner)">
+<p><b>{{ p.video }}</b> —
+{% if p.status == "sent" %}<span class="sp-badge sent">পাঠানো হয়েছে</span>
+{% elif p.status == "partial" %}<span class="sp-badge partial">আংশিক পাঠানো হয়েছে</span>
+{% elif p.status == "failed" %}<span class="sp-badge failed">ব্যর্থ হয়েছে</span>
+{% elif p.status == "sending" %}<span class="sp-badge scheduled">পাঠানো হচ্ছে…</span>
+{% elif p.status == "cancelled" %}<span class="sp-badge cancelled">বাতিল করা হয়েছে</span>
+{% else %}<span class="sp-badge">{{ p.status }}</span>{% endif %}
+{% if p.late %} <span class="sp-badge late">দেরিতে পাঠানো</span>{% endif %}</p>
+<p class="muted">সময় ছিল: {{ p.scheduled_at_text }} (ঢাকা সময়) · অ্যাকাউন্ট: {{ p.account_labels_display | join(", ") }}</p>
+{% if p.error %}<p style="color:#ef8a8a">{{ p.error }}</p>{% endif %}
+{% if p.note %}<p class="muted">{{ p.note }}</p>{% endif %}
+{% if p.results %}
+<table><thead><tr><th>প্ল্যাটফর্ম</th><th>অ্যাকাউন্ট</th><th>ফলাফল</th></tr></thead><tbody>
+{% for r in p.results %}
+<tr><td>{{ r.platform }}</td><td>{{ r.label }}</td>
+<td>{% if r.ok %}✅ পোস্ট হয়েছে{% if r.url %} — <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্টটি দেখুন</a>{% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}{% else %}❌ হয়নি — {{ r.error }}{% endif %}</td></tr>
+{% endfor %}
+</tbody></table>
+{% endif %}
+{% if p.status in ("failed", "partial") %}
+<div class="sp-sched-actions">
+<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="send_now"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="sp-gold-btn">🔁 Retry — আবার পাঠান</button></form>
+</div>
+<p class="muted">Retry চাপার আগে প্ল্যাটফর্মে গিয়ে দেখে নিন পোস্টটি আসলে গেছে কিনা — গিয়ে থাকলে Retry করলে দুইবার পোস্ট হয়ে যাবে।</p>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+{% endblock %}

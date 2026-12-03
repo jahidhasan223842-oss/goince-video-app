@@ -217,7 +217,19 @@
 <button type="button" class="secondary" data-resync="telegram">Caption থেকে আবার নিন</button>
 </div></details>
 
-<div class="actions"><button type="submit" class="sp-post-btn">📣 পোস্ট করুন</button>
+<h2><span class="sp-step">৬</span> কখন পোস্ট করবেন</h2>
+{# SOCIAL_SCHEDULE_V1: "এখনই" (আগের মতো) বা "সময় ঠিক করে রাখুন" —
+   সময়সূচি শুধু এই অ্যাপের নিজের; প্ল্যাটফর্মের নিজের Schedule নয়। #}
+<label class="sp-thumbsrc-row"><input type="radio" name="post_mode" value="now" id="postModeNow" {% if post_mode != "schedule" %}checked{% endif %}> এখনই পোস্ট করুন</label>
+<label class="sp-thumbsrc-row"><input type="radio" name="post_mode" value="schedule" id="postModeSchedule" {% if post_mode == "schedule" %}checked{% endif %}> সময় ঠিক করে রাখুন (Schedule)</label>
+<div id="scheduleBox" {% if post_mode != "schedule" %}hidden{% endif %} style="margin:8px 0">
+<label>তারিখ ও সময় (ঢাকা সময়)</label>
+<input type="datetime-local" name="schedule_at" id="scheduleAt" value="{{ schedule_at_raw }}">
+<p class="muted">⚠️ এটা শুধু এই অ্যাপের নিজের সময়সূচি — Facebook/YouTube-এর নিজের Schedule নয়। সময় হলে অ্যাপটি নিজে পোস্ট করবে। <b>ওই সময় অ্যাপটি চালু থাকতে হবে</b> — পিসি বন্ধ বা অ্যাপ বন্ধ থাকলে চালু করার পরেই পোস্ট যাবে ("দেরিতে পাঠানো" হিসেবে চিহ্নিত থাকবে)।</p>
+</div>
+<p class="muted">সূচিকৃত পোস্ট দেখুন, সময় বদলান বা বাতিল করুন: <a href="/admin/social/scheduled">🕒 সূচিকৃত পোস্ট</a>{% if scheduled_count %} ({{ scheduled_count }}টি অপেক্ষায়){% endif %}</p>
+
+<div class="actions"><button type="submit" class="sp-post-btn" id="postSubmitBtn">{% if post_mode == "schedule" %}🕒 সময়সূচি করুন{% else %}📣 পোস্ট করুন{% endif %}</button>
 <a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a></div>
 </div>
 <aside class="sp-side">
@@ -651,6 +663,26 @@
       if(first){first.open=true;}
     }
   })();
+  /* SOCIAL_SCHEDULE_V1: "post now" vs "schedule" — the datetime box
+     and the submit button follow the chosen mode. */
+  var postModeNow=$("#postModeNow"), postModeSchedule=$("#postModeSchedule"),
+      scheduleBox=$("#scheduleBox"), scheduleAt=$("#scheduleAt"),
+      postSubmitBtn=$("#postSubmitBtn");
+  function pad2(n){return (n<10?"0"+n:n);}
+  function localInputValue(d){
+    return d.getFullYear()+"-"+pad2(d.getMonth()+1)+"-"+pad2(d.getDate())+"T"+pad2(d.getHours())+":"+pad2(d.getMinutes());
+  }
+  function applyPostMode(){
+    var sched=postModeSchedule&&postModeSchedule.checked;
+    if(scheduleBox){scheduleBox.hidden=!sched;}
+    if(postSubmitBtn){postSubmitBtn.textContent=sched?"🕒 সময়সূচি করুন":"📣 পোস্ট করুন";}
+    if(scheduleAt&&sched&&!scheduleAt.value){
+      scheduleAt.value=localInputValue(new Date(Date.now()+10*60000));
+    }
+  }
+  [postModeNow,postModeSchedule].forEach(function(r){if(r){r.addEventListener("change",applyPostMode);}});
+  if(scheduleAt){scheduleAt.min=localInputValue(new Date(Date.now()+60000));}
+  applyPostMode();
   refreshPhotoOption();
   applyThumbSource();
   updateVideoPreview();

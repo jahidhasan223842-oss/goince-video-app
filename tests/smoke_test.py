@@ -33,7 +33,7 @@ required_templates = {
     "admin_voice.html", "admin_api_test.html", "admin_usage.html", "admin_jobs.html",
     "admin_video_settings.html", "admin_library.html", "admin_images.html", "admin_batch.html",
     "admin_backup.html", "admin_security.html", "admin_login.html", "index.html",
-    "admin_social.html", "admin_social_post.html",
+    "admin_social.html", "admin_social_post.html", "admin_social_scheduled.html",
 }
 missing_templates = sorted(name for name in required_templates if not (TEMPLATES / name).is_file())
 if missing_templates:
@@ -67,7 +67,7 @@ required_markers = [
     "SOCIAL_MEDIA_POSTING_V1", "SOCIAL_POST_FIELDS_V1",
     "FACEBOOK_TOKEN_PASTE_V1", "SOCIAL_REMOVE_SAFETY_V1",
     "SOCIAL_DESIGN_V1", "SOCIAL_FIXES_V1", "SOCIAL_FRAMEPICK_V1",
-    "SOCIAL_FB_THUMB_V1", "FRAME_CLEAN_V2",
+    "SOCIAL_FB_THUMB_V1", "FRAME_CLEAN_V2", "SOCIAL_SCHEDULE_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:

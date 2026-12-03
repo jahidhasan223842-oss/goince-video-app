@@ -12,6 +12,8 @@ __pycache__/
 !.env.example
 .api_keys.json
 .social_accounts.json
+.scheduled_posts.json
+.scheduled_thumbs/
 .api_quotas.json
 .api_usage.json
 .video_jobs.json

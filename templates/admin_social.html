@@ -38,7 +38,7 @@
 @media(max-width:760px){.sp-grid{grid-template-columns:1fr}}
 </style>
 {% if message %}<div class="card">{{ message }}{% if readd %}<br><br><a class="btn" href="#{{ readd.anchor }}">🔗 আবার যুক্ত করুন</a>{% endif %}</div>{% endif %}
-<div class="sp-topbar"><a class="btn sp-gold-btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a></div>
+<div class="sp-topbar"><a class="btn sp-gold-btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a><a class="btn" href="/admin/social/scheduled">🕒 সূচিকৃত পোস্ট{% if scheduled_count %} ({{ scheduled_count }}টি অপেক্ষায়){% endif %}</a></div>
 <p class="muted">Token ও Client Secret শুধু এই সার্ভারের <code>.social_accounts.json</code> ফাইলে থাকে (chmod 600, repo-তে যায় না)। এখানে কখনো পুরো token দেখানো হয় না — শুধু শেষ ৪ অক্ষর।</p>
 <div class="sp-grid">
 {% for p in platforms %}

@@ -2658,6 +2658,12 @@ def _frame_layout_v2(W, H, title, body_text, price_text, host, end_card=False,
     """FRAME_CLEAN_V2 geometry: photo card + gap + caption card, all inside
     the safe zone. Returns a dict the renderer draws from and tests assert on.
 
+    CANVAS_PROPORTIONAL_LAYOUT_V1 continues here: every coordinate below
+    is computed proportionally from W/H (never hardcoded pixels), so the
+    same layout works on all four sizes.
+    VARIATION_END_CARD_V1 continues here too: the CTA scene (end_card)
+    gets its own bigger type + COD line below, inside the same cards.
+
     Display rule (new): title max 2 lines (<=58 chars, unchanged), body
     caption exactly ONE line — _ad_text wraps it to a single line and cuts
     at the last whole word that fits, appending '…'. The full caption stays
@@ -7819,6 +7825,465 @@ def _social_test_account(acct, data):
     return False, "এই প্ল্যাটফর্মের Test সমর্থিত নয়।"
 
 
+# -- Scheduled posting (in-app only) -------------------------------------
+# SOCIAL_SCHEDULE_V1 (2026-12-03): a video can be scheduled for a date +
+# time (Asia/Dhaka). The schedule lives ONLY in this app — it is NOT
+# the platform's own scheduled post (Facebook/YouTube native scheduling
+# is never used). A background thread inside this same Flask process
+# wakes every 60 seconds and sends due posts through the exact same
+# _social_publish_one() code path as "post now". Honest limits:
+# - the app (and the PC) must be RUNNING at the scheduled time; if it
+#   was off, the post goes out as soon as the app starts again, marked
+#   "late" (দেরিতে পাঠানো) — never silently dropped;
+# - a post is claimed (status -> "sending") BEFORE any upload starts,
+#   so the scheduler tick and a manual "send now" can never both send
+#   it; a crash mid-send leaves status "sending", which the next tick
+#   turns into "failed" with an explicit "check the platform first"
+#   note — a retry is always explicit, never automatic;
+# - tokens are NEVER stored here: posts reference saved accounts by id
+#   only, so a removed/disconnected account fails with a clear Bengali
+#   message naming the account, and the post stays failed (not deleted).
+# Storage: .scheduled_posts.json (chmod 600, gitignored, like
+# .social_accounts.json). An uploaded thumbnail is copied to
+# .scheduled_thumbs/<id>.<ext> at schedule time (the request's temp
+# file would be gone by send time); frame/photo thumbnails are resolved
+# again at send time, exactly like "post now".
+from zoneinfo import ZoneInfo as _sched_ZoneInfo
+import datetime as _sched_dt
+
+_SCHEDULED_FILE = _ADMIN_ROOT / ".scheduled_posts.json"
+_SCHEDULED_THUMB_DIR = _ADMIN_ROOT / ".scheduled_thumbs"
+_SCHEDULED_TZ = _sched_ZoneInfo("Asia/Dhaka")
+_SCHEDULE_LATE_AFTER = 300      # >5 min past due when claimed -> late
+_SCHEDULE_STUCK_AFTER = 1800    # "sending" older than 30 min -> failed (uncertain)
+_SCHEDULE_MAX_AHEAD_DAYS = 365
+_SCHEDULE_TICK_SECONDS = 60
+_SCHEDULE_LOCK = threading.Lock()
+_SCHEDULE_WORKER_STARTED = False
+
+
+def _schedule_load():
+    data = _admin_read_json(_SCHEDULED_FILE, {})
+    if not isinstance(data, dict):
+        data = {}
+    if not isinstance(data.get("posts"), list):
+        data["posts"] = []
+    return data
+
+
+def _schedule_save(data):
+    tmp = _SCHEDULED_FILE.with_suffix(".tmp")
+    tmp.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _admin_os.chmod(tmp, 0o600)
+    tmp.replace(_SCHEDULED_FILE)
+
+
+def _schedule_update(post_id, changes):
+    """Apply changes to one stored post (under the schedule lock).
+    Returns the updated post dict, or None when not found."""
+    with _SCHEDULE_LOCK:
+        data = _schedule_load()
+        for post in data.get("posts", []):
+            if isinstance(post, dict) and str(post.get("id") or "") == str(post_id or ""):
+                post.update(changes)
+                _schedule_save(data)
+                return post
+    return None
+
+
+def _schedule_parse_dhaka(value):
+    """'YYYY-MM-DDTHH:MM' (the browser datetime-local value, the user's
+    own Dhaka time) -> (epoch_utc, error_or_None)."""
+    text = str(value or "").strip()
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})", text)
+    if not m:
+        return None, "সময় সঠিকভাবে দিন (তারিখ ও সময়)।"
+    try:
+        year, month, day, hour, minute = (int(x) for x in m.groups())
+        dt = _sched_dt.datetime(year, month, day, hour, minute, tzinfo=_SCHEDULED_TZ)
+        epoch = dt.timestamp()
+    except ValueError:
+        return None, "সময় সঠিক নয় — তারিখ ও সময় আবার দেখুন।"
+    now = time.time()
+    if epoch <= now:
+        return None, "অতীতের সময়ে সময়সূচি করা যাবে না — ভবিষ্যতের সময় দিন।"
+    if epoch > now + _SCHEDULE_MAX_AHEAD_DAYS * 86400:
+        return None, "সর্বোচ্চ %d দিন পরের সময় দেওয়া যাবে।" % _SCHEDULE_MAX_AHEAD_DAYS
+    return epoch, None
+
+
+def _schedule_dhaka_text(epoch):
+    """Epoch -> 'YYYY-MM-DD HH:MM' in Asia/Dhaka, for display."""
+    try:
+        dt = _sched_dt.datetime.fromtimestamp(float(epoch), tz=_SCHEDULED_TZ)
+        return dt.strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError, OSError, OverflowError):
+        return ""
+
+
+def _schedule_create(video, account_ids, caption, fields, thumb_source, cover_ms,
+                     product_photo_url, scheduled_at, thumb_file_path=None, post_id=None,
+                     account_labels=None):
+    """Store a new scheduled post. NEVER stores a token — account ids
+    only. The accounts' display labels are stored too, so a post still
+    names its accounts even if one is removed before send time.
+    Returns the stored post dict."""
+    post = {
+        "id": str(post_id or uuid.uuid4().hex),
+        "video": str(video or ""),
+        "account_ids": [str(a) for a in (account_ids or [])],
+        "account_labels": dict(account_labels or {}),
+        "caption": str(caption or ""),
+        "fields": dict(fields or {}),
+        "thumb_source": str(thumb_source or "frame"),
+        "cover_ms": int(cover_ms or 0),
+        "product_photo_url": str(product_photo_url or ""),
+        "thumb_file": str(thumb_file_path or ""),
+        "scheduled_at": float(scheduled_at),
+        "scheduled_at_text": _schedule_dhaka_text(scheduled_at),
+        "status": "scheduled",
+        "late": False,
+        "attempt": 0,
+        "created_at": time.time(),
+        "claimed_at": None,
+        "sent_at": None,
+        "results": [],
+        "error": "",
+        "note": "",
+    }
+    with _SCHEDULE_LOCK:
+        data = _schedule_load()
+        data["posts"].append(post)
+        _schedule_save(data)
+    return post
+
+
+def _schedule_store_upload_thumb(post_id, temp_path):
+    """Copy a validated upload thumbnail into .scheduled_thumbs so it
+    survives until send time. Returns the stored path (str) or ''."""
+    try:
+        src = Path(str(temp_path))
+        if not src.is_file():
+            return ""
+        ext = src.suffix.lower()
+        if ext not in (".jpg", ".jpeg", ".png"):
+            return ""
+        _SCHEDULED_THUMB_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(_SCHEDULED_THUMB_DIR, 0o700)
+        except OSError:
+            pass
+        dest = _SCHEDULED_THUMB_DIR / (str(post_id) + ext)
+        shutil.copyfile(src, dest)
+        os.chmod(dest, 0o600)
+        return str(dest)
+    except OSError:
+        return ""
+
+
+def _social_meta_for_post(fields, thumb_path, cover_ms, thumb_source):
+    """Per-platform field dict for _social_publish_one — the same shape
+    the post page builds for 'post now'. Used by both paths so a
+    scheduled post sends exactly what 'post now' would have sent."""
+    return {
+        "youtube": {"title": fields["yt_title"], "description": fields["yt_description"],
+                    "tags": _social_parse_tags(fields["yt_tags"]),
+                    "thumbnail_path": thumb_path},
+        "tiktok": {"title": fields["tt_title"],
+                   # SOCIAL_FRAMEPICK_V1: the picked frame's timestamp is
+                   # the TikTok cover; None for the other sources.
+                   "cover_ms": cover_ms if thumb_source == "framepick" else None},
+        "instagram": {"caption": fields["ig_caption"]},
+        "facebook": {"description": fields["fb_description"],
+                     # SOCIAL_FB_THUMB_V1: the picked thumbnail
+                     # (framepick / product photo / upload) rides to
+                     # Facebook as the `thumb` part; None means the
+                     # default first frame.
+                     "thumbnail_path": thumb_path},
+        "telegram": {"caption": fields["tg_caption"]},
+    }
+
+
+def _schedule_validate(post, product_title=""):
+    """Re-run the post page's validation on a stored post, at send
+    time. Returns an error string, or None when everything still
+    checks out. (Limits may have changed, the video may have been
+    deleted, the caption may have been edited since scheduling.)"""
+    video = str(post.get("video") or "")
+    if not video or Path(video).name != video or not video.startswith("product_ad_") \
+            or not video.endswith(".mp4"):
+        return "ভিডিও ফাইল পাওয়া যায়নি: " + video
+    if not (OUT / video).is_file():
+        return "ভিডিও ফাইল পাওয়া যায়নি: " + video
+    if not post.get("account_ids"):
+        return "কোনো অ্যাকাউন্ট নির্বাচন করা নেই।"
+    caption = str(post.get("caption") or "")
+    if len(caption) > 5000:
+        return "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।"
+    fields = post.get("fields") or {}
+    if not isinstance(fields, dict):
+        return "পোস্টের লেখা (per-platform fields) পাওয়া যায়নি।"
+    _fields, field_error = _social_fields_from_form(dict(fields), caption, product_title)
+    if field_error:
+        return field_error
+    return None
+
+
+def _schedule_resolve_thumb(post, video_path):
+    """Resolve the thumbnail exactly like 'post now' does, at send
+    time. Returns (thumb_path_or_None, note, delete_after). A failure
+    falls back to the video's first frame with a note — it never blocks
+    the send. delete_after is True only for a downloaded product photo
+    (a temp file the caller owns); the frame cache and the stored
+    upload thumbnail must NOT be deleted."""
+    source = str(post.get("thumb_source") or "frame")
+    if source == "upload":
+        stored = str(post.get("thumb_file") or "")
+        if stored and Path(stored).is_file():
+            return Path(stored), "", False
+        return _social_frame_path(video_path), \
+            "আপলোড করা থাম্বনেইল পাওয়া যায়নি — ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।", False
+    if source == "photo":
+        thumb_path, dl_err = _social_download_product_photo(str(post.get("product_photo_url") or ""))
+        if thumb_path is not None:
+            return thumb_path, "", True
+        return _social_frame_path(video_path), \
+            "প্রোডাক্টের ছবি আনা যায়নি (" + str(dl_err or "") + \
+            ") — ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।", False
+    if source == "framepick":
+        thumb_path = _social_frame_at(video_path, int(post.get("cover_ms") or 0))
+        if thumb_path is not None:
+            return thumb_path, "", False
+        return _social_frame_path(video_path), \
+            "বাছা ফ্রেম আনা যায়নি — ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।", False
+    return _social_frame_path(video_path), "", False
+
+
+def _schedule_send_post(post):
+    """Send one claimed post (status must already be 'sending').
+    Re-validates, resolves the thumbnail, publishes through
+    _social_publish_one per account, and stores the final status +
+    per-account results. Never raises: every failure is recorded on
+    the post in Bengali. Returns the updated post dict."""
+    post_id = str(post.get("id") or "")
+    try:
+        data = _social_load()
+        video_path = OUT / str(post.get("video") or "")
+        product_title = ""
+        match = next((v for v in _social_finished_videos()
+                      if v["name"] == str(post.get("video") or "")), None)
+        if match:
+            product_title = match.get("title", "")
+        error = _schedule_validate(post, product_title)
+        results = []
+        note = ""
+        if not error:
+            thumb_path, note, delete_after = _schedule_resolve_thumb(post, video_path)
+            fields = dict(post.get("fields") or {})
+            meta = _social_meta_for_post(fields, thumb_path, int(post.get("cover_ms") or 0),
+                                         str(post.get("thumb_source") or "frame"))
+            caption = str(post.get("caption") or "")
+            stored_labels = post.get("account_labels") if isinstance(post.get("account_labels"), dict) else {}
+            for account_id in list(post.get("account_ids") or []):
+                acct = _social_account(account_id)
+                if acct:
+                    label = str(acct.get("label") or account_id)
+                else:
+                    # The account was removed after scheduling — the
+                    # stored label still names it for the error.
+                    label = str(stored_labels.get(account_id) or account_id)
+                platform_key = str(acct.get("platform") or "") if acct else ""
+                platform_label = _SOCIAL_PLATFORMS.get(platform_key, {}).get("label", "")
+                if not acct:
+                    results.append({"platform": platform_label, "label": label, "ok": False,
+                                    "url": None, "note": None,
+                                    "error": "অ্যাকাউন্ট পাওয়া যায়নি (“" + label +
+                                             "”) — আবার Connect করুন।"})
+                    continue
+                ok, url, err, pub_note = _social_publish_one(
+                    acct, video_path, caption, data, meta.get(platform_key))
+                results.append({"platform": platform_label, "label": label, "ok": bool(ok),
+                                "url": url, "note": pub_note,
+                                "error": _social_clean_log(err) if err else None})
+            if delete_after and thumb_path:
+                try:
+                    Path(thumb_path).unlink()
+                except OSError:
+                    pass
+        succeeded = sum(1 for r in results if r.get("ok"))
+        if error:
+            status, final_error = "failed", error
+        elif not results:
+            status, final_error = "failed", "কোনো অ্যাকাউন্টে পাঠানো যায়নি।"
+        elif succeeded == len(results):
+            status, final_error = "sent", ""
+        elif succeeded > 0:
+            status, final_error = "partial", "%d/%dটি প্ল্যাটফর্মে পোস্ট হয়েছে।" % (succeeded, len(results))
+        elif len(results) == 1 and results[0].get("error"):
+            # One account, one failure: the post's own error IS the
+            # provider's exact error (same as the post page shows).
+            status, final_error = "failed", results[0]["error"]
+        else:
+            status, final_error = "failed", "কোনো প্ল্যাটফর্মেই পোস্ট হয়নি।"
+        changes = {"status": status, "results": results, "error": final_error,
+                   "sent_at": time.time(), "note": note}
+        updated = _schedule_update(post_id, changes)
+        return updated or {**post, **changes}
+    except Exception as exc:
+        # A crash inside the send itself (not a provider error) must
+        # never lose the post: record it as failed with the real cause.
+        changes = {"status": "failed", "results": [],
+                   "error": "পাঠাতে গিয়ে সমস্যা: " + _social_clean_log(str(exc))[:200],
+                   "sent_at": time.time()}
+        updated = _schedule_update(post_id, changes)
+        return updated or {**post, **changes}
+
+
+def _schedule_tick(now=None):
+    """One scheduler pass: recover stuck sends, claim due posts, send
+    them. Safe to call from the worker thread or a test. Returns the
+    list of posts that were sent in this pass."""
+    now = float(now if now is not None else time.time())
+    # 1. Recover sends interrupted by a crash / app stop. They are NOT
+    #    retried automatically: the provider may already have the
+    #    video, so the user must check the platform first and press
+    #    Retry explicitly.
+    with _SCHEDULE_LOCK:
+        data = _schedule_load()
+        changed = False
+        for post in data.get("posts", []):
+            if not isinstance(post, dict):
+                continue
+            if post.get("status") == "sending" and post.get("claimed_at"):
+                try:
+                    stuck_for = now - float(post["claimed_at"])
+                except (TypeError, ValueError):
+                    stuck_for = 0
+                if stuck_for > _SCHEDULE_STUCK_AFTER:
+                    post["status"] = "failed"
+                    post["error"] = ("পাঠানোর সময় অ্যাপ বন্ধ হয়ে গিয়েছিল বা আটকে গিয়েছিল — "
+                                     "প্ল্যাটফর্মে পোস্ট গেছে কিনা যাচাই করে তারপর Retry চাপুন।")
+                    post["sent_at"] = now
+                    changed = True
+        if changed:
+            _schedule_save(data)
+    # 2. Claim due posts (status flip under the lock, BEFORE any upload
+    #    starts — this is what makes double-send impossible).
+    claimed = []
+    with _SCHEDULE_LOCK:
+        data = _schedule_load()
+        changed = False
+        for post in data.get("posts", []):
+            if not isinstance(post, dict):
+                continue
+            if post.get("status") != "scheduled":
+                continue
+            try:
+                due_at = float(post.get("scheduled_at") or 0)
+            except (TypeError, ValueError):
+                continue
+            if due_at <= now:
+                post["status"] = "sending"
+                post["claimed_at"] = now
+                post["attempt"] = int(post.get("attempt") or 0) + 1
+                post["late"] = bool(now - due_at > _SCHEDULE_LATE_AFTER)
+                changed = True
+                claimed.append(dict(post))
+        if changed:
+            _schedule_save(data)
+    # 3. Send the claimed posts (outside the lock — uploads take
+    #    minutes; the claim already protects against double-send).
+    sent = []
+    for post in claimed:
+        sent.append(_schedule_send_post(post))
+    return sent
+
+
+def _schedule_cancel(post_id):
+    """Cancel a scheduled post (only while it is still scheduled).
+    Returns (ok, message)."""
+    with _SCHEDULE_LOCK:
+        data = _schedule_load()
+        for post in data.get("posts", []):
+            if isinstance(post, dict) and str(post.get("id") or "") == str(post_id or ""):
+                if post.get("status") != "scheduled":
+                    return False, "শুধু সময়সূচি করা পোস্টই বাতিল করা যায়।"
+                post["status"] = "cancelled"
+                _schedule_save(data)
+                return True, "সময়সূচি বাতিল হয়েছে।"
+    return False, "পোস্টটি পাওয়া যায়নি।"
+
+
+def _schedule_edit_time(post_id, value):
+    """Change the time of a scheduled post. Returns (ok, message)."""
+    epoch, error = _schedule_parse_dhaka(value)
+    if error:
+        return False, error
+    with _SCHEDULE_LOCK:
+        data = _schedule_load()
+        for post in data.get("posts", []):
+            if isinstance(post, dict) and str(post.get("id") or "") == str(post_id):
+                if post.get("status") != "scheduled":
+                    return False, "শুধু সময়সূচি করা পোস্টের সময় বদলানো যায়।"
+                post["scheduled_at"] = epoch
+                post["scheduled_at_text"] = _schedule_dhaka_text(epoch)
+                _schedule_save(data)
+                return True, "সময় বদলানো হয়েছে — নতুন সময়: " + \
+                    post["scheduled_at_text"] + " (ঢাকা সময়)।"
+    return False, "পোস্টটি পাওয়া যায়নি।"
+
+
+def _schedule_send_now(post_id):
+    """Claim a scheduled/failed/partial post for an immediate manual
+    send and run it in a background thread (an upload can take minutes
+    — the browser must not wait). Returns (ok, message)."""
+    with _SCHEDULE_LOCK:
+        data = _schedule_load()
+        post = next((p for p in data.get("posts", [])
+                     if isinstance(p, dict) and str(p.get("id") or "") == str(post_id or "")), None)
+        if not post:
+            return False, "পোস্টটি পাওয়া যায়নি।"
+        if post.get("status") == "sending":
+            return False, "এই পোস্টটি ইতিমধ্যে পাঠানো হচ্ছে।"
+        if post.get("status") not in ("scheduled", "failed", "partial"):
+            return False, "এই অবস্থায় পোস্টটি আর পাঠানো যাবে না।"
+        post["status"] = "sending"
+        post["claimed_at"] = time.time()
+        post["attempt"] = int(post.get("attempt") or 0) + 1
+        post["late"] = False
+        _schedule_save(data)
+        snapshot = dict(post)
+    threading.Thread(target=_schedule_send_post, args=(snapshot,), daemon=True).start()
+    return True, "পাঠানো শুরু হয়েছে — কিছুক্ষণ পর এই পেজ রিফ্রেশ করে ফলাফল দেখুন।"
+
+
+def _schedule_worker():
+    """Background loop: one tick at startup (catches posts whose time
+    passed while the app was off — they go out late, never dropped),
+    then one tick every minute."""
+    try:
+        _schedule_tick()
+    except Exception:
+        pass
+    while True:
+        time.sleep(_SCHEDULE_TICK_SECONDS)
+        try:
+            _schedule_tick()
+        except Exception:
+            # The scheduler must never die on one bad post.
+            continue
+
+
+def _schedule_start_worker():
+    """Start the scheduler thread once (called from __main__ only —
+    never on import, so tests and other imports stay quiet)."""
+    global _SCHEDULE_WORKER_STARTED
+    if _SCHEDULE_WORKER_STARTED:
+        return
+    _SCHEDULE_WORKER_STARTED = True
+    threading.Thread(target=_schedule_worker, daemon=True).start()
+
+
 # -- Routes ---------------------------------------------------------------
 # SOCIAL_DESIGN_V1: the two social pages (admin_social.html,
 # admin_social_post.html) are a professional redesign — platform cards
@@ -8028,6 +8493,8 @@ def _admin_social_page():
         "admin_social.html", csrf=_admin_csrf(), message=message,
         platforms=platforms, manual_only=_SOCIAL_MANUAL_ONLY,
         fb_paste_pages=fb_paste_pages, readd=readd,
+        scheduled_count=len([p for p in _schedule_load().get("posts", [])
+                           if isinstance(p, dict) and p.get("status") == "scheduled"]),
     )
 
 
@@ -8201,6 +8668,11 @@ def _admin_social_post_page():
     # also goes to Facebook as the `thumb` part (SOCIAL_FB_THUMB_V1).
     thumb_source = "frame"
     cover_ms = 0
+    # SOCIAL_SCHEDULE_V1: "now" / "schedule" + the picked Dhaka time;
+    # the POST branch overwrites both, the template keeps them on a
+    # failed submit so the user does not lose the chosen mode/time.
+    post_mode = "now"
+    schedule_at_raw = ""
     product_photo_url = ""
     product_photo_available = False
     selected_size = ""
@@ -8268,6 +8740,12 @@ def _admin_social_post_page():
                     if cover_ms > _max_ms:
                         cover_ms = _max_ms
             fields, field_error = _social_fields_from_form(request.form, caption, product_title)
+            # SOCIAL_SCHEDULE_V1: "now" posts immediately (as before);
+            # "schedule" stores the post for the app's own scheduler.
+            post_mode = (request.form.get("post_mode") or "now").strip()
+            if post_mode not in ("now", "schedule"):
+                post_mode = "now"
+            schedule_at_raw = request.form.get("schedule_at", "")
             if not selected_name or Path(selected_name).name != selected_name \
                     or not selected_name.startswith("product_ad_") or not selected_name.endswith(".mp4"):
                 message = "সঠিক তৈরি ভিডিও নির্বাচন করুন।"
@@ -8279,6 +8757,39 @@ def _admin_social_post_page():
                 message = "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।"
             elif field_error:
                 message = field_error
+            elif post_mode == "schedule":
+                # SOCIAL_SCHEDULE_V1: store the post for the app's own
+                # scheduler instead of posting now. The same validation
+                # above already passed (video, accounts, caption,
+                # per-platform limits). An uploaded thumbnail is
+                # validated here and copied to persistent storage —
+                # the request's temp file would be gone by send time.
+                scheduled_at, sched_error = _schedule_parse_dhaka(schedule_at_raw)
+                if sched_error:
+                    message = sched_error
+                else:
+                    thumb_path, thumb_error = None, None
+                    if thumb_source == "upload":
+                        thumb_path, thumb_error = _social_save_thumbnail(request.files.get("thumb_file"))
+                    if thumb_error:
+                        message = thumb_error
+                    else:
+                        post_id = uuid.uuid4().hex
+                        stored_thumb = ""
+                        if thumb_source == "upload" and thumb_path:
+                            stored_thumb = _schedule_store_upload_thumb(post_id, thumb_path)
+                        _labels = {}
+                        for _aid in chosen:
+                            _acct = _social_account(_aid)
+                            _labels[_aid] = str(_acct.get("label") if _acct else _aid)
+                        post = _schedule_create(
+                            selected_name, chosen, caption, fields, thumb_source,
+                            cover_ms, product_photo_url, scheduled_at,
+                            thumb_file_path=stored_thumb, post_id=post_id,
+                            account_labels=_labels)
+                        message = ("✅ সময়সূচি করা হয়েছে — " + post["scheduled_at_text"] +
+                                   " (ঢাকা সময়)-এ এই অ্যাপ নিজে পোস্ট করবে। ওই সময় অ্যাপটি "
+                                   "চালু থাকতে হবে।")
             else:
                 # SOCIAL_FIXES_V1: thumbnail by the chosen source. An
                 # invalid upload still blocks (as before); a product
@@ -8307,25 +8818,11 @@ def _admin_social_post_page():
                     data = _social_load()
                     results = []
                     video_path = OUT / selected_name
-                    meta_by_platform = {
-                        "youtube": {"title": fields["yt_title"], "description": fields["yt_description"],
-                                    "tags": _social_parse_tags(fields["yt_tags"]),
-                                    "thumbnail_path": thumb_path},
-                        "tiktok": {"title": fields["tt_title"],
-                                   # SOCIAL_FRAMEPICK_V1: the picked
-                                   # frame's timestamp is the TikTok
-                                   # cover; None for the other sources.
-                                   "cover_ms": cover_ms if thumb_source == "framepick" else None},
-                        "instagram": {"caption": fields["ig_caption"]},
-                        "facebook": {"description": fields["fb_description"],
-                                     # SOCIAL_FB_THUMB_V1: the picked
-                                     # thumbnail (framepick / product
-                                     # photo / upload) rides to Facebook
-                                     # as the `thumb` part; None means
-                                     # the default first frame.
-                                     "thumbnail_path": thumb_path},
-                        "telegram": {"caption": fields["tg_caption"]},
-                    }
+                    # SOCIAL_SCHEDULE_V1: one shared builder for the
+                    # per-platform fields, so "post now" and a
+                    # scheduled send build exactly the same payload.
+                    meta_by_platform = _social_meta_for_post(
+                        fields, thumb_path, cover_ms, thumb_source)
                     for account_id in chosen:
                         acct = _social_account(account_id)
                         label = str(acct.get("label") if acct else account_id)
@@ -8365,6 +8862,9 @@ def _admin_social_post_page():
             thumb_source=thumb_source, product_photo_url=product_photo_url,
             product_photo_available=product_photo_available,
             selected_size=selected_size, cover_ms=cover_ms,
+            post_mode=post_mode, schedule_at_raw=schedule_at_raw,
+            scheduled_count=len([p for p in _schedule_load().get("posts", [])
+                               if isinstance(p, dict) and p.get("status") == "scheduled"]),
         )
     finally:
         if thumb_path:
@@ -8391,6 +8891,57 @@ def _social_frame(video_name):
         abort(404)
     return Response(frame.read_bytes(), mimetype="image/jpeg",
                     headers={"Cache-Control": "private, max-age=3600"})
+
+
+
+@app.route("/admin/social/scheduled", methods=["GET", "POST"])
+def _admin_social_scheduled_page():
+    """SOCIAL_SCHEDULE_V1: list of scheduled / sent / failed /
+    cancelled posts, with Cancel + Edit-time + Send-now (Retry).
+    Admin only; every action is CSRF-checked."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    message = ""
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+        action = request.form.get("action", "")
+        post_id = request.form.get("post_id", "").strip()
+        if action == "cancel":
+            _ok, message = _schedule_cancel(post_id)
+        elif action == "send_now":
+            _ok, message = _schedule_send_now(post_id)
+        elif action == "edit_time":
+            _ok, message = _schedule_edit_time(post_id, request.form.get("schedule_at", ""))
+        else:
+            message = "সঠিক কাজ নির্বাচন করুন।"
+    data = _schedule_load()
+    posts = [p for p in data.get("posts", []) if isinstance(p, dict)]
+    upcoming = sorted([p for p in posts if p.get("status") == "scheduled"],
+                      key=lambda p: float(p.get("scheduled_at") or 0))
+    done = sorted([p for p in posts if p.get("status") != "scheduled"],
+                  key=lambda p: float(p.get("sent_at") or p.get("created_at") or 0),
+                  reverse=True)
+    account_labels = {a["id"]: a for a in _social_public_accounts()}
+    # Display labels: the live account's label when it still exists,
+    # else the label stored at schedule time, else the account id.
+    for post in posts:
+        stored = post.get("account_labels") if isinstance(post.get("account_labels"), dict) else {}
+        display = []
+        for aid in post.get("account_ids") or []:
+            acct = account_labels.get(aid)
+            if acct:
+                display.append(acct.get("label") or aid)
+            elif stored.get(aid):
+                display.append(stored[aid])
+            else:
+                display.append(aid)
+        post["account_labels_display"] = display
+    return render_template(
+        "admin_social_scheduled.html", csrf=_admin_csrf(), message=message,
+        upcoming=upcoming, done=done, accounts=account_labels,
+    )
 
 
 @app.route("/admin/video-settings", methods=["GET"])
@@ -9109,6 +9660,9 @@ def _admin_image_manager_use():
 
 if __name__ == "__main__":
     print("\\nAI Product Video Studio: http://127.0.0.1:8787")
+    # SOCIAL_SCHEDULE_V1: the in-app scheduler thread (posts
+    # scheduled for a time go out from here — no external service).
+    _schedule_start_worker()
     app.run(host="127.0.0.1", port=8787, debug=False)
 
 
