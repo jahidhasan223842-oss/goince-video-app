@@ -2653,29 +2653,60 @@ def _frame_safe_zone(W, H):
     return (x1, round(top_f * H), W - x1, round((1 - bottom_f) * H))
 
 
-def _frame_layout_v2(W, H, title, body_text, price_text, host, end_card=False,
-                     panel_style="panel", palette=(7, 17, 38), accent=(87, 243, 218)):
-    """FRAME_CLEAN_V2 geometry: photo card + gap + caption card, all inside
-    the safe zone. Returns a dict the renderer draws from and tests assert on.
+def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False,
+                       panel_style="panel", palette=(7, 17, 38), accent=(87, 243, 218)):
+    """FRAME_REEL_V1 geometry: the user's reference reel, measured frame by
+    frame — pure black canvas, full-width photo in the middle, bottom band
+    with white title + gold price. Replaces FRAME_CLEAN_V2's light cards.
 
-    CANVAS_PROPORTIONAL_LAYOUT_V1 continues here: every coordinate below
-    is computed proportionally from W/H (never hardcoded pixels), so the
-    same layout works on all four sizes.
-    VARIATION_END_CARD_V1 continues here too: the CTA scene (end_card)
-    gets its own bigger type + COD line below, inside the same cards.
+    Measured from the Goince food-chopper reel (1080x1920):
+      top black bar 0 -> 0.219H, photo 0.219H -> 0.78H (full width),
+      bottom band 0.78H -> 1.0H, title ~0.885H, price ~0.945H,
+      price gold #E8A20B (measured (232, 162, 11)).
+    The reel's own defect is fixed here, not copied: its title is ONE line
+    truncated mid-word ("...Electric Fo"). Here the title WRAPS to max 2
+    lines and is never cut mid-word (autofit floor 0.85, then a whole-word
+    cut with "…" only if it still cannot fit).
 
-    Display rule (new): title max 2 lines (<=58 chars, unchanged), body
-    caption exactly ONE line — _ad_text wraps it to a single line and cuts
-    at the last whole word that fits, appending '…'. The full caption stays
-    in the voiceover. Title/caption words are never rewritten.
-    Autofit floor is 0.85 (was 0.70): below that, text gets cut, not shrunk
-    to unreadable sizes.
+    The scene caption (body_text) is NOT drawn on photo scenes — the reel
+    shows only the product title + price on screen, and the caption lives
+    in the Bangla narration. On the end card the body IS drawn, as the big
+    CTA line. His words are never rewritten.
+
+    SAFE-ZONE HONESTY: the reel's look puts the title + price in the bottom
+    band, and on 9:16 that band sits inside the bottom 35% the platforms
+    cover with their own UI. Matching the reel and staying fully inside the
+    safe zone are impossible at the same time on 9:16 — this layout keeps
+    the reel's geometry and reports the conflict in 'safe_violation'
+    instead of silently moving the text. The reel he posted has exactly
+    the same property.
+
+    No gold "G" logo watermark: no such asset exists in the repo, so the
+    brand is the goince.com text line only.
+
+    Palettes: the canvas is always pure black and the price is always the
+    reel's gold — the 8 variation palettes no longer tint anything on the
+    frame (their accent is carried in the dict, undrawn). Variation still
+    differs per render through motion, transitions and zoom/pan jitter.
+    `panel_style` and `background` are accepted for compatibility but do
+    not change the look.
+
+    CANVAS_PROPORTIONAL_LAYOUT_V1 continues here: every coordinate is
+    computed proportionally from W/H, so the same layout works on all four
+    sizes. VARIATION_END_CARD_V1 continues here too: the CTA scene gets
+    its own bigger type + COD line below, in the same band.
     """
     from PIL import Image, ImageDraw
     W, H = int(W), int(H)
     _safe_text = globals().get('_ad_text')
     _sx1, _sy1, _sx2, _sy2 = _frame_safe_zone(W, H)
     _ts = min(W, H) / 720.0
+
+    REEL_BLACK = (0, 0, 0)
+    REEL_WHITE = (255, 255, 255)
+    REEL_GOLD = (232, 162, 11)      # measured from the reel's "Tk 999"
+    REEL_BRAND = (201, 162, 39)     # muted gold for the goince.com line
+    REEL_COD = (165, 165, 165)      # muted grey for the COD line
 
     def _font(size, bold=False, lang='bn'):
         try:
@@ -2690,185 +2721,183 @@ def _frame_layout_v2(W, H, title, body_text, price_text, host, end_card=False,
             from PIL import ImageFont
             return ImageFont.load_default()
 
-    # Card geometry (shared by photo scenes and the end card).
-    _radius = max(10, round(18 * min(W, H) / 720.0)) if panel_style == "card" \
-        else max(8, round(12 * min(W, H) / 720.0))
-    _pad_x = round(28 * W / 720)
-    _pad_top = round(24 * H / 1280)
-    _pad_bottom = round(20 * H / 1280)
-    _gap_tc = round(10 * H / 1280)
-    _gap_cp = round(14 * H / 1280)
-    _gap_pb = round(12 * H / 1280)
-    _gap_cards = max(10, round(0.018 * H))
-    _min_photo_h = round(0.20 * H)
-    if panel_style == "card":
-        _card_x1 = _sx1 + round(24 * W / 720)
-        _card_x2 = _sx2 - round(24 * W / 720)
-    else:
-        _card_x1, _card_x2 = _sx1, _sx2
-    _text_x = _card_x1 + _pad_x
-    _text_w = (_card_x2 - _card_x1) - 2 * _pad_x
+    # Photo zone + band, per aspect (fractions of H, measured off the reel).
+    _aspect = H / max(1, W)
+    if _aspect >= 1.7:              # 9:16 Reels / TikTok — the reel itself
+        _top_f, _photo_h_f = 0.22, 0.56
+    elif _aspect >= 1.2:            # 4:5 feed vertical
+        _top_f, _photo_h_f = 0.10, 0.60
+    elif _aspect >= 0.9:            # 1:1 square
+        _top_f, _photo_h_f = 0.06, 0.64
+    else:                           # 16:9 website
+        _top_f, _photo_h_f = 0.05, 0.60
+    _photo_y1 = round(_top_f * H)
+    _photo_y2 = round((_top_f + _photo_h_f) * H)
+    _band_y1 = _photo_y2
+    _band_h = H - _band_y1
+    _photo = (0, _photo_y1, W, _photo_y2)
+    _band = (0, _band_y1, W, H)
+
+    _text_x = round(0.06 * W)
+    _text_w = W - 2 * _text_x
 
     _title = str(title or '').strip()
     _body = str(body_text or '').strip()
-    if len(_title) > 58:
-        _title = _title[:55].rsplit(' ', 1)[0] + '…'
-    if len(_body) > 105:
-        _body = _body[:102].rsplit(' ', 1)[0] + '…'
     _price = str(price_text or '').strip()
     _host = str(host or '').strip()
 
-    # Fonts per element (same base sizes as before; only the floor changed).
-    if end_card:
-        _title_font_base = (22, True, 'bn')
-        _body_font_base = (38, True, 'bn')
-        _body_lines = 2
-        _pill_font_base = (28, True, 'bn')
-        _cod_font_base = (20, False, 'bn')
-    else:
-        _title_font_base = (30, True, 'bn')
-        _body_font_base = (28, False, 'bn')
-        _body_lines = 1
-        _pill_font_base = (26, True, 'bn')
-        _cod_font_base = None
-    _brand_font_base = (15, False, 'en')
+    # Base type sizes (at min(W, H) == 720); title ~48px at 1080 wide,
+    # price ~54px — the reel's own proportions.
+    _title_base = (32, True, 'bn')
+    _price_base = (36, True, 'bn')
+    _cta_base = (38, True, 'bn')
+    _cod_base = (20, False, 'bn')
+    _brand_base = (15, False, 'en')
+
+    _bottom_margin = round(0.045 * H)
+    _gap_tp = round(0.010 * H)      # title/CTA -> price
+    _gap_pb = round(0.008 * H)      # price -> COD / brand
+    _gap_pc = round(0.008 * H)      # price -> COD (end card)
 
     _scratch = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     _sd = ImageDraw.Draw(_scratch)
 
-    def _measure(scale, title_lines):
-        """Measure the text block at a scale; returns (total_h, parts)."""
-        t_size = max(12, round(_title_font_base[0] * _ts * scale))
-        b_size = max(11, round(_body_font_base[0] * _ts * scale))
-        tf = _font(t_size, _title_font_base[1], _title_font_base[2])
-        bf = _font(b_size, _body_font_base[1], _body_font_base[2])
-        y = 0
-        th = 0
-        if _title and callable(_safe_text):
-            y = _safe_text(_sd, _title, _text_x, y, tf, (26, 26, 46),
-                           _text_w, max_lines=title_lines, gap=6, align="center")
-            th = y
-        bh = 0
-        if _body and callable(_safe_text):
-            y2 = _safe_text(_sd, _body, _text_x, y + _gap_tc, bf, (26, 26, 46),
-                            _text_w, max_lines=_body_lines, gap=8, align="center")
-            bh = y2 - (y + _gap_tc)
-            y = y2
-        pf = _font(max(12, round(_pill_font_base[0] * _ts * scale)),
-                   _pill_font_base[1], _pill_font_base[2])
-        _pill_h = (pf.size + 2 * max(6, round(10 * H / 1280))) if _price else 0
-        _cod_h = 0
-        if _cod_font_base:
-            cf = _font(max(11, round(_cod_font_base[0] * _ts * scale)),
-                       _cod_font_base[1], _cod_font_base[2])
-            _cod_h = cf.size + 4
-        _brand_h = 0
-        if _host:
-            brf = _font(max(10, round(_brand_font_base[0] * _ts * scale)),
-                        _brand_font_base[1], _brand_font_base[2])
-            _brand_h = brf.size + 4
-        total = (_pad_top + th
-                 + (_gap_tc if _body else 0) + bh
-                 + (_gap_cp if _price else 0) + _pill_h
-                 + (_gap_pb if (_price and (_cod_h or _brand_h)) else 0) + _cod_h
-                 + (_gap_pb if (_cod_h and _brand_h) else 0) + _brand_h
-                 + _pad_bottom)
+    def _text_h(text, font, max_lines, gap):
+        """Height of the wrapped text block (trailing gap excluded)."""
+        if not text or not callable(_safe_text):
+            return 0
+        end = _safe_text(_sd, text, _text_x, 0, font, REEL_WHITE,
+                         _text_w, max_lines=max_lines, gap=gap)
+        return max(0, end - gap)
+
+    def _measure(scale, title_lines, cta_lines):
+        """Band stack height at a scale; returns (total, parts)."""
+        tf = _font(max(12, round(_title_base[0] * _ts * scale)),
+                   _title_base[1], _title_base[2])
+        pf = _font(max(12, round(_price_base[0] * _ts * scale)),
+                   _price_base[1], _price_base[2])
+        cf = _font(max(11, round(_cta_base[0] * _ts * scale)),
+                   _cta_base[1], _cta_base[2])
+        kf = _font(max(11, round(_cod_base[0] * _ts * scale)),
+                   _cod_base[1], _cod_base[2])
+        bf = _font(max(10, round(_brand_base[0] * _ts * scale)),
+                   _brand_base[1], _brand_base[2])
+        try:
+            _ba, _bd = bf.getmetrics()
+            _brand_h = _ba + _bd
+        except Exception:
+            _brand_h = bf.size + 4
+        _title_h = _text_h(_title, tf, title_lines, 6) if not end_card else 0
+        _cta_h = _text_h(_body, cf, cta_lines, 8) if end_card else 0
+        _price_h = _text_h(_price, pf, 1, 0)
+        _cod_h = _text_h("ক্যাশ অন ডেলিভারি", kf, 1, 0) if end_card else 0
+        if end_card:
+            total = (_bottom_margin + _brand_h + _gap_pb + _cod_h + _gap_pc
+                     + _price_h + _gap_tp + _cta_h)
+        else:
+            total = (_bottom_margin + _brand_h + _gap_pb + _price_h
+                     + _gap_tp + _title_h)
         return total, {
-            'title_h': th, 'body_h': bh, 'pill_h': _pill_h,
+            'title_h': _title_h, 'cta_h': _cta_h, 'price_h': _price_h,
             'cod_h': _cod_h, 'brand_h': _brand_h,
-            'title_font': tf, 'body_font': bf, 'pill_font': pf,
+            'title_font': tf, 'price_font': pf, 'cta_font': cf,
+            'cod_font': kf, 'brand_font': bf,
         }
 
-    # CAPTION_AUTOFIT_V1 (floor raised 0.70 -> 0.85): shrink only until the
-    # card + a usable photo both fit inside the safe zone; below the floor
-    # the text is cut (max_lines), never shrunk unreadably small.
-    _safe_h = _sy2 - _sy1
+    # CAPTION_AUTOFIT_V1 (floor 0.85, kept from V2): shrink only until the
+    # band stack fits its band; below the floor the text is cut at a whole
+    # word (max_lines), never shrunk unreadably small, never cut mid-word.
     _scale = 1.0
-    _title_lines = 2 if not end_card else 1
-    _total, _parts = _measure(_scale, _title_lines)
-    while (_total + _gap_cards + _min_photo_h > _safe_h and _scale > 0.85):
+    _title_lines = 2
+    _cta_lines = 2
+    _total, _parts = _measure(_scale, _title_lines, _cta_lines)
+    while (_total > _band_h and _scale > 0.85):
         _scale = max(0.85, _scale * 0.88)
-        _total, _parts = _measure(_scale, _title_lines)
-    if _total + _gap_cards + _min_photo_h > _safe_h:
-        # Still too tall: title drops to one line rather than shrinking more.
-        _title_lines = 1
-        _total, _parts = _measure(_scale, _title_lines)
+        _total, _parts = _measure(_scale, _title_lines, _cta_lines)
+    if _total > _band_h:
+        # Still too tall: drop to one line rather than shrinking more.
+        if end_card:
+            _cta_lines = 1
+        else:
+            _title_lines = 1
+        _total, _parts = _measure(_scale, _title_lines, _cta_lines)
 
-    _card_y2 = _sy2
-    _card_y1 = _card_y2 - _total
-    _photo_y1 = _sy1
-    _photo_y2 = _card_y1 - _gap_cards
-    _photo_x1, _photo_x2 = _sx1, _sx2
+    # Bottom-anchored stack (the reel's text sits low in its band).
+    _brand_y = H - _bottom_margin  # anchor='mb': text bottom sits here
+    _brand_h = _parts['brand_h']
+    if end_card:
+        _cod_y = _brand_y - _brand_h - _gap_pb - _parts['cod_h']
+        _price_y = _cod_y - _gap_pc - _parts['price_h']
+        _cta_y = _price_y - _gap_tp - _parts['cta_h']
+        _title_y = None
+    else:
+        _price_y = _brand_y - _brand_h - _gap_pb - _parts['price_h']
+        _title_y = _price_y - _gap_tp - _parts['title_h']
+        _cta_y = None
+        _cod_y = None
 
-    # Y positions of each element inside the card.
-    y = _card_y1 + _pad_top
-    _title_y = y
-    y += _parts['title_h']
-    _body_y = y + (_gap_tc if _body else 0)
-    y = _body_y + _parts['body_h']
-    _pill_y = y + (_gap_cp if _price else 0)
-    _pill_rect = None
-    if _price:
-        try:
-            _tw = _sd.textlength(_price, font=_parts['pill_font'])
-        except Exception:
-            _tw = len(_price) * 15
-        _pw = int(_tw + 2 * max(10, round(18 * W / 720)))
-        _ph = _parts['pill_h']
-        _pill_rect = ((W - _pw) // 2, _pill_y,
-                      (W + _pw) // 2, _pill_y + _ph)
-    y = _pill_y + _parts['pill_h']
-    _cod_y = None
-    if _parts['cod_h']:
-        _cod_y = y + (_gap_pb if _price else 0)
-        y = _cod_y + _parts['cod_h']
-    _brand_y = None
-    if _host:
-        _brand_y = _card_y2 - _pad_bottom  # bottom-anchored, anchor='mb'
-    _tint = tuple(int(255 * 0.92 + c * 0.08) for c in palette)
-    _card_fill = (248, 250, 252)
+    # Honest safe-zone report: which band elements sit below the safe
+    # bottom (sy2). On 9:16 this is the whole band — the reel's look and
+    # full safe-zone compliance cannot both hold there.
+    def _bottom_of(y, h):
+        return None if y is None else y + h
+    _violations = []
+    _ends = [('title', _bottom_of(_title_y, _parts['title_h'])),
+             ('cta', _bottom_of(_cta_y, _parts['cta_h'])),
+             ('price', _bottom_of(_price_y, _parts['price_h'])),
+             ('cod', _bottom_of(_cod_y, _parts['cod_h'])),
+             ('brand', _bottom_of(_brand_y - _brand_h, _brand_h))]
+    for _name, _end in _ends:
+        if _end is not None and _end > _sy2:
+            _violations.append(_name)
+
     _contrast = {
-        'title': _contrast_ratio((26, 26, 46), _card_fill),
-        'body': _contrast_ratio((55, 55, 75), _card_fill),
-        'brand': _contrast_ratio((74, 85, 104), _card_fill),
-        'pill': _contrast_ratio((20, 26, 42), (255, 193, 84)),
-        'cta': _contrast_ratio((26, 26, 46), _card_fill),
-        'cod': _contrast_ratio((74, 85, 104), _card_fill),
+        'title': _contrast_ratio(REEL_WHITE, REEL_BLACK),
+        'price': _contrast_ratio(REEL_GOLD, REEL_BLACK),
+        'brand': _contrast_ratio(REEL_BRAND, REEL_BLACK),
+        'cta': _contrast_ratio(REEL_WHITE, REEL_BLACK),
+        'cod': _contrast_ratio(REEL_COD, REEL_BLACK),
+        'body': _contrast_ratio(REEL_WHITE, REEL_BLACK),
     }
     return {
         'safe': (_sx1, _sy1, _sx2, _sy2),
-        'photo': (_photo_x1, _photo_y1, _photo_x2, _photo_y2),
-        'photo_inner_pad': max(_radius, round(16 * W / 720)),
-        'card': (_card_x1, _card_y1, _card_x2, _card_y2),
-        'radius': _radius,
-        'gap_cards': _gap_cards,
+        'safe_violation': _violations,
+        'photo': _photo,
+        'band': _band,
         'text_x': _text_x, 'text_w': _text_w,
         'title': _title, 'title_y': _title_y, 'title_lines': _title_lines,
         'title_h': _parts['title_h'],
         'title_font': _parts['title_font'],
-        'body': _body, 'body_y': _body_y, 'body_lines': _body_lines,
-        'body_h': _parts['body_h'],
-        'body_font': _parts['body_font'],
-        'pill': _pill_rect, 'pill_font': _parts['pill_font'],
-        'price': _price, 'cod_y': _cod_y, 'brand_y': _brand_y,
-        'host': _host, 'tint': _tint, 'accent': tuple(accent),
-        'scale': _scale, 'card_h': _total, 'contrast': _contrast,
+        'body': _body, 'body_y': _cta_y, 'body_lines': _cta_lines,
+        'body_h': _parts['cta_h'],
+        'body_font': _parts['cta_font'],
+        'body_drawn': bool(end_card),
+        'price': _price, 'price_y': _price_y, 'price_h': _parts['price_h'],
+        'price_font': _parts['price_font'], 'price_color': REEL_GOLD,
+        'cod_y': _cod_y, 'cod_h': _parts['cod_h'],
+        'cod_font': _parts['cod_font'],
+        'brand_y': _brand_y, 'brand_h': _brand_h,
+        'brand_font': _parts['brand_font'],
+        'host': _host,
+        'canvas': REEL_BLACK, 'tint': REEL_BLACK,
+        'accent': tuple(accent),
+        'scale': _scale, 'band_h': _band_h, 'stack_h': _total,
+        'contrast': _contrast,
         'end_card': bool(end_card),
     }
 
 
 def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280), palette_offset=0, panel_style="panel", background=None, end_card=False):
-    # FRAME_CLEAN_V2: professional separated composition — clean light canvas,
-    # bounded photo card + visible gap + solid caption card, all text inside
-    # the platform safe zone. Replaces the old blurred-backdrop + bottom
-    # panel layout in one pass, so the frame never needs fixing again.
+    # FRAME_REEL_V1: the user's reference reel, measured frame by frame —
+    # pure black canvas, full-width photo in the middle, bottom band with
+    # white title + gold price. Replaces FRAME_CLEAN_V2's light cards.
     # Superseded markers kept for smoke_test (their behaviour is replaced):
-    # LIGHT_CAPTION_PANEL_V1, FRAME_FILL_LIGHT_BG_V1, CAPTION_AUTOFIT_V1,
-    # PRO_FRAME_PRICE_BADGE_V1, PRICE_BADGE_ANCHOR_V1, END_CARD_COD_V1.
-    from PIL import Image, ImageDraw, ImageOps, ImageFilter
+    # FRAME_CLEAN_V2, LIGHT_CAPTION_PANEL_V1, FRAME_FILL_LIGHT_BG_V1,
+    # CAPTION_AUTOFIT_V1, PRO_FRAME_PRICE_BADGE_V1, PRICE_BADGE_ANCHOR_V1,
+    # END_CARD_COD_V1.
+    from PIL import Image, ImageDraw, ImageOps
     from pathlib import Path as _Path
     from os import PathLike as _PathLike
-    import re as _re
 
     # PRODUCT_IMAGE_PATH_NORMALIZATION_V1: PIL image or file path accepted.
     if isinstance(product_img, (str, _PathLike)):
@@ -2878,19 +2907,17 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         product_img = ImageOps.exif_transpose(product_img).copy()
 
     W, H = int(canvas[0]), int(canvas[1])
-    # VARIATION_V1: palette picked by scene + per-render offset.
+    # VARIATION_V1: palette picked by scene + per-render offset. In the
+    # reel layout the palette no longer tints anything: the canvas is
+    # always pure black and the price is always the reel's gold.
     _palette_name, top, bottom, accent = VARIATION_PALETTES[
         (idx + int(palette_offset or 0)) % len(VARIATION_PALETTES)
     ]
-    # FRAME_CLEAN_V2: the canvas is a clean flat tint — the palette mixed
-    # 92% toward white. The old dark gradient and the blurred photo
-    # backdrop are gone: they bled into the caption zone and merged text
-    # with video into one dark blob (donal: "background ta tule daaw").
-    # `background` ("blur"/"gradient"/"black", incl. AD_BACKGROUND) is kept
-    # for compatibility but no longer changes the look — every mode renders
-    # the same clean canvas.
+    # FRAME_REEL_V1: `background` ("blur"/"gradient"/"black", incl.
+    # AD_BACKGROUND) and `panel_style` are kept for compatibility but no
+    # longer change the look — every mode renders the same black canvas.
     _bg_mode = (background or (os.getenv("AD_BACKGROUND") or "blur")).strip().lower()
-    _use_blur = False  # FRAME_CLEAN_V2: never blur the photo behind text.
+    _use_blur = False  # FRAME_REEL_V1: never blur the photo behind text.
 
     label, caption = scenes[idx]
     _title = str(p.get('title') or '').strip()
@@ -2899,12 +2926,12 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         _host = urlparse(str(p.get('url') or '')).hostname or ''
     except Exception:
         _host = ''
-    _lay = _frame_layout_v2(
+    _lay = _frame_layout_reel(
         W, H, _title, caption, _price_text, _host,
         end_card=end_card, panel_style=panel_style,
         palette=top, accent=accent,
     )
-    base = Image.new('RGB', (W, H), _lay['tint'])
+    base = Image.new('RGB', (W, H), (0, 0, 0))
     overlay = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay)
 
@@ -2921,33 +2948,23 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             from PIL import ImageFont
             return ImageFont.load_default()
 
-    def _shadow_layer(box, radius, dy, alpha=26, blur=None):
-        _sh = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-        _sd = ImageDraw.Draw(_sh)
-        _sd.rounded_rectangle(
-            (box[0], box[1] + dy, box[2], box[3] + dy),
-            radius=radius, fill=(15, 23, 42, alpha),
-        )
-        return _sh.filter(ImageFilter.GaussianBlur(
-            blur if blur is not None else max(4, round(10 * min(W, H) / 720.0))))
-
     _safe_text = globals().get('_ad_text')
     _px1, _py1, _px2, _py2 = _lay['photo']
-    _cx1, _cy1, _cx2, _cy2 = _lay['card']
-    _radius = _lay['radius']
-    _border_w = max(1, round(2 * min(W, H) / 720.0))
-    _border = (223, 228, 234)
 
-    # --- photo card (BASE layer: it zooms with the Ken Burns motion) -------
+    # --- photo (BASE layer: it zooms with the Ken Burns motion) -----------
+    # FRAME_REEL_V1: no card, no shadow, no border, no inner pad — the
+    # photo is contain-fit straight into the full-width photo zone on the
+    # black canvas, exactly like the reel. Transparent pixels composite
+    # onto black, not white.
     _photo_rect = None
     try:
         if product_img is not None:
             _photo = ImageOps.exif_transpose(product_img)
             if _photo.mode in ('RGBA', 'LA', 'P'):
                 _rgba = _photo.convert('RGBA')
-                _white = Image.new('RGB', _rgba.size, (255, 255, 255))
-                _white.paste(_rgba, mask=_rgba.split()[-1])
-                _photo = _white
+                _black = Image.new('RGB', _rgba.size, (0, 0, 0))
+                _black.paste(_rgba, mask=_rgba.split()[-1])
+                _photo = _black
             else:
                 _photo = _photo.convert('RGB')
             # PRODUCT_IMAGE_TRIM_V1: remove excess near-white margins.
@@ -2961,31 +2978,16 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
                 _trimmed = _photo.crop(_bbox)
                 if _trimmed.width > 20 and _trimmed.height > 20:
                     _photo = _trimmed
-            # Photo card: soft shadow + white rounded card on the base.
-            _card_layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-            _card_layer.alpha_composite(
-                _shadow_layer((_px1, _py1, _px2, _py2), _radius,
-                              max(4, round(6 * H / 1280))))
-            _cd = ImageDraw.Draw(_card_layer)
-            _cd.rounded_rectangle((_px1, _py1, _px2, _py2), radius=_radius,
-                                  fill=(255, 255, 255, 255))
-            # PRODUCT_FILL_AREA_V1: contain-fit inside the card, inset by at
-            # least the corner radius so the photo never pokes past it.
-            _pad = _lay['photo_inner_pad']
-            _inner = (_px1 + _pad, _py1 + _pad, _px2 - _pad, _py2 - _pad)
+            # Contain-fit into the full-width photo zone, centred.
             _fg = ImageOps.contain(
-                _photo, (max(1, _inner[2] - _inner[0]),
-                         max(1, _inner[3] - _inner[1])),
+                _photo, (max(1, _px2 - _px1), max(1, _py2 - _py1)),
                 method=Image.Resampling.LANCZOS)
-            _fx = _inner[0] + (_inner[2] - _inner[0] - _fg.width) // 2
-            _fy = _inner[1] + (_inner[3] - _inner[1] - _fg.height) // 2
+            _fx = _px1 + (_px2 - _px1 - _fg.width) // 2
+            _fy = _py1 + (_py2 - _py1 - _fg.height) // 2
             if _fg.mode == "RGBA":
-                _card_layer.paste(_fg, (_fx, _fy), _fg)
+                base.paste(_fg, (_fx, _fy), _fg)
             else:
-                _card_layer.paste(_fg.convert("RGB"), (_fx, _fy))
-            _cd.rounded_rectangle((_px1, _py1, _px2, _py2), radius=_radius,
-                                  outline=_border + (255,), width=_border_w)
-            base = Image.alpha_composite(base.convert('RGBA'), _card_layer).convert('RGB')
+                base.paste(_fg.convert("RGB"), (_fx, _fy))
             _photo_rect = (_fx, _fy, _fg.width, _fg.height)
     except Exception as photo_exc:
         print(f"[PRODUCT-PHOTO-RENDER-ERROR] scene={idx}: "
@@ -2994,21 +2996,13 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             if product_img is None:
                 raise RuntimeError("এই scene-এর জন্য কোনো product image পাওয়া যায়নি।")
             _fallback_photo = ImageOps.exif_transpose(product_img).convert("RGB")
-            _pad = _lay['photo_inner_pad']
-            _inner = (_px1 + _pad, _py1 + _pad, _px2 - _pad, _py2 - _pad)
             _fallback_photo = ImageOps.contain(
                 _fallback_photo,
-                (max(1, _inner[2] - _inner[0]), max(1, _inner[3] - _inner[1])),
+                (max(1, _px2 - _px1), max(1, _py2 - _py1)),
                 method=Image.Resampling.LANCZOS)
-            _fx = _inner[0] + (_inner[2] - _inner[0] - _fallback_photo.width) // 2
-            _fy = _inner[1] + (_inner[3] - _inner[1] - _fallback_photo.height) // 2
-            _card_layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-            _cd = ImageDraw.Draw(_card_layer)
-            _cd.rounded_rectangle((_px1, _py1, _px2, _py2), radius=_radius,
-                                  fill=(255, 255, 255, 255),
-                                  outline=_border + (255,), width=_border_w)
-            _card_layer.paste(_fallback_photo, (_fx, _fy))
-            base = Image.alpha_composite(base.convert('RGBA'), _card_layer).convert('RGB')
+            _fx = _px1 + (_px2 - _px1 - _fallback_photo.width) // 2
+            _fy = _py1 + (_py2 - _py1 - _fallback_photo.height) // 2
+            base.paste(_fallback_photo, (_fx, _fy))
             _photo_rect = (_fx, _fy, _fallback_photo.width, _fallback_photo.height)
             print(f"[PRODUCT-PHOTO-FALLBACK-OK] scene={idx}", flush=True)
         except Exception as fallback_exc:
@@ -3017,60 +3011,45 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
                 f"{type(fallback_exc).__name__}: {fallback_exc}"
             ) from fallback_exc
 
-    # --- caption card (OVERLAY layer: text stays still while the photo zooms)
-    overlay.alpha_composite(
-        _shadow_layer((_cx1, _cy1, _cx2, _cy2), _radius,
-                      max(4, round(6 * H / 1280))))
-    od.rounded_rectangle((_cx1, _cy1, _cx2, _cy2), radius=_radius,
-                         fill=(248, 250, 252, 255),
-                         outline=_border + (255,), width=_border_w)
-    # Small centred accent bar straddling the card's top edge.
-    _bar_w = round(120 * W / 720)
-    _bar_h = max(3, round(4 * H / 1280))
-    od.rounded_rectangle(
-        ((W - _bar_w) // 2, _cy1 - _bar_h // 2,
-         (W + _bar_w) // 2, _cy1 + _bar_h // 2),
-        radius=max(1, _bar_h // 2), fill=tuple(accent) + (255,))
-
-    # --- text: title -> body -> price pill -> COD/brand (all in the card) --
-    _caption_y = _lay['title_y']
+    # --- text (OVERLAY layer: text stays still while the photo zooms) -----
+    # FRAME_REEL_V1: bottom band, bottom-anchored like the reel — title in
+    # white, price in gold, brand in muted gold. No card, no pill, no
+    # accent bar. On the end card the body is the big CTA line, then the
+    # price, the COD line and the brand.
+    _caption_y = None
     if callable(_safe_text):
-        if _lay['title']:
+        if not end_card and _lay['title']:
             _caption_y = _safe_text(
                 od, _lay['title'], _lay['text_x'], _lay['title_y'],
-                _lay['title_font'], (26, 26, 46), _lay['text_w'],
+                _lay['title_font'], (255, 255, 255), _lay['text_w'],
                 max_lines=_lay['title_lines'], gap=6, align="center")
-        if _lay['body']:
-            _body_fill = (26, 26, 46) if end_card else (55, 55, 75)
+        if end_card and _lay['body']:
             _caption_y = _safe_text(
                 od, _lay['body'], _lay['text_x'], _lay['body_y'],
-                _lay['body_font'], _body_fill, _lay['text_w'],
+                _lay['body_font'], (255, 255, 255), _lay['text_w'],
                 max_lines=_lay['body_lines'], gap=8, align="center")
-    # PRO_FRAME_PRICE_BADGE_V1: the real price now lives INSIDE the caption
-    # card as a centred gold pill — never floating over the product photo
-    # (PRICE_BADGE_ANCHOR_V1's photo anchor covered graphic text).
-    if _lay['pill'] and _lay['price']:
-        _pill_x1, _pill_y1, _pill_x2, _pill_y2 = _lay['pill']
-        od.rounded_rectangle(
-            (_pill_x1, _pill_y1, _pill_x2, _pill_y2),
-            radius=(_pill_y2 - _pill_y1) // 2, fill=(255, 193, 84, 255))
-        od.text(((_pill_x1 + _pill_x2) // 2, (_pill_y1 + _pill_y2) // 2),
-                _lay['price'], font=_lay['pill_font'],
-                fill=(20, 26, 42, 255), anchor='mm')
-    # END_CARD_COD_V1: Cash on Delivery line on the end card, dark grey on
-    # the light card (was light grey on the dark gradient).
+    # FRAME_REEL_V1: the price is plain gold text in the band — the reel's
+    # "Tk 999", never a pill, never floating over the product photo.
+    if _lay['price']:
+        _safe_text(
+            od, _lay['price'], _lay['text_x'], _lay['price_y'],
+            _lay['price_font'], _lay['price_color'], _lay['text_w'],
+            max_lines=1, gap=0, align="center")
+    # END_CARD_COD_V1: Cash on Delivery line on the end card, muted grey
+    # on black (was dark grey on the light card).
     if end_card and _lay['cod_y'] is not None and callable(_safe_text):
         _cod_font = font(max(11, round(20 * min(W, H) / 720.0 * _lay['scale'])),
                          False, 'bn')
         _safe_text(od, "ক্যাশ অন ডেলিভারি", _lay['text_x'], _lay['cod_y'],
-                   _cod_font, (74, 85, 104), _lay['text_w'],
+                   _cod_font, (165, 165, 165), _lay['text_w'],
                    max_lines=1, gap=4, align="center")
-    # PRO_FRAME_BRAND_V1: shop address, bottom-anchored inside the card.
+    # PRO_FRAME_BRAND_V1: shop address, bottom-anchored in the band, muted
+    # gold. No gold "G" logo watermark: no such asset exists in the repo.
     if _lay['host'] and _lay['brand_y'] is not None:
         _brand_font = font(max(10, round(15 * min(W, H) / 720.0 * _lay['scale'])),
                            False, 'en')
         od.text((W // 2, _lay['brand_y']), _lay['host'],
-                font=_brand_font, fill=(74, 85, 104, 255), anchor='mb')
+                font=_brand_font, fill=(201, 162, 39, 255), anchor='mb')
 
     filepath = _Path(filepath)
     base_path = filepath.with_name(filepath.stem + '_base.png')
@@ -3084,7 +3063,6 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     # Keep a flattened still for compatibility/inspection and fallback rendering.
     flat = Image.alpha_composite(base.convert('RGBA'), overlay)
     flat.save(filepath, format='PNG')
-
 
 def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280), palette_offset=0, panel_style="panel", background=None, end_card=False):
     # PREMIUM_PRODUCT_COMMERCIAL_V1: last definition wins in Python.

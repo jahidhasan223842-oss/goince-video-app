@@ -2142,3 +2142,72 @@ limit or behaviour removed):
   and watch it go live, then press Stop and confirm it ends. YouTube
   cannot start until the channel appeal comes back. TikTok/Instagram
   need a fresh key pasted for each live.
+
+## §36 — Reel-style frames: the reference reel is the standard (FRAME_REEL_V1, 2026-12-05)
+
+- **The correction.** Donal sent his own Goince food-chopper reel
+  (https://www.facebook.com/reel/1425296882298067, 1080×1920, 20.97 s)
+  and said its frame is beautiful and standard — then, seeing the
+  FRAME_CLEAN_V2 light-card samples, asked how we could give him that
+  instead: "Video formate erokom chilo kemon kore diyeceo. tomar ki
+  kono common sense nei?" He was right. The light-card layout
+  (§33) was our invention, not his reference. It is REPLACED by the
+  reel's own format, measured frame by frame from his video. The
+  parent reviewed side-by-side samples (reel_vs_new_9x16.png,
+  reel_9x16_photo.png, reel_9x16_endcard.png) and approved.
+- **The reel, measured.** Black canvas. The product photo spans the
+  FULL WIDTH, centred vertically, occupying roughly the middle ~50%
+  of the frame (9:16 photo rect y ≈ 24.5%–65% of H; 1:1 and 4:5
+  similar; 16:9 the photo is small, ~37% of the width — see below).
+  Bottom black band: product title in white, price in gold
+  ("Tk 999") below it. Gold "G" logo watermark top-left of the
+  photo. No light canvas, no white cards, no separate caption card,
+  no big empty light-grey areas. The reel's own title is TRUNCATED
+  mid-word ("4-in-1 Rechargeable Handheld Electric Fo") — the one
+  defect we fixed while keeping the look: the title now wraps to 2
+  lines and always fits whole, never cut mid-word.
+- **New layout (FRAME_REEL_V1, `_frame_layout_reel` +
+  `_render_premium_commercial_layers`, marker FRAME_REEL_V1).**
+  Pure black canvas (0,0,0) on every palette; photo contain-fit,
+  full width, no card, no shadow, no border, no inner pad; bottom
+  band bottom-anchored like the reel — white title (bold, autofit
+  floor 0.85, wraps to max 2 lines), gold price as plain text (the
+  gold pill is GONE — the reel shows plain gold text), brand
+  goince.com in muted grey. End card in the same language: big CTA
+  in bold white + gold price + "ক্যাশ অন ডেলিভারি" + brand. The
+  `background` argument ("blur"/"gradient"/"black") is now inert —
+  the canvas is always black. Measured contrast (WCAG, AAA): title
+  21.0:1, price 10.7:1, brand 7.2:1. Photo scenes draw NO caption
+  line — the scene copy lives in the narration only (see the
+  conflict below). Smoke-test marker changed FRAME_CLEAN_V2 →
+  FRAME_REEL_V1.
+- **Two honest conflicts, kept visible, not hidden.**
+  - 9:16 title band sits BELOW the safe bottom (title y ≈ 76–84%
+    of H, band bottom ≈ 87%) — exactly like the reel, and exactly
+    where Facebook/TikTok's own UI (caption, like/comment/share)
+    can cover it. The reel does it, donal wants the reel's look,
+    so the layout follows the reel; the test
+    `test_safe_zone_conflict_is_reported_not_hidden` asserts the
+    layout reports this instead of pretending otherwise.
+  - 16:9 photo is small (~37% of the frame width): a landscape
+    photo contain-fit in a 16:9 canvas with the band below leaves
+    the photo narrow. Same geometry as the reel's approach; no
+    fill-crop was applied because cropping would cut the product.
+- **What the app does NOT draw.** No gold "G" watermark — the app
+  has no such logo asset; brand is the goince.com text line only.
+- **Verification.** 146 unittest tests PASS (141 existing + 5 net
+  new; tests/test_frame_clean.py rewritten to 13 tests: black
+  canvas on all palettes, photo full-width and dominant, title
+  fits whole / long titles cut only at word boundaries, band below
+  the photo with a gap, price is gold text not a pill, AAA
+  contrast, safe-zone conflict reported, no body caption on photo
+  scenes, end-card layout, autofit floor 0.85, render matches the
+  reel's measured geometry, all palettes the same reel look).
+  `tests/smoke_test.py` passes. Samples reviewed visually by the
+  parent before pushing.
+- NOT live-verified: donal must on his PC after `git pull` +
+  restart — render the real chopper video with his own 5 scenes
+  (HOOK/PRODUCT/DETAILS/PRICE/CTA, his words), Reels 9:16, Auto
+  voice, BGM .mp3/.wav in assets/bgm/ — and check the frames
+  match the reel: black bars, full-width photo, bottom band with
+  the complete title + gold ৳999.

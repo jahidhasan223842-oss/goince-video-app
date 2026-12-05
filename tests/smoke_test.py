@@ -68,7 +68,7 @@ required_markers = [
     "SOCIAL_MEDIA_POSTING_V1", "SOCIAL_POST_FIELDS_V1",
     "FACEBOOK_TOKEN_PASTE_V1", "SOCIAL_REMOVE_SAFETY_V1",
     "SOCIAL_DESIGN_V1", "SOCIAL_FIXES_V1", "SOCIAL_FRAMEPICK_V1",
-    "SOCIAL_FB_THUMB_V1", "FRAME_CLEAN_V2", "SOCIAL_SCHEDULE_V1", "LOOP_LIVE_V1",
+    "SOCIAL_FB_THUMB_V1", "FRAME_REEL_V1", "SOCIAL_SCHEDULE_V1", "LOOP_LIVE_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:
