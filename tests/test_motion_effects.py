@@ -440,5 +440,238 @@ class MotionEffectsTests(unittest.TestCase):
                                f"change the photo (mean diff {on_change:.2f})")
 
 
+# -- 7. BGM_OFF_FIX_V1 + BGM_FORMATS_V1 ------------------------------------
+# The user reported his BGM/music was not added to the video. Two silent
+# failures were found in the code:
+# (a) Variation Off returned bgm=None even when tracks existed, so an Off
+#     render had no music at all — while the UI only promised "my own
+#     motion settings apply".
+# (b) _collect_bgm_tracks() only accepted .mp3/.wav, so a YouTube-downloaded
+#     song (.m4a) was skipped with no warning.
+# These tests prove BGM no longer depends on the variation mode and that
+# .m4a/.ogg tracks are collected and actually mixed into the render.
+class VariationBgmTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app as app_module
+        cls.app = app_module
+
+    @staticmethod
+    def _silent_wav(path, seconds=4.0):
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(22050)
+            w.writeframes(b"\x00\x00" * int(22050 * seconds))
+
+    class _FakeVoiceSession:
+        provider = "edge"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def speak(self, text, path):
+            VariationBgmTests._silent_wav(path, seconds=4.0)
+
+    def test_off_mode_keeps_bgm(self):
+        plan = self.app._resolve_variation(
+            {"mode": "off", "seed": 7},
+            bgm_tracks=["/x/first.mp3", "/x/second.mp3"])
+        self.assertEqual(plan["mode"], "off")
+        self.assertEqual(plan["bgm"], "/x/first.mp3",
+                         "Off must still pick the first BGM track")
+        self.assertFalse(plan["bgm_varied"])
+        # Off still means only motion is the user's own.
+        self.assertIsNone(plan["motions"])
+
+    def test_off_mode_no_tracks_bgm_none(self):
+        plan = self.app._resolve_variation({"mode": "off", "seed": 7})
+        self.assertIsNone(plan["bgm"])
+        plan2 = self.app._resolve_variation(
+            {"mode": "off", "seed": 7}, bgm_tracks=[])
+        self.assertIsNone(plan2["bgm"])
+
+    def test_off_mode_never_varies_bgm(self):
+        # Even with "vary BGM" requested and several tracks, Off picks the
+        # first track and never varies it.
+        tracks = [f"/x/t{i}.mp3" for i in range(5)]
+        plan = self.app._resolve_variation(
+            {"mode": "off", "seed": 7, "vary_bgm": True}, bgm_tracks=tracks)
+        self.assertEqual(plan["bgm"], tracks[0])
+        self.assertFalse(plan["bgm_varied"])
+        self.assertFalse(plan["vary_bgm"])
+
+    def test_bgm_toggle_off_kills_bgm_both_modes(self):
+        tracks = ["/x/a.mp3", "/x/b.mp3"]
+        for mode in ("off", "auto"):
+            plan = self.app._resolve_variation(
+                {"mode": mode, "seed": 7, "bgm_enabled": False},
+                bgm_tracks=tracks)
+            self.assertIsNone(plan["bgm"],
+                              f"{mode} + toggle off must have no BGM")
+            self.assertFalse(plan["bgm_enabled"])
+            self.assertIsNone(plan["bgm_name"])
+
+    def test_bgm_toggle_on_off_mode_still_picks(self):
+        plan = self.app._resolve_variation(
+            {"mode": "off", "seed": 7, "bgm_enabled": True},
+            bgm_tracks=["/x/a.mp3"])
+        self.assertEqual(plan["bgm"], "/x/a.mp3")
+        self.assertEqual(plan["bgm_name"], "a.mp3")
+        self.assertTrue(plan["bgm_enabled"])
+
+    def test_bgm_enabled_defaults_on(self):
+        # Missing key (old API clients) keeps the music.
+        parsed = self.app._parse_variation_request({"mode": "auto", "seed": 5})
+        self.assertTrue(parsed["bgm_enabled"])
+        parsed_null = self.app._parse_variation_request(
+            {"mode": "auto", "bgm_enabled": None})
+        self.assertTrue(parsed_null["bgm_enabled"])
+        plan = self.app._resolve_variation(
+            {"mode": "off", "seed": 5}, bgm_tracks=["/x/a.mp3"])
+        self.assertEqual(plan["bgm"], "/x/a.mp3")
+        # Explicit off survives parsing too.
+        parsed_off = self.app._parse_variation_request(
+            {"mode": "auto", "bgm_enabled": False})
+        self.assertFalse(parsed_off["bgm_enabled"])
+
+    def test_auto_mode_bgm_unchanged(self):
+        tracks = ["/x/a.mp3", "/x/b.mp3", "/x/c.mp3"]
+        plan = self.app._resolve_variation(
+            {"mode": "auto", "seed": 42}, bgm_tracks=tracks)
+        self.assertEqual(plan["bgm"], tracks[0])
+        self.assertFalse(plan["bgm_varied"])
+        varied = self.app._resolve_variation(
+            {"mode": "auto", "seed": 42, "vary_bgm": True},
+            bgm_tracks=tracks)
+        self.assertIn(varied["bgm"], tracks)
+        self.assertTrue(varied["bgm_varied"])
+
+    def test_collect_bgm_tracks_accepts_m4a_ogg(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            assets = tmp / "assets"
+            bgm_dir = assets / "bgm"
+            bgm_dir.mkdir(parents=True)
+            # A real .m4a (AAC) + .ogg (Vorbis) + the old formats + junk.
+            for name in ("song.m4a", "tune.ogg", "track.mp3", "clip.wav",
+                         "notes.txt"):
+                target = bgm_dir / name
+                if name.endswith(".m4a"):
+                    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                           "-i", "sine=frequency=440:duration=2",
+                           "-c:a", "aac", "-b:a", "128k", str(target)]
+                elif name.endswith(".ogg"):
+                    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                           "-i", "sine=frequency=440:duration=2",
+                           "-c:a", "libvorbis", str(target)]
+                elif name.endswith((".mp3", ".wav")):
+                    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                           "-i", "sine=frequency=440:duration=2",
+                           "-t", "2", str(target)]
+                else:
+                    target.write_text("not audio")
+                    continue
+                result = subprocess.run(cmd, capture_output=True, text=True,
+                                        timeout=60)
+                self.assertEqual(result.returncode, 0,
+                                 f"making {name} failed: {result.stderr}")
+            (assets / "background.m4a").write_bytes(b"")  # legacy name, empty
+            fake_app = tmp / "app.py"
+            fake_app.write_text("# fake app.py for _collect_bgm_tracks test")
+            with mock.patch.object(self.app, "__file__", str(fake_app)):
+                tracks = self.app._collect_bgm_tracks()
+            names = [Path(t).name for t in tracks]
+            self.assertIn("song.m4a", names, ".m4a must be collected")
+            self.assertIn("tune.ogg", names, ".ogg must be collected")
+            self.assertIn("track.mp3", names)
+            self.assertIn("clip.wav", names)
+            self.assertIn("background.m4a", names,
+                          "legacy background.m4a must be collected")
+            self.assertNotIn("notes.txt", names)
+
+    def _mean_volume(self, mp4):
+        # No "-v error": volumedetect reports at info level, and -v error
+        # would silence exactly the lines we need to parse.
+        cmd = ["ffmpeg", "-i", str(mp4), "-vn",
+               "-af", "volumedetect", "-f", "null", "-"]
+        result = subprocess.run(cmd, capture_output=True, text=True,
+                                timeout=120)
+        self.assertEqual(result.returncode, 0,
+                         f"volumedetect failed: {result.stderr}")
+        match = re.search(r"mean_volume:\s*(-?inf|[-\d.]+) dB",
+                          result.stderr)
+        self.assertIsNotNone(match, f"no mean_volume in: {result.stderr}")
+        raw = match.group(1)
+        return float("-inf") if raw == "-inf" else float(raw)
+
+    def test_off_mode_m4a_bgm_is_mixed_into_render(self):
+        """End to end: Variation Off + a .m4a BGM must produce a video
+        whose audio is the music bed, not digital silence. A second render
+        with NO BGM is the control: the music bed must sit far above it
+        (a bare absolute threshold would pass on loudnorm noise alone)."""
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not installed")
+        from PIL import Image, ImageDraw
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            image = tmp / "pattern.png"
+            img = Image.new("RGB", (480, 270), (20, 20, 30))
+            ImageDraw.Draw(img).rectangle([0, 0, 480, 270], fill=(40, 90, 230))
+            img.save(image)
+            scenes = [("HOOK", "হুক কথা"), ("CTA", "অর্ডার করুন")]
+            product = {"title": "Test Product", "price": "৳850",
+                       "url": "https://example.com/p", "images": []}
+            env = {"VIDEO_ASPECT_RATIO": "1:1", "VIDEO_RESOLUTION": "540",
+                   "VIDEO_FPS": "24"}
+            fake_app = tmp / "app.py"
+            fake_app.write_text("# fake app.py for BGM render test")
+            # The frame renderer loads bundled fonts via __file__ too, so
+            # link the real fonts dir into the fake tree; only the BGM dir
+            # is fake.
+            assets = tmp / "assets"
+            assets.mkdir(parents=True, exist_ok=True)
+            (assets / "fonts").symlink_to(
+                Path(self.app.__file__).resolve().parent / "assets" / "fonts",
+                target_is_directory=True)
+            levels = {}
+            for label, with_bgm in (("bgm", True), ("control", False)):
+                if with_bgm:
+                    bgm_dir = assets / "bgm"
+                    bgm_dir.mkdir(parents=True, exist_ok=True)
+                    song = bgm_dir / "song.m4a"
+                    result = subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                         "-i", "sine=frequency=440:duration=8",
+                         "-c:a", "aac", "-b:a", "128k", str(song)],
+                        capture_output=True, text=True, timeout=60)
+                    self.assertEqual(result.returncode, 0,
+                                     f"making test .m4a failed: {result.stderr}")
+                out_dir = tmp / f"out_{label}"
+                out_dir.mkdir()
+                with mock.patch.dict(os.environ, env), \
+                        mock.patch.object(self.app, "OUT", out_dir), \
+                        mock.patch.object(self.app, "__file__", str(fake_app)), \
+                        mock.patch.object(self.app, "_download_ad_product_images",
+                                          return_value=[str(image)]), \
+                        mock.patch.object(self.app, "_VoiceSession",
+                                          self._FakeVoiceSession):
+                    mp4 = out_dir / self.app.make_video(
+                        product, scenes, voice_provider="auto",
+                        motion_scenes=[{"preset": "static"}] * 4,
+                        variation={"mode": "off", "seed": 7})
+                self.assertTrue(Path(mp4).is_file(), f"{label} render must exist")
+                levels[label] = self._mean_volume(mp4)
+                if with_bgm:
+                    (assets / "bgm" / "song.m4a").unlink()
+            self.assertGreater(
+                levels["bgm"], levels["control"] + 20,
+                "Off + .m4a BGM: the music bed must sit far above the "
+                f"no-BGM floor (bgm {levels['bgm']} dB vs control "
+                f"{levels['control']} dB)")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

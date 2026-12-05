@@ -3912,14 +3912,19 @@ def _collect_bgm_tracks():
     repo — nothing copyrighted is ever mixed in by default."""
     assets_dir = Path(__file__).resolve().parent / "assets"
     tracks = []
-    for name in ("background.mp3", "background.wav", "music.mp3", "music.wav"):
+    # BGM_FORMATS_V1: .m4a (YouTube downloads) and .ogg are accepted too —
+    # ffmpeg decodes both natively and the mix chain resamples to 44.1k
+    # stereo, so they work as-is. Before this, an .m4a was silently skipped.
+    for name in ("background.mp3", "background.wav", "background.m4a",
+                 "background.ogg", "music.mp3", "music.wav", "music.m4a",
+                 "music.ogg"):
         p = assets_dir / name
         if p.is_file():
             tracks.append(str(p))
     bgm_dir = assets_dir / "bgm"
     if bgm_dir.is_dir():
         for p in sorted(bgm_dir.iterdir()):
-            if p.is_file() and p.suffix.lower() in (".mp3", ".wav") and str(p) not in tracks:
+            if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg") and str(p) not in tracks:
                 tracks.append(str(p))
     return tracks
 
@@ -3945,7 +3950,21 @@ def _resolve_variation(variation=None, bgm_tracks=None):
     seed = max(1, min(999999999, int(seed)))
     vary_voice = bool(req.get("vary_voice"))
     vary_bgm = bool(req.get("vary_bgm"))
+    # BGM_TOGGLE_V1: explicit music on/off. Missing key (old API clients)
+    # means ON — only an explicit off turns the music off.
+    _bgm_enabled = req.get("bgm_enabled", True)
+    if _bgm_enabled is None:
+        _bgm_enabled = True
+    elif isinstance(_bgm_enabled, str):
+        _bgm_enabled = _bgm_enabled.strip().lower() in ("1", "on", "true", "yes")
+    else:
+        _bgm_enabled = bool(_bgm_enabled)
     if mode == "off":
+        # BGM_OFF_FIX_V1: Off means "my own motion settings only" — it must
+        # NOT drop the music. The track is still picked (first track, never
+        # varied), so BGM no longer depends on the variation mode.
+        _off_tracks = list(bgm_tracks or [])
+        _off_bgm = _off_tracks[0] if (_bgm_enabled and _off_tracks) else None
         return {
             "mode": "off", "seed": seed,
             "motions": None, "palette": 0,
@@ -3954,7 +3973,9 @@ def _resolve_variation(variation=None, bgm_tracks=None):
             "transition": "dip", "caption_anim": "slide",
             "zoom_jitter": 1.0, "pan_jitter": [0.0, 0.0, 0.0, 0.0],
             "edge_voice": None, "gemini_voice": None,
-            "bgm": None, "bgm_varied": False,
+            "bgm": _off_bgm, "bgm_varied": False,
+            "bgm_name": Path(_off_bgm).name if _off_bgm else None,
+            "bgm_enabled": _bgm_enabled,
             "vary_voice": False, "vary_bgm": False,
         }
     rng = random.Random(seed)
@@ -3975,6 +3996,7 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         "edge_voice": rng.choice(["female", "male"]) if vary_voice else None,
         "gemini_voice": rng.choice(VARIATION_GEMINI_VOICES) if vary_voice else None,
         "bgm": None, "bgm_varied": False,
+        "bgm_name": None, "bgm_enabled": _bgm_enabled,
         "vary_voice": vary_voice, "vary_bgm": vary_bgm,
     }
     if req.get("transition") in VARIATION_TRANSITIONS:
@@ -3992,12 +4014,13 @@ def _resolve_variation(variation=None, bgm_tracks=None):
     ):
         plan["motions"] = list(req["motions"])
     tracks = list(bgm_tracks or [])
-    if tracks:
+    if tracks and _bgm_enabled:
         if vary_bgm and len(tracks) > 1:
             plan["bgm"] = tracks[rng.randrange(len(tracks))]
             plan["bgm_varied"] = True
         else:
             plan["bgm"] = tracks[0]
+        plan["bgm_name"] = Path(plan["bgm"]).name
     return plan
 
 
@@ -4016,10 +4039,19 @@ def _parse_variation_request(raw):
         seed = None
     if seed is not None:
         seed = max(1, min(999999999, seed))
+    # BGM_TOGGLE_V1: missing key means ON (old API clients keep music).
+    _bgm_raw = raw.get("bgm_enabled", None)
+    if _bgm_raw is None:
+        bgm_enabled = True
+    elif isinstance(_bgm_raw, str):
+        bgm_enabled = _bgm_raw.strip().lower() in ("1", "on", "true", "yes")
+    else:
+        bgm_enabled = bool(_bgm_raw)
     return {
         "mode": mode, "seed": seed,
         "vary_voice": bool(raw.get("vary_voice")),
         "vary_bgm": bool(raw.get("vary_bgm")),
+        "bgm_enabled": bgm_enabled,
     }
 
 
@@ -4890,6 +4922,7 @@ def admin_generate():
                     "seed": request.form.get("variation_seed"),
                     "vary_voice": request.form.get("vary_voice") == "on",
                     "vary_bgm": request.form.get("vary_bgm") == "on",
+                    "bgm_enabled": request.form.get("bgm_enabled") == "on",
                 })
                 video = make_video(
                     product, scenes,
@@ -5518,7 +5551,10 @@ if not _secret_value:
 app.secret_key = _admin_os.environ.get("APP_SECRET") or _secret_value
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
+# BGM_ADMIN_V1: raised from 2 MB so a music file up to the 50 MB BGM cap
+# can reach the /admin/bgm route (Flask 413s before the view otherwise).
+# Every other upload keeps its own smaller cap (thumbnail 2 MB, etc.).
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
 
 def _admin_csrf():
     token = session.get("_admin_csrf")
@@ -9958,6 +9994,7 @@ def _admin_batch_page():
             "seed": request.form.get("variation_seed"),
             "vary_voice": request.form.get("vary_voice") == "on",
             "vary_bgm": request.form.get("vary_bgm") == "on",
+            "bgm_enabled": request.form.get("bgm_enabled") == "on",
         })
         # BATCH_VISUAL_REMOVED_V1: the batch visual-prompt / scene-visual
         # inputs were removed from the form — under default settings they
@@ -10246,6 +10283,143 @@ def _admin_library_bulk_delete():
 
     session["_admin_flash_message"] = f"{deleted}টি ফাইল Delete হয়েছে।" + (f" {failed}টি করা যায়নি।" if failed else "")
     return redirect(url_for("_admin_library_page"))
+
+
+# BGM_ADMIN_V1: manage background music from the admin panel — upload /
+# list / delete tracks in assets/bgm/, the same folder
+# _collect_bgm_tracks() reads. No new config files, no secrets. The global
+# admin wall (before_request) already gates this page to a logged-in admin.
+_BGM_ALLOWED_EXTS = {".mp3", ".wav", ".m4a", ".ogg"}
+_BGM_MAX_BYTES = 50 * 1024 * 1024
+_BGM_LEGACY_NAMES = ("background.mp3", "background.wav", "background.m4a",
+                     "background.ogg", "music.mp3", "music.wav", "music.m4a",
+                     "music.ogg")
+
+
+def _bgm_dir():
+    return Path(__file__).resolve().parent / "assets" / "bgm"
+
+
+def _bgm_duration(path):
+    """mm:ss via ffprobe, or '' when it cannot be read (never blocks)."""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=15)
+        seconds = float((result.stdout or "").strip())
+        if seconds <= 0:
+            return ""
+        return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
+    except Exception:
+        return ""
+
+
+def _bgm_size_text(size):
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):.1f} MB"
+    return f"{max(1, size // 1024)} KB"
+
+
+def _bgm_rows():
+    """Tracks in assets/bgm/ first (deletable), then legacy root files
+    (read-only). Each row: name / size text / duration / legacy flag."""
+    rows = []
+    bgm_dir = _bgm_dir()
+    if bgm_dir.is_dir():
+        for p in sorted(bgm_dir.iterdir()):
+            if p.is_file() and p.suffix.lower() in _BGM_ALLOWED_EXTS:
+                rows.append({"name": p.name, "size": _bgm_size_text(p.stat().st_size),
+                             "duration": _bgm_duration(p), "legacy": False})
+    assets_dir = Path(__file__).resolve().parent / "assets"
+    for name in _BGM_LEGACY_NAMES:
+        p = assets_dir / name
+        if p.is_file():
+            rows.append({"name": name, "size": _bgm_size_text(p.stat().st_size),
+                         "duration": _bgm_duration(p), "legacy": True})
+    return rows
+
+
+def _bgm_save_upload(upload):
+    """Validate + save an uploaded track. Returns (saved_name, error)."""
+    if not upload or not upload.filename:
+        return None, "গানের ফাইল বাছুন।"
+    from werkzeug.utils import secure_filename
+    name = secure_filename(str(upload.filename or ""))
+    ext = Path(name).suffix.lower()
+    if not name or ext not in _BGM_ALLOWED_EXTS:
+        return None, "শুধু MP3, WAV, M4A বা OGG গান দেওয়া যাবে।"
+    raw = upload.read(_BGM_MAX_BYTES + 1)
+    if len(raw) > _BGM_MAX_BYTES:
+        return None, "ফাইল ৫০ MB-এর বেশি হতে পারবে না (ছোট গান দিন)।"
+    bgm_dir = _bgm_dir()
+    bgm_dir.mkdir(parents=True, exist_ok=True)
+    target = bgm_dir / name
+    if target.exists():
+        stem, suffix = target.stem, target.suffix
+        n = 2
+        while (bgm_dir / f"{stem}-{n}{suffix}").exists():
+            n += 1
+        target = bgm_dir / f"{stem}-{n}{suffix}"
+    try:
+        target.write_bytes(raw)
+        os.chmod(target, 0o644)
+    except OSError:
+        return None, "গান সংরক্ষণ করা যায়নি।"
+    return target.name, None
+
+
+def _bgm_delete_track(name):
+    """Delete one assets/bgm/ track. Returns (True, '') or (False, error).
+    Only a plain file name directly inside assets/bgm/ with an audio
+    extension — never anything else."""
+    if not name or name != Path(name).name:
+        return False, "সঠিক গানের নাম দিন।"
+    if Path(name).suffix.lower() not in _BGM_ALLOWED_EXTS:
+        return False, "শুধু গানের ফাইল মোছা যাবে।"
+    bgm_dir = _bgm_dir()
+    try:
+        target = (bgm_dir / name).resolve()
+        base = bgm_dir.resolve()
+    except OSError:
+        return False, "গানটি পাওয়া যায়নি।"
+    if target.parent != base or not target.is_file():
+        return False, "গানটি পাওয়া যায়নি।"
+    try:
+        target.unlink()
+    except OSError:
+        return False, "গানটি মোছা যায়নি।"
+    return True, ""
+
+
+@app.route("/admin/bgm", methods=["GET", "POST"])
+def _admin_bgm_page():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+        action = str(request.form.get("action") or "")
+        if action == "upload":
+            saved, error = _bgm_save_upload(request.files.get("bgm_file"))
+            session["_admin_flash_message"] = (
+                f"“{saved}” যোগ হয়েছে।" if saved
+                else (error or "গান যোগ করা যায়নি।"))
+        elif action == "delete":
+            name = str(request.form.get("name") or "")
+            ok, error = _bgm_delete_track(name)
+            session["_admin_flash_message"] = (
+                f"“{name}” মুছে ফেলা হয়েছে।" if ok
+                else (error or "মুছে ফেলা যায়নি।"))
+        else:
+            session["_admin_flash_message"] = "অজানা কাজ।"
+        return redirect(url_for("_admin_bgm_page"))
+    return render_template(
+        "admin_bgm.html", csrf=_admin_csrf(),
+        message=session.pop("_admin_flash_message", ""),
+        tracks=_bgm_rows(),
+    )
 
 
 @app.route("/admin/images", methods=["GET"])

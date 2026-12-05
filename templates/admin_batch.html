@@ -178,6 +178,7 @@
   </div>
   <label style="font-weight:400"><input type="checkbox" id="vary-voice" name="vary_voice" style="width:auto"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
   <label style="font-weight:400"><input type="checkbox" id="vary-bgm" name="vary_bgm" style="width:auto"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
+  <label style="font-weight:400"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" checked style="width:auto"> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
   <p class="gen-note">পরামর্শ: একই ভিডিও ফাইল বারবার আপলোড করবেন না, আর একই প্রোডাক্ট পরপর পোস্ট করবেন না — স্ক্রিপ্টের কথাও একটু বদলে নিন। ভিন্নতা ঝুঁকি কমায়, তবে কোনো প্ল্যাটফর্মের সিদ্ধান্তের নিশ্চয়তা দেয় না।</p>
 </div>
 
@@ -186,7 +187,7 @@
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p>
 </form></div>
 
-<div class="card"><h2>Recent jobs</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Progress</th><th>URL</th><th>Providers</th><th>Error</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span></td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.script_provider }} / {{ j.voice_provider }}{% if j.variation and j.variation.seed %}<br><small>ভিন্নতা: seed {{ j.variation.seed }}{% if j.variation.palette_name %} • {{ j.variation.palette_name }}{% endif %}</small>{% endif %}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">কোনো job নেই।</p>{% endif %}</div>
+<div class="card"><h2>Recent jobs</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Progress</th><th>URL</th><th>Providers</th><th>Error</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span></td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.script_provider }} / {{ j.voice_provider }}{% if j.variation and j.variation.seed %}<br><small>ভিন্নতা: seed {{ j.variation.seed }}{% if j.variation.palette_name %} • {{ j.variation.palette_name }}{% endif %}{% if j.variation.bgm_name %} • BGM: {{ j.variation.bgm_name }}{% elif j.variation.bgm_enabled is defined and not j.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">কোনো job নেই।</p>{% endif %}</div>
 
 <script>
 document.addEventListener("DOMContentLoaded", function(){

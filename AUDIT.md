@@ -2211,3 +2211,99 @@ limit or behaviour removed):
   voice, BGM .mp3/.wav in assets/bgm/ — and check the frames
   match the reel: black bars, full-width photo, bottom band with
   the complete title + gold ৳999.
+
+## §37 — BGM actually reaches the video: two silent failures + on/off toggle + admin BGM page (2026-12-06, user report)
+
+- **The report.** Donal added music (a copyrighted song he downloaded) and
+  it was not in the video at all: "bgm ba je copy right music add korecilam
+  ta to video ta add hocce na." He asked us to check the code ("code to
+  tumi dekhte paro") — and the code proved him right twice. Both were
+  silent failures: no warning anywhere, the render just came out without
+  music. He then added two requirements to the same work: an explicit
+  BGM on/off switch, and adding music from the admin panel without the
+  terminal. All four items shipped in this one change.
+- **Gap 1 — Variation "Off" silently killed the BGM**
+  (`_resolve_variation()`, app.py ~3927). The off-mode plan hardcoded
+  `"bgm": None` even when `_collect_bgm_tracks()` had found tracks, and
+  the render path mixes BGM only when `_variation_plan.get("bgm")` is
+  set — so an Off render had no music at all. The UI label for Off
+  ("নিজের Motion সেটিংসই ব্যবহার হবে") promises only motion settings
+  apply, so the label was a lie. FIX (BGM_OFF_FIX_V1): the off-mode
+  plan now picks `tracks[0]` when tracks exist (`vary_bgm` stays False
+  in off mode, so the pick is never random). BGM no longer depends on
+  the variation mode; the Off label is now truthful.
+- **Gap 2 — .m4a (and .ogg) BGM silently ignored**
+  (`_collect_bgm_tracks()`, app.py ~3909). Only `.mp3`/`.wav` were
+  accepted. A YouTube-downloaded song is usually .m4a, so it was
+  skipped with no warning. FIX (BGM_FORMATS_V1): `.m4a` and `.ogg`
+  are accepted too — ffmpeg decodes both natively and the mix chain
+  resamples to 44.1k stereo, so they work as-is. The legacy single
+  files (`background.m4a/.ogg`, `music.m4a/.ogg`) are accepted as well.
+  This matches the audio upload set (`_LIBRARY_ALLOWED_EXTENSIONS`,
+  `.mp3/.wav/.m4a/.ogg`) that already allowed them. `assets/MUSIC_README.txt`
+  now lists all four formats.
+- **Requirement 1 — BGM on/off toggle (BGM_TOGGLE_V1).** An explicit
+  "BGM / মিউজিক চালু রাখুন" checkbox, default ON, on the generate page
+  (templates/index.html, next to the ভিন্নতা controls) and the batch
+  page (templates/admin_batch.html). Backend: `bgm_enabled` flows
+  through `_parse_variation_request()` → `_resolve_variation()` →
+  the render path. OFF → `plan["bgm"] = None` (no music mixed even
+  when tracks exist); ON → the track is picked exactly as Gap 1
+  fixed. All three paths carry the flag: the JSON API path
+  (`window.collectVariation()` in index.html — a missing checkbox
+  element on an old cached page still means ON), the plain-form path
+  (`request.form`), and the batch path. Missing key in an old API
+  client means ON, so nothing changes for anyone who never touches
+  it. The job page shows the BGM state: track name when music was
+  mixed ("BGM: song.m4a"), "BGM বন্ধ" when the switch was off
+  (index.html result line + async JS text, admin_batch.html recent
+  jobs, admin_jobs.html). The plan also carries `bgm_name` for this.
+- **Requirement 2 — Admin BGM page (`/admin/bgm`, BGM_ADMIN_V1).**
+  Linked from the admin sidebar ("🎵 BGM / মিউজিক", next to Voice
+  Settings) and gated by the same global admin wall as every other
+  /admin page. Upload: multipart form, server-side extension check
+  allowing ONLY .mp3/.wav/.m4a/.ogg (anything else rejected with a
+  plain-Bangla error), filename sanitised with `secure_filename`,
+  saved into the SAME `assets/bgm/` folder `_collect_bgm_tracks()`
+  reads; same-name uploads get a `-2` suffix instead of overwriting.
+  Size cap 50 MB with a Bangla error — the global
+  `MAX_CONTENT_LENGTH` was raised 2 MB → 64 MB so a 50 MB file
+  reaches the route at all (Flask 413s before the view otherwise);
+  every other upload keeps its own smaller cap (thumbnail 2 MB).
+  List: every `assets/bgm/` track (name, size, duration via ffprobe,
+  "—" when unreadable) + legacy root files (`background.*` /
+  `music.*`) shown read-only. Delete: per-track POST with a
+  confirmation naming the file (same pattern as the social-account
+  Remove safety); the delete helper only accepts a plain file name
+  directly inside `assets/bgm/` with an audio extension, so path
+  traversal cannot touch anything else. The page states the rules in
+  Bangla: first track (alphabetical) is the default, "BGM-ও বদলাক"
+  randomises when several tracks exist, the generate-page switch
+  controls whether any music is mixed. No new secrets, no new config
+  files.
+- **Verification.** 164 unittest tests PASS (146 existing + 18 new:
+  9 in `VariationBgmTests` — off-mode keeps BGM, off-mode with no
+  tracks still None, off never varies BGM, auto-mode unchanged,
+  .m4a/.ogg collection, toggle off kills BGM in both modes, toggle
+  on + off-mode still picks, toggle defaults on — and 9 in the new
+  `tests/test_bgm_admin.py` — login wall + sidebar link, upload
+  accepts .mp3/.m4a and the saved tracks are exactly what the render
+  path reads, upload rejects .exe and over-cap files, upload without
+  a file errors, legacy files listed read-only, delete removes only
+  the named track, delete refuses traversal/wrong extension, delete
+  form names the file, CSRF required). Diagnostic render (scratch
+  copy, silent stand-in voice, real .m4a BGM, Variation Off):
+  **mean −48.2 dB / max −41.6 dB** — the music bed, vs the no-BGM
+  control at **mean −91.0 dB / max −91.0 dB** (near digital silence);
+  the suite render test now renders both and asserts the bed sits
+  ≥20 dB above the control, because a bare absolute threshold would
+  pass on loudnorm noise alone. (An earlier diagnostic run shared
+  one temp tree for both renders, so the control was contaminated
+  and both measured −48.2 dB — re-run with separate trees before
+  trusting the numbers above.)
+- NOT live-verified: donal must on his PC after `git pull` +
+  restart — upload a song at Admin → 🎵 BGM / মিউজিক (or drop an
+  .mp3/.m4a into `assets/bgm/`), leave the "BGM / মিউজিক" switch ON
+  on the generate page, render the real chopper video, and confirm
+  the music is in it; untick the switch once and confirm a render
+  has no music.

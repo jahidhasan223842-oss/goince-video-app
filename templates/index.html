@@ -255,16 +255,21 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     </div>
     <label style="display:block;margin-top:12px;font-weight:400"><input type="checkbox" id="vary-voice" name="vary_voice" style="width:auto"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
     <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="vary-bgm" name="vary_bgm" style="width:auto"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
+    <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" checked style="width:auto"> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
     <p class="muted" style="margin:12px 0 0">পরামর্শ: একই ভিডিও ফাইল বারবার আপলোড করবেন না, আর একই প্রোডাক্ট পরপর পোস্ট করবেন না — স্ক্রিপ্টের কথাও একটু বদলে নিন। ভিন্নতা ঝুঁকি কমায়, তবে কোনো প্ল্যাটফর্মের সিদ্ধান্তের নিশ্চয়তা দেয় না।</p>
   </div>
   <script>
   window.collectVariation = function(){
     var seedEl = document.getElementById('variation-seed');
+    // BGM_TOGGLE_V1: the switch defaults ON — a missing element (old cached
+    // page) must not silently turn the music off.
+    var bgmEl = document.getElementById('bgm-enabled');
     return {
       mode: (document.getElementById('variation-mode')||{}).value || 'auto',
       seed: seedEl && seedEl.value ? Number(seedEl.value) : null,
       vary_voice: !!(document.getElementById('vary-voice')||{}).checked,
-      vary_bgm: !!(document.getElementById('vary-bgm')||{}).checked
+      vary_bgm: !!(document.getElementById('vary-bgm')||{}).checked,
+      bgm_enabled: !bgmEl || bgmEl.checked
     };
   };
   (function(){
@@ -288,7 +293,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 <h2>Marketing script / Scene plan</h2>
 {% for label,caption in scenes %}<div class="scene"><div class="accent"><b>{{label}}</b></div>{{caption}}</div>{% endfor %}
 {% if video %}<h2>ভিডিও তৈরি হয়েছে</h2><video controls style="width:min(100%,360px);border-radius:14px" src="{{url_for('output_file',filename=video)}}"></video><br><a class="button" href="{{url_for('output_file',filename=video)}}">MP4 ডাউনলোড</a>{% if voice_provider_label %}<p class="muted">ভয়েস তৈরি করেছে: {{ voice_provider_label }}</p>{% endif %}{% endif %}
-{% if variation %}<p class="muted">ভিন্নতা: seed {{ variation.seed }}{% if variation.palette_name %} • রং: {{ variation.palette_name }}{% endif %}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}</p>{% endif %}
+{% if variation %}<p class="muted">ভিন্নতা: seed {{ variation.seed }}{% if variation.palette_name %} • রং: {{ variation.palette_name }}{% endif %}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}{% if variation.bgm_name %} • BGM: {{ variation.bgm_name }}{% elif variation.bgm_enabled is defined and not variation.bgm_enabled %} • BGM বন্ধ{% endif %}</p>{% endif %}
 </section>{% endif %}
 <section class="panel"><h3>আরও বাস্তব বিজ্ঞাপনের জন্য</h3><p>নিজের লাইসেন্সপ্রাপ্ত ব্যাকগ্রাউন্ড মিউজিক <code>assets/background.mp3</code> নামে রাখলে ভিডিওতে কম ভলিউমে মিশবে। বাস্তব AI presenter, পণ্য হাতে নিয়ে অভিনয়, এবং lip-sync-এর জন্য আলাদা AI video service বা নিজের ভিডিও ফুটেজ প্রয়োজন।</p></section>
 </main>
@@ -439,6 +444,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
         if(data.variation.palette_name) vtxt+=' • রং: '+data.variation.palette_name;
         if(data.variation.transition) vtxt+=' • ট্রানজিশন: '+data.variation.transition;
         if(Array.isArray(data.variation.motions)&&data.variation.motions.length) vtxt+=' • মোশন: '+data.variation.motions.join(', ');
+        if(data.variation.bgm_name) vtxt+=' • BGM: '+data.variation.bgm_name; else if(data.variation.bgm_enabled===false) vtxt+=' • BGM বন্ধ';
         vp2.textContent=vtxt;
         result.appendChild(vp2);
       }

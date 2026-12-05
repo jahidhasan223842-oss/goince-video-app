@@ -1,0 +1,56 @@
+{% extends "admin_base.html" %}
+{% block title %}BGM / মিউজিক{% endblock %}
+{% block heading %}🎵 BGM / মিউজিক{% endblock %}
+{% block subtitle %}ভিডিওর ব্যাকগ্রাউন্ড মিউজিক — টার্মিনাল ছাড়াই এখান থেকে গান যোগ/মুছুন{% endblock %}
+{% block content %}
+<style>
+.bgm-note{background:var(--inner);border:1px solid var(--line);padding:14px;border-radius:12px;margin-bottom:16px;line-height:1.6}
+.bgm-note b{color:var(--text)}
+.bgm-upload{background:var(--inner);border:1px solid var(--line);padding:16px;border-radius:12px;margin-bottom:16px}
+.bgm-upload input[type=file]{background:var(--inner);color:var(--text);border:1px solid var(--line);padding:10px;border-radius:8px;min-height:40px;width:100%;margin:8px 0 12px}
+.bgm-table{width:100%;border-collapse:collapse}
+.bgm-table th,.bgm-table td{padding:11px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.bgm-muted{color:var(--muted);font-size:13px}
+.bgm-tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;background:#203d62;color:#fff}
+</style>
+
+<div class="bgm-note">
+  <b>কীভাবে কাজ করে:</b> এখানে রাখা গানগুলোই ভিডিওতে মিশবে। একাধিক গান থাকলে নামের অক্ষর অনুযায়ী প্রথমটি ব্যবহার হয়; ভিডিও বানানোর পাতায় <b>“BGM-ও বদলাক”</b> চালু থাকলে প্রতিবার আলাদা গান বাজবে। ভিডিও বানানোর পাতার <b>“BGM / মিউজিক”</b> সুইচ বন্ধ থাকলে কোনো গান মিশবে না — Variation Off থাকলেও গান বাজবে, Off শুধু মোশনের জন্য।
+  <br><span class="bgm-muted">শুধু নিজের ব্যবহারের অধিকার আছে এমন গান (নিজের কেনা / royalty-free) ব্যবহার করুন — কপিরাইটযুক্ত গানে Facebook/Instagram ভিডিও মিউট করতে পারে।</span>
+</div>
+
+<div class="bgm-upload">
+  <h3 style="margin-top:0">গান যোগ করুন</h3>
+  <form method="post" action="/admin/bgm" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="action" value="upload">
+    <input type="file" name="bgm_file" accept=".mp3,.wav,.m4a,.ogg" required>
+    <button type="submit" class="btn">আপলোড করুন</button>
+    <span class="bgm-muted">MP3, WAV, M4A বা OGG — সর্বোচ্চ ৫০ MB। একই নামে গান থাকলে নতুন নামে সংরক্ষণ হবে।</span>
+  </form>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">গানগুলো ({{ tracks|length }}টি)</h3>
+  {% if tracks %}
+  <div style="overflow-x:auto"><table class="bgm-table">
+    <thead><tr><th>নাম</th><th>সাইজ</th><th>দৈর্ঘ্য</th><th>অবস্থা</th><th></th></tr></thead>
+    <tbody>
+    {% for t in tracks %}
+      <tr>
+        <td><b>{{ t.name }}</b></td>
+        <td>{{ t.size }}</td>
+        <td>{{ t.duration or '—' }}</td>
+        <td>{% if t.legacy %}<span class="bgm-tag">পুরনো ফাইল</span>{% else %}BGM ফোল্ডার{% endif %}</td>
+        <td>{% if not t.legacy %}
+          <form method="post" action="/admin/bgm" style="display:inline" data-confirm="{{ '“' + t.name + '” মুছে ফেলবেন? এই গানটি আর কোনো ভিডিওতে বাজবে না।' }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="name" value="{{ t.name }}"><button type="submit" class="danger">মুছুন</button></form>
+        {% else %}<span class="bgm-muted">এই পাতা থেকে মোছা যাবে না</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="bgm-muted">এখনো কোনো গান নেই — উপরে থেকে একটি গান আপলোড করুন, তাহলে ভিডিওতে মিউজিক মিশবে।</p>
+  {% endif %}
+</div>
+{% endblock %}
