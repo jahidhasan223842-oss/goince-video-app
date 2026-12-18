@@ -9,32 +9,32 @@
    deliberately (they only fed off-by-default features). Motion PRESET selects
    stay: presets now drive the real FFmpeg Ken Burns movement. #}
 <style>
-.gen-hero{background:#141e31;border:1px solid #2c405b;border-radius:20px;padding:24px;margin-bottom:18px}
+.gen-hero{background:rgba(17,23,52,.82);border:1px solid rgba(103,232,249,.16);border-radius:20px;padding:24px;margin-bottom:18px}
 .gen-hero h2{margin:0 0 10px;font-size:clamp(24px,4vw,34px);line-height:1.25}
-.gen-hero p{line-height:1.6;color:#c2d0e4;margin:0}
-.gen-accent{color:#63e6d9;font-weight:800;letter-spacing:.04em}
-.gen-box{margin:18px 0;padding:16px;border:1px solid #36516f;border-radius:12px;background:#101b2c;color:#f5f8fc}
+.gen-hero p{line-height:1.6;color:#9aa7cf;margin:0}
+.gen-accent{color:#22d3ee;font-weight:800;letter-spacing:.04em}
+.gen-box{margin:18px 0;padding:16px;border:1px solid rgba(103,232,249,.20);border-radius:12px;background:rgba(9,13,34,.75);color:#f5f8fc}
 .gen-box h3{margin:0 0 6px;font-size:17px}
-.gen-box p.gen-note{margin:0 0 12px;color:#b7c7da;font-size:13px;line-height:1.55}
+.gen-box p.gen-note{margin:0 0 12px;color:#9aa7cf;font-size:13px;line-height:1.55}
 .gen-box label{display:block;margin:14px 0 7px;font-weight:700}
-.gen-box textarea,.gen-box input[type=url]{display:block;width:100%;box-sizing:border-box;padding:12px;border-radius:10px;background:#0b1423;color:#fff;border:1px solid #49627f;font:inherit;resize:vertical}
-.gen-box select{display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px;background:#0b1423;color:#fff;border:1px solid #49627f;font:inherit}
+.gen-box textarea,.gen-box input[type=url]{display:block;width:100%;box-sizing:border-box;padding:12px;border-radius:10px;background:rgba(8,12,32,.85);color:#fff;border:1px solid rgba(129,140,248,.35);font:inherit;resize:vertical}
+.gen-box select{display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px;background:rgba(8,12,32,.85);color:#fff;border:1px solid rgba(129,140,248,.35);font:inherit}
 .gen-motion-grid{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px}
-.gen-motion-card{flex:1 1 230px;min-width:0;padding:12px;border:1px solid #36516f;border-radius:10px}
+.gen-motion-card{flex:1 1 230px;min-width:0;padding:12px;border:1px solid rgba(103,232,249,.20);border-radius:10px}
 .gen-motion-card strong{display:block;margin-bottom:2px}
-.gen-btn{display:inline-block;margin-top:14px;border:0;border-radius:12px;background:#63e6d9;color:#07131c;font-weight:800;padding:13px 18px;font-size:16px;cursor:pointer;text-decoration:none}
+.gen-btn{display:inline-block;margin-top:14px;border:0;border-radius:12px;background:#22d3ee;color:#07131c;font-weight:800;padding:13px 18px;font-size:16px;cursor:pointer;text-decoration:none}
 .gen-btn:hover{text-decoration:none}
-.gen-btn-secondary{background:#243852;color:#eaf4ff}
+.gen-btn-secondary{background:rgba(34,211,238,.13);color:#eaf4ff}
 .gen-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
-.gen-track{height:12px;width:100%;min-width:110px;background:#27384d;border-radius:99px;overflow:hidden;margin:6px 0 4px;border:1px solid #47617d;box-sizing:border-box}
-.gen-fill{height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#25c6b7,#8df4dc);transition:width .35s ease}
-.gen-count{font-size:13px;color:#a9bad1;margin-top:6px}
+.gen-track{height:12px;width:100%;min-width:110px;background:rgba(129,140,248,.25);border-radius:99px;overflow:hidden;margin:6px 0 4px;border:1px solid rgba(129,140,248,.35);box-sizing:border-box}
+.gen-fill{height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#06b6d4,#67e8f9);transition:width .35s ease}
+.gen-count{font-size:13px;color:#9aa7cf;margin-top:6px}
 /* MOTION_PREVIEW_V1: live zoom/pan preview — CSS scale/translate that
    mirrors what FFmpeg zoompan does to the still photo. Batch has no
    product photo yet, so the preview runs on a sample frame. */
-.motion-preview{position:relative;height:110px;border-radius:8px;overflow:hidden;background:linear-gradient(135deg,#22375a,#0b1423);border:1px solid #36516f;margin:8px 0 4px}
+.motion-preview{position:relative;height:110px;border-radius:8px;overflow:hidden;background:linear-gradient(135deg,#1b2350,rgba(8,12,32,.85));border:1px solid rgba(103,232,249,.20);margin:8px 0 4px}
 .motion-preview .mp-frame{position:absolute;inset:0;background-size:cover;background-position:center;display:flex;align-items:center;justify-content:center;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-direction:alternate}
-.motion-preview .mp-ph{color:#cfe0f5;font-size:12px;background:rgba(5,12,24,.55);padding:4px 8px;border-radius:6px}
+.motion-preview .mp-ph{color:#c4b5fd;font-size:12px;background:rgba(5,12,24,.55);padding:4px 8px;border-radius:6px}
 @keyframes mp-zoom-in{from{transform:scale(1)}to{transform:scale(1.18)}}
 @keyframes mp-zoom-in-fast{from{transform:scale(1)}to{transform:scale(1.3)}}
 @keyframes mp-zoom-in-slow{from{transform:scale(1)}to{transform:scale(1.08)}}
@@ -154,7 +154,7 @@
       <div class="motion-preview" id="motion-preview-{{ n }}" aria-label="Scene {{ n }} motion preview">
         <div class="mp-frame" id="motion-preview-frame-{{ n }}"><span class="mp-ph">📦 নমুনা ফ্রেম</span></div>
       </div>
-      <small style="color:#b7c7da">প্রিভিউ — ভিডিওতে এই movement-ই হবে।</small>
+      <small style="color:#9aa7cf">প্রিভিউ — ভিডিওতে এই movement-ই হবে।</small>
     </div>
   {% endfor %}
   </div>

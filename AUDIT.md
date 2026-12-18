@@ -2747,3 +2747,45 @@ card clean, no title text anywhere.
   full-width with logo + subtitles, clip audio muted under
   his Bangla voice, trim/loop behaves, and removing the clip
   returns to photo-only output.
+
+## §42 — Midnight Neon admin theme (2026-12-18, user-chosen design)
+
+- Donal asked how the admin panel would look with a proper
+  design; 4 style demos of the same generate screen were shown
+  (Midnight Neon / Dark Gold / Clean Light / Glass Dark) and he
+  picked **1. Midnight Neon** — deep navy background with
+  cyan/violet/magenta radial glows and a faint grid,
+  cyan→violet→magenta gradient accents (brand, page headings,
+  active sidebar item, primary buttons), glass cards
+  (translucent navy, blur, 18px radius), matching the
+  live-chat console look he chose the same day.
+- **Design only, zero behaviour change.** Applied through the
+  shared theme layer in `templates/admin_base.html` (CSS
+  variables + component styles), so every admin page gets it:
+  generate (`index.html`, standalone — themed separately),
+  batch, dashboard, API management, voice settings, BGM, logo,
+  usage, library, API test, jobs, social, social/post,
+  scheduled, loop live, video profile, backup, security, and
+  the login page (`admin_login.html`, standalone — themed
+  separately). All Bangla labels, layout structure, controls,
+  ids and form fields are exactly as before.
+- Page-specific hardcoded colours from the old blue/gold
+  palette were remapped to the neon palette in 11 templates
+  (batch, BGM, library, logo, social, social live, social
+  post, scheduled, usage, voice, index) — including the old
+  gold `.sp-gold-btn` becoming the neon gradient, and dark
+  red/amber/green usage-status text lightened for contrast on
+  the navy background. Platform brand colours (Facebook blue,
+  Instagram pink, etc.) kept.
+- **Verification.** App booted in scratch; generate, social
+  and batch pages screenshotted at 1440px and visually
+  checked against the mockup — gradient heading/active nav/
+  buttons, glass cards, readable text, no overlap, sidebar
+  and forms complete (login page checked too). Two faults
+  found and fixed before pushing: native grey selects on the
+  generate page, and the washed-out former-gold button.
+  Full suite: **220 unittest tests PASS** (unchanged count —
+  no test asserted old colours), smoke test PASS.
+- NOT live-verified: donal must on his PC `git pull` +
+  restart, then open the admin panel and confirm the new
+  look on his own screen.

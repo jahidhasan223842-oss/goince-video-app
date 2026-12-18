@@ -15,7 +15,7 @@
 <div style="overflow-x:auto"><table><thead><tr><th>API</th><th>Alert</th><th>Meaning</th><th>Reset / retry</th></tr></thead><tbody>
 {% for row in quota_alerts %}
 <tr><td><strong>{{ row.label }}</strong></td>
-<td>{% if row.alert_level == 'critical' %}<strong style="color:#b91c1c">{{ 'Limit শেষ' if row.provider_status == 'quota_exhausted' else ('App cap শেষ' if row.provider_status == 'app_cap_exhausted' else 'Critical') }}</strong>{% else %}<strong style="color:#b45309">Warning</strong>{% endif %}</td>
+<td>{% if row.alert_level == 'critical' %}<strong style="color:#fca5a5">{{ 'Limit শেষ' if row.provider_status == 'quota_exhausted' else ('App cap শেষ' if row.provider_status == 'app_cap_exhausted' else 'Critical') }}</strong>{% else %}<strong style="color:#fbbf24">Warning</strong>{% endif %}</td>
 <td>{{ row.alert_message }}</td>
 <td>{% if row.provider_reset_at %}<span data-countdown="{{ row.provider_reset_at }}">calculating…</span><br><span class="muted">{{ row.provider_reset_source or 'Provider reset/retry' }}</span>{% else %}সময় provider জানায়নি{% endif %}</td></tr>
 {% endfor %}
@@ -32,7 +32,7 @@
 {% for row in quota_rows %}{% set snap = row.snapshot %}
 <tr>
 <td><strong>{{ row.label }}</strong><br><span class="muted">{{ row.id }}</span></td>
-<td>{% if row.provider_status == 'quota_exhausted' %}<strong style="color:#b91c1c">LIMIT শেষ</strong>{% elif row.provider_status == 'rate_limited' %}<strong style="color:#b45309">HTTP 429 / rate limit</strong>{% elif row.provider_status == 'app_cap_exhausted' %}<strong style="color:#b91c1c">App cap শেষ</strong>{% elif row.alert_level == 'warning' %}<strong style="color:#b45309">Near limit / warning</strong>{% elif row.provider_status == 'ok' %}<strong style="color:#047857">Provider data available</strong>{% elif row.provider_status == 'retry_window_expired' %}Reset/retry window passed; waiting for next confirmed check{% elif row.provider_status == 'reachable' %}API reachable; exact quota unknown{% elif row.provider_status == 'not_configured' %}API key/credentials not configured{% elif row.provider_status == 'local' %}Local/no API key{% elif row.provider_status == 'error' %}Quota refresh error{% else %}Exact quota unavailable{% endif %}<br><span class="muted">{{ row.alert_message }}</span></td>
+<td>{% if row.provider_status == 'quota_exhausted' %}<strong style="color:#fca5a5">LIMIT শেষ</strong>{% elif row.provider_status == 'rate_limited' %}<strong style="color:#fbbf24">HTTP 429 / rate limit</strong>{% elif row.provider_status == 'app_cap_exhausted' %}<strong style="color:#fca5a5">App cap শেষ</strong>{% elif row.alert_level == 'warning' %}<strong style="color:#fbbf24">Near limit / warning</strong>{% elif row.provider_status == 'ok' %}<strong style="color:#4ade80">Provider data available</strong>{% elif row.provider_status == 'retry_window_expired' %}Reset/retry window passed; waiting for next confirmed check{% elif row.provider_status == 'reachable' %}API reachable; exact quota unknown{% elif row.provider_status == 'not_configured' %}API key/credentials not configured{% elif row.provider_status == 'local' %}Local/no API key{% elif row.provider_status == 'error' %}Quota refresh error{% else %}Exact quota unavailable{% endif %}<br><span class="muted">{{ row.alert_message }}</span></td>
 <td>
 {% if snap.status == 'ok' and (snap.get('character_limit') is not none or snap.get('limit_chars') is not none) %}
 <strong>{{ snap.get('character_count', snap.get('used_chars', '—')) }} / {{ snap.get('character_limit', snap.get('limit_chars', '—')) }} characters</strong>

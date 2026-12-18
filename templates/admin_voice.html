@@ -22,7 +22,7 @@
 <option value="gemini">Gemini TTS (Account 1)</option><option value="gemini2">Gemini TTS (Account 2)</option><option value="gemini3">Gemini TTS (Account 3)</option><option value="gemini4">Gemini TTS (Account 4)</option><option value="gemini5">Gemini TTS (Account 5)</option><option value="gemini6">Gemini TTS (Account 6)</option><option value="gemini7">Gemini TTS (Account 7)</option><option value="gemini8">Gemini TTS (Account 8)</option><option value="edge">Edge TTS</option>
 </select>
 <label for="preview_text">Preview text</label>
-<textarea id="preview_text" name="preview_text" maxlength="700" required rows="4" style="width:100%;padding:10px;border-radius:8px;background:#0c1628;color:#edf3ff;border:1px solid #354b69">এটি একটি বাংলা ভয়েস টেস্ট।</textarea>
+<textarea id="preview_text" name="preview_text" maxlength="700" required rows="4" style="width:100%;padding:10px;border-radius:8px;background:rgba(8,12,32,.85);color:#edf3ff;border:1px solid rgba(129,140,248,.35)">এটি একটি বাংলা ভয়েস টেস্ট।</textarea>
 <div class="actions"><button type="submit">Generate Voice Preview</button></div>
 </form>
 {% if preview_url %}<hr><h3>Latest preview</h3><audio controls preload="none" src="{{ preview_url }}" style="width:100%"></audio>{% endif %}
