@@ -3100,3 +3100,98 @@ gate, recorded-video label):
 - NOT live-verified on donal's PC: `git pull` + restart, render one
   video with the tick off (photos still, transitions only) and one
   with it on (motion as before).
+
+## 48. Platform logos + social-page professional fix (2026-12-19, donal: "Facebook Page add koreci page e facebook er logo thakbe. je social media r page add korbo sei social media er logo add korbo. r ekhane onek unprofessional jinish royeche ja tumi check koro ni. check kore issue fix koro")
+
+- **Real platform logos everywhere** (`templates/_social_brand.html`,
+  one shared Jinja macro, inline SVG, no external assets/CDN):
+  Facebook, Instagram, TikTok, YouTube, Telegram + WhatsApp / Likee /
+  SnackVideo / IMO (manual section) + RTMP (loop-live custom). Used in
+  connect card headers, connected chips (avatar + name + platform +
+  ✓, so two accounts both named "Goince" on different platforms are
+  distinguishable), post destination headings/rows, per-platform
+  folds, preview tabs (logo + full name — no YT/IG/TT/FB/TG
+  abbreviations) and preview phone header, post results, history
+  rows, scheduled bulk accounts + pending/past posts, loop-live
+  destination cards + key panels + history, and the manual section.
+  The old f/◎/♪/▶/✈ text glyphs are gone.
+- **Account avatar, one consistent shape:** profile picture (or the
+  initial letter) with a small platform-logo badge on its corner, on
+  every surface above. Profile pictures are now fetched at connect
+  and refreshed on Test for Instagram (`profile_picture_url`), TikTok
+  (`avatar_url`), YouTube (channel thumbnail) and Telegram (channel
+  photo via an admin-only proxy route `/admin/social/avatar/<id>` —
+  Telegram file URLs embed the bot token, so the token never reaches
+  the browser or stored HTML), like Facebook already did. Any fetch
+  failure leaves the initial letter and never breaks connect/Test.
+  The preview phone shows the real connected account's name/avatar
+  per platform (following the destination selection), not
+  "আপনার চ্যানেল".
+- **Connect page:** when an account is connected its connect form is
+  folded ("আরেকটি … যুক্ত করুন / আবার যুক্ত করুন"), account info is
+  prominent, cards have natural heights (no empty pits), the
+  "মুছুন চাপলে…" note shows once for the whole page, disabled buttons
+  are truly quiet/greyed, reconnect is a quiet link-style button (not
+  a glowing primary), the Facebook heading no longer says "অথবা …"
+  when already connected, dates/numbers are Bangla ("২৮ নভেম্বর
+  ২০২৬") with no mid-line date breaks, and ⚠️/gradient-"?" badges are
+  SVG icons. On mobile the connected summary is first and forms stay
+  folded, so connected accounts are visible without endless scroll.
+- **Post page:** step numbers large/readable; destination rows are
+  checkbox-first with avatar+logo badge and no 80% empty width;
+  thumbnail radio rows compact, the unavailable product-photo option
+  clearly disabled; per-platform folds in the same order as the
+  destination step (Facebook, Instagram, TikTok, YouTube, Telegram)
+  with only selected platforms' folds open by default; Bangla field
+  labels (শিরোনাম/বিবরণ/ট্যাগ/ক্যাপশন, platform term kept clear) and
+  Bangla-numeral counters; template Insert/Edit/Delete disabled
+  until a template is chosen; sticky post button at the bottom; no
+  huge empty space under the preview; mobile horizontal overflow
+  fixed.
+- **History:** product name as the title (file name small/secondary),
+  thumbnail placeholder when the frame is missing, green/red
+  success/failure badges, failure reason in plain Bangla with the raw
+  provider error in an expandable detail, balanced columns, mobile
+  card-rows with no mid-word/filename overflow.
+- **Scheduled:** bulk list with thumbnails + product names and
+  account avatar/logo badges; Bangla date/time display ("১৯ ডিসেম্বর
+  ২০২৬, সকাল ৬:০০"), week cards that do not break dates, SVG bulb
+  instead of 💡, "এখনই পাঠান" quiet with a confirmation, relative
+  time fully in Bangla numerals ("আর ৪ ঘণ্টা ৫৯ মিনিট পরে"). Stored
+  `scheduled_at_text` format is unchanged (display conversion only).
+- **Loop live:** destination selection as logo cards (the select
+  stays as the form field, synced by JS), video picker with a compact
+  thumbnail and no huge empty space, guide/warning/key form folded
+  when a key is already saved, "Key মুছুন" quiet, history rows with
+  thumbnail + destination logo + status badge matching the history
+  page style, Bangla dates.
+- **Sidebar/mobile:** পোস্ট হিস্ট্রি has its own history icon (not the
+  কাজ ও লগ list icon); the mobile drawer pins logout at the bottom.
+- **Unchanged:** Midnight Neon look, Bangla labels, and ALL
+  posting/scheduling/live logic and safety rules (claim-before-send,
+  no double-send, duplicate warning, YouTube loop-live gate,
+  recorded-video label, token masking). Design/UX + avatar fetch
+  only.
+- **Tests:** new `tests/test_social_logos.py` (10 tests): logo macro
+  presence per page + no old glyphs/abbreviations, same-name chip
+  disambiguation, folded connect form + quiet reconnect + remove-note
+  once, avatar fetch on Test for Instagram/TikTok/YouTube/Telegram
+  (mocked HTTP, incl. failure fallback and token never in the avatar
+  URL), Bangla dates/relative time, friendly Bangla errors. Existing
+  tests updated only where they asserted old labels/glyphs (Bangla
+  numerals in counts/relative time, chip markup, preview account id).
+  Full suite: **292 unittest tests PASS** (282 baseline + 10 new),
+  `py_compile` clean.
+- **Screenshots:** `frame-samples/social-fix2/fixed_*.png` — connect /
+  post / history / scheduled / live at 1440px + 390px, mobile sidebar
+  drawer, preview phone, scheduled upcoming and live history, seeded
+  with dummy accounts (incl. two same-name "Goince" accounts on
+  Facebook + Instagram, fake history/scheduled/live rows; no real
+  tokens), visually verified: logos recognisable at small sizes,
+  each audited fault gone.
+- **Honest limits:** avatar pictures are provider CDN URLs (Telegram
+  proxied) and can expire — Test re-fetches them; a platform that
+  returns no picture shows the initial letter. NOT live-verified on
+  donal's PC: `git pull` + restart, then Test each connected account
+  once so its real profile picture is fetched, and check the logos on
+  his phone.

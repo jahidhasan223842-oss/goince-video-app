@@ -3,6 +3,7 @@
 {% block heading %}লুপ লাইভ{% endblock %}
 {% block subtitle %}তৈরি ভিডিও লুপ করে লাইভ হিসেবে চালান — Facebook / YouTube / TikTok / Instagram / অন্য RTMP{% endblock %}
 {% block content %}
+{% from "_social_brand.html" import brand_logo, warn_icon %}
 {# LOOP_LIVE_V1: one live session at a time, one destination. Stream keys
    are secrets — masked on screen, never logged. The page works with
    zero destinations configured (setup steps shown per platform). #}
@@ -20,8 +21,21 @@
 .sp-live-dest form{margin:6px 0}
 @media(max-width:760px){.sp-live-dest input{width:100%}}
 .live-clock{font-size:34px;font-weight:800;letter-spacing:1px}
-.live-preview{width:180px;aspect-ratio:9/16;object-fit:cover;border-radius:12px;background:#000;border:1px solid var(--line)}
-button[disabled]{opacity:.45;cursor:not-allowed}
+.live-preview{width:118px;aspect-ratio:9/16;object-fit:cover;border-radius:12px;background:#000;border:1px solid var(--line)}
+button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
+.live-dest-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(170px,100%),1fr));gap:10px;margin:8px 0 4px}
+.live-dest-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--inner);cursor:pointer;font-weight:650;text-align:left;color:var(--text)}
+.live-dest-card:hover{border-color:rgba(103,232,249,.45)}
+.live-dest-card.selected{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue),0 8px 22px rgba(139,92,246,.30)}
+.live-dest-card .dest-state{font-size:12px;color:var(--muted);font-weight:600}
+.live-video-row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.live-video-row .live-video-pick{flex:1;min-width:min(320px,100%)}
+.live-hist-row{display:flex;gap:14px;border:1px solid var(--line);border-radius:14px;padding:12px;margin:9px 0;background:var(--inner);align-items:flex-start}
+.live-hist-thumb{width:58px;aspect-ratio:9/16;object-fit:cover;border-radius:9px;background:#000;border:1px solid var(--line);flex-shrink:0}
+.live-hist-wrap{flex-shrink:0}.live-hist-wrap .thumb-placeholder{width:58px;aspect-ratio:9/16}
+.live-hist-main{flex:1;min-width:0}
+.live-key-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sp-live-dest-acc>summary{display:flex;align-items:center;gap:10px}
 </style>
 {% if message %}<div class="card">{{ message }}</div>{% endif %}
 
@@ -39,13 +53,13 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 <p><span class="sp-badge">○ বন্ধ আছে</span></p>
 {% endif %}
 {% if state.session %}
-<p><b>{{ state.session.video }}</b> → {{ state.session.destination_label }}</p>
+<p>{{ brand_logo(state.session.destination, 'logo-md') }} <b>{{ state.session.title or state.session.video }}</b> → {{ state.session.destination_label }}{% if state.session.title %}<br><span class="muted" style="font-size:12px">{{ state.session.video }}</span>{% endif %}</p>
 {% if state.status in ("starting", "live") %}
 <p class="live-clock" id="liveClock">{{ state.elapsed_text }}</p>
-<p><b id="liveConnection">{{ state.connection_text }}</b>{% if state.reconnect_attempts %} <span class="muted">(আবার যুক্ত করার চেষ্টা: {{ state.reconnect_attempts }} বার)</span>{% endif %}</p>
+<p><b id="liveConnection">{{ state.connection_text }}</b>{% if state.reconnect_attempts %} <span class="muted">(আবার যুক্ত করার চেষ্টা: {{ state.reconnect_attempts|bn }} বার)</span>{% endif %}</p>
 <label class="switch-row"><input type="checkbox" id="liveAlertSound"> লাইভ ছিন্ন হলে শব্দে সতর্ক করুন</label>
 {% endif %}
-<p class="muted">শুরু: {{ state.session.started_at_text }} (ঢাকা সময়) · চলছে: <span id="liveElapsed">{{ state.elapsed_text }}</span>
+<p class="muted">শুরু: <span class="nowrap">{{ state.session.started_display }}</span> (ঢাকা সময়) · চলছে: <span id="liveElapsed">{{ state.elapsed_text }}</span>
 {% if state.loops_known %} · আনুমানিক লুপ: {{ state.loops }} বার{% endif %}
  · সময়: {{ durations[state.session.duration_minutes] }}
  · লেবেল: {% if state.session.label_on %}চালু (“Recorded video”){% else %}বন্ধ{% endif %}</p>
@@ -91,14 +105,22 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 <form method="post" action="/admin/social/live">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <input type="hidden" name="action" value="start">
-<p><label>ভিডিও<br><select name="video" id="liveVideoSelect" required>
-{% for v in videos %}<option value="{{ v.name }}">{{ v.name }}{% if v.title %} — {{ v.title }}{% endif %} ({{ v.size_mb }} MB)</option>{% endfor %}
-</select></label></p>
-{% if videos %}<p><img class="live-preview" id="liveVideoPreview" src="/admin/social/frame/{{ videos[0].name }}" alt="বাছা ভিডিওর প্রিভিউ" onerror="this.style.display='none'"></p>
-<p class="muted">উপরে বাছা ভিডিওটাই লাইভে চলবে — ভুল ভিডিও হলে বদলে নিন।</p>{% endif %}
-<p><label>গন্তব্য<br><select name="destination" id="liveDestSelect" required>
+<div class="live-video-row">
+<div class="live-video-pick"><label>ভিডিও</label><select name="video" id="liveVideoSelect" required>
+{% for v in videos %}<option value="{{ v.name }}">{{ v.title or v.name }}{% if v.title %} — {{ v.name }}{% endif %} ({{ v.size_mb|bn }} MB)</option>{% endfor %}
+</select>
+<p class="muted">বাছা ভিডিওটাই লাইভে চলবে — ভুল ভিডিও হলে বদলে নিন।</p></div>
+{% if videos %}<img class="live-preview" id="liveVideoPreview" src="/admin/social/frame/{{ videos[0].name }}" alt="বাছা ভিডিওর প্রিভিউ" onerror="this.style.display='none'">{% endif %}
+</div>
+<label>গন্তব্য</label>
+<div class="live-dest-cards" role="radiogroup" aria-label="লাইভের গন্তব্য">
+{% for d in destinations %}
+<button type="button" class="live-dest-card" data-dest-card="{{ d.key }}" role="radio" aria-checked="false">{{ brand_logo(d.key, 'logo-lg') }}<span>{{ d.label }}</span><span class="dest-state">{% if d.key == "youtube" and not youtube_restored %}চ্যানেল বন্ধ আছে{% elif d.has_key %}✓ Key বসানো আছে{% else %}Key সংরক্ষিত নেই{% endif %}</span></button>
+{% endfor %}
+</div>
+<select name="destination" id="liveDestSelect" required hidden>
 {% for d in destinations %}<option value="{{ d.key }}">{{ d.label }}{% if not d.has_key and d.key != "youtube" %} — Key সংরক্ষিত নেই{% endif %}{% if d.key == "youtube" and not youtube_restored %} — চ্যানেল বন্ধ আছে{% endif %}</option>{% endfor %}
-</select></label></p>
+</select>
 <p><label>কতক্ষণ চলবে<br><select name="duration">
 {% for mins, label in durations.items() %}<option value="{{ mins }}">{{ label }}</option>{% endfor %}
 </select></label></p>
@@ -106,7 +128,7 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 <p><label><span id="sessionKeyLabel">শুধু এই লাইভের Key (ঐচ্ছিক — সংরক্ষণ হবে না)</span><br><input type="password" name="session_key" id="sessionKeyInput" placeholder="ফাঁকা রাখলে সংরক্ষিত Key চলবে" autocomplete="off"></label></p>
 <p class="muted" id="destKeyState"></p>
 <label class="switch-row"><input type="checkbox" name="auto_reconnect" value="1" checked> সংযোগ ছিন্ন হলে নিজে থেকে আবার যুক্ত করার চেষ্টা করুন (সর্বোচ্চ ৩ বার)</label>
-<div class="sp-live-warn"><b>শুরু করার আগে:</b> প্ল্যাটফর্মে লাইভের শিরোনামে “রেকর্ড করা ভিডিও” লিখে দিন — দর্শককে জানাতে হবে এটা আগে থেকে বানানো ভিডিও, এখনকার ঘটনা নয়। Instagram-এ লাইভ শুরুর পর সেখানে “Go live” চাপতে হবে।</div>
+<div class="sp-live-warn">{{ warn_icon() }} <b>শুরু করার আগে:</b> প্ল্যাটফর্মে লাইভের শিরোনামে “রেকর্ড করা ভিডিও” লিখে দিন — দর্শককে জানাতে হবে এটা আগে থেকে বানানো ভিডিও, এখনকার ঘটনা নয়। Instagram-এ লাইভ শুরুর পর সেখানে “Go live” চাপতে হবে।</div>
 <button type="submit" class="primary" id="liveStartBtn" {% if not videos %}disabled{% endif %}>লাইভ চালু করুন</button>
 {% if not videos %}<p class="muted">ভিডিও নেই বলে লাইভ চালু করা যাবে না — আগে একটি ভিডিও বানান।</p>{% endif %}
 </form>
@@ -117,11 +139,11 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 <h2>গন্তব্য আর Stream Key</h2>
 <p class="muted">Stream Key পাসওয়ার্ডের মতো গোপন — কাউকে দেখাবেন না, কোথাও পোস্ট করবেন না। এখানে Key শুধু •••• + শেষ ৪ অক্ষর দেখা যাবে।</p>
 {% for d in destinations %}
-<details class="section sp-live-dest-acc" data-dest-panel="{{ d.key }}" data-has-key="{{ '1' if d.has_key else '0' }}" data-persistent="{{ '1' if d.persistent_key else '0' }}" data-label="{{ d.label }}"{% if loop.index0 == 0 %} open{% endif %}>
-<summary>{{ d.label }} {% if d.has_key %}<span class="badge on">Key বসানো আছে</span>{% else %}<span class="badge off">Key বসানো হয়নি</span>{% endif %}</summary>
+<details class="section sp-live-dest-acc" data-dest-panel="{{ d.key }}" data-has-key="{{ '1' if d.has_key else '0' }}" data-persistent="{{ '1' if d.persistent_key else '0' }}" data-label="{{ d.label }}">
+<summary>{{ brand_logo(d.key, 'logo-md') }} {{ d.label }} {% if d.has_key %}<span class="badge on">✓ Key বসানো আছে</span>{% else %}<span class="badge off">Key বসানো হয়নি</span>{% endif %}</summary>
 <div class="content">
 <p class="muted">Key: {{ d.saved_key_masked }} · Server URL: {{ d.saved_url or "—" }}</p>
-{% if d.warning %}<div class="sp-live-danger">{{ d.warning }}</div>{% endif %}
+{% if d.warning %}<div class="sp-live-danger">{{ warn_icon() }} {{ d.warning|replace("⚠️ ","")|replace("⛔ ","") }}</div>{% endif %}
 {% if d.key == "youtube" %}
 <form method="post" action="/admin/social/live"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="set_youtube_restored"><label class="switch-row"><input type="checkbox" name="youtube_restored" value="1" {% if youtube_restored %}checked{% endif %}> আমার YouTube চ্যানেল ফিরে এসেছে — YouTube লাইভ চালু করতে দাও</label> <button type="submit" class="secondary">সংরক্ষণ করুন</button></form>
 {% endif %}
@@ -135,10 +157,10 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 <input type="hidden" name="destination" value="{{ d.key }}">
 <label>Server URL<br><input type="text" name="rtmp_url" value="{{ d.saved_url }}" placeholder="{{ d.default_rtmp or 'rtmp(s)://…' }}"></label>
 <label>Stream Key<br><input type="password" name="stream_key" placeholder="নতুন Key বসান" autocomplete="off"></label>
-<button type="submit">Key সংরক্ষণ করুন</button>
+<div class="live-key-row"><button type="submit" class="secondary">Key সংরক্ষণ করুন</button></div>
 </form>
 {% if d.has_key %}
-<form method="post" action="/admin/social/live" onsubmit="return confirm('{{ d.label }}-এর সংরক্ষিত Key মুছে ফেলবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_key"><input type="hidden" name="destination" value="{{ d.key }}"><button type="submit" class="danger">Key মুছুন</button></form>
+<form method="post" action="/admin/social/live" style="margin-top:8px" onsubmit="return confirm('{{ d.label }}-এর সংরক্ষিত Key মুছে ফেলবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_key"><input type="hidden" name="destination" value="{{ d.key }}"><button type="submit" class="quiet">Key মুছুন</button></form>
 {% endif %}
 </div>
 </details>
@@ -164,10 +186,15 @@ button[disabled]{opacity:.45;cursor:not-allowed}
   function updDest(){
     if(!destSel)return;
     var key=destSel.value;
+    document.querySelectorAll('[data-dest-card]').forEach(function(card){
+      var on=card.getAttribute('data-dest-card')===key;
+      card.classList.toggle('selected',on);
+      card.setAttribute('aria-checked',on?'true':'false');
+    });
     document.querySelectorAll('[data-dest-panel]').forEach(function(panel){
       var match=panel.getAttribute('data-dest-panel')===key;
       panel.style.display=match?'':'none';
-      if(match){panel.open=true;
+      if(match){panel.open=panel.getAttribute('data-has-key')!=='1';
         var has=panel.getAttribute('data-has-key')==='1',
             persistent=panel.getAttribute('data-persistent')==='1',
             label=panel.getAttribute('data-label');
@@ -180,22 +207,31 @@ button[disabled]{opacity:.45;cursor:not-allowed}
       }
     });
   }
+  document.querySelectorAll('[data-dest-card]').forEach(function(card){
+    card.addEventListener('click',function(){
+      if(destSel){destSel.value=card.getAttribute('data-dest-card');updDest();}
+    });
+  });
   if(destSel){destSel.addEventListener('change',updDest);updDest();}
 })();
 </script>
 <div class="card sp-live">
-<h2>আগের লাইভগুলো ({{ history|length }}টি)</h2>
+<h2>আগের লাইভগুলো ({{ history|length|bn }}টি)</h2>
 {% if not history %}<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2.5 3.5 3.5L17 9.5"/><path d="M3.5 12.5v-1A4.5 4.5 0 0 1 8 7h12.5"/><path d="m7 21.5-3.5-3.5L7 14.5"/><path d="M20.5 11.5v1A4.5 4.5 0 0 1 16 17H3.5"/></svg></div><p>এখনো কোনো লাইভ চালানো হয়নি। উপরে থেকে প্রথম লাইভটি চালু করুন।</p></div>{% endif %}
 {% for s in history %}
-<div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;background:var(--inner)">
-<p><b>{{ s.video }}</b> → {{ s.destination_label }} —
+<div class="live-hist-row">
+<div class="live-hist-wrap"><img class="live-hist-thumb" src="/admin/social/frame/{{ s.video }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="thumb-placeholder" style="display:none" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg></span></div>
+<div class="live-hist-main">
+<p>{{ brand_logo(s.destination, 'logo-sm') }} <b>{{ s.title or s.video }}</b> → {{ s.destination_label }} —
 {% if s.status == "live" %}<span class="sp-badge live">LIVE</span>
 {% elif s.status == "starting" %}<span class="sp-badge starting">চালু হচ্ছে…</span>
 {% elif s.status == "failed" %}<span class="sp-badge failed">ব্যর্থ</span>
 {% elif s.status == "stopped" %}<span class="sp-badge stopped">বন্ধ হয়েছে</span>
 {% elif s.status == "ended" %}<span class="sp-badge stopped">অ্যাপ বন্ধ হয়েছিল</span>
 {% else %}<span class="sp-badge">{{ s.status }}</span>{% endif %}</p>
-<p class="muted">শুরু: {{ s.started_at_text }} (ঢাকা সময়){% if s.end_note %} · {{ s.end_note }}{% endif %}{% if s.error %} · <span style="color:#ef8a8a">{{ s.error }}</span>{% endif %}</p>
+{% if s.title %}<p class="muted" style="font-size:12px">{{ s.video }}</p>{% endif %}
+<p class="muted">শুরু: <span class="nowrap">{{ s.started_display }}</span> (ঢাকা সময়){% if s.end_note %} · {{ s.end_note }}{% endif %}{% if s.error %} · <span style="color:#ef8a8a">{{ s.error }}</span>{% endif %}</p>
+</div>
 </div>
 {% endfor %}
 </div>

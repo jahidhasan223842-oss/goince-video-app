@@ -3,12 +3,26 @@
 {% block heading %}পোস্ট হিস্ট্রি{% endblock %}
 {% block subtitle %}আগের সব পোস্টের হিসাব — লিংক, ব্যর্থ হলে কারণ, আবার পাঠানোর বাটন{% endblock %}
 {% block content %}
-{# SOCIAL_PRO_V1: post history (post-now + scheduled sends). #}
+{% from "_social_brand.html" import brand_logo, avatar, result_rows %}
+{# SOCIAL_PRO_V1 + SOCIAL_LOGOS_V1: post history — product name as the
+   title, platform logos + account avatars, green/red result badges,
+   Bangla failure reason with the raw error in an expandable detail. #}
 <style>
 .hist-card{box-shadow:0 8px 24px rgba(0,0,0,.35)}
-.hist-row{display:flex;gap:14px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;background:var(--inner)}
-.hist-thumb{width:90px;aspect-ratio:9/16;object-fit:cover;border-radius:8px;background:#000;border:1px solid var(--line)}
-.hist-main{flex:1;min-width:240px}
+.hist-row{display:flex;gap:16px;border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0;background:var(--inner)}
+.hist-thumb{width:84px;aspect-ratio:9/16;object-fit:cover;border-radius:10px;background:#000;border:1px solid var(--line);flex-shrink:0}
+.hist-thumb-wrap{position:relative;flex-shrink:0}
+.hist-thumb-wrap .thumb-placeholder{width:84px;aspect-ratio:9/16}
+.hist-main{flex:1;min-width:0}
+.hist-title{font-size:16.5px;font-weight:750;margin:0 0 2px;overflow-wrap:anywhere}
+.hist-file{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.hist-meta{color:var(--muted);font-size:13px;margin:2px 0 6px}
+@media(max-width:760px){
+.hist-row{flex-direction:row;gap:12px;padding:12px}
+.hist-thumb,.hist-thumb-wrap .thumb-placeholder{width:58px}
+.hist-title{font-size:15px}
+.result-row{padding:9px 10px}
+}
 </style>
 {% if message %}<div class="card">{{ message }}</div>{% endif %}
 <div class="card hist-card">
@@ -21,25 +35,24 @@
 {% endif %}
 {% for e in history %}
 <div class="hist-row">
-<img class="hist-thumb" src="/admin/social/frame/{{ e.video }}" alt="" onerror="this.style.display='none'">
+<div class="hist-thumb-wrap">
+<img class="hist-thumb" src="/admin/social/frame/{{ e.video }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+<span class="thumb-placeholder" style="display:none" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg></span>
+</div>
 <div class="hist-main">
-<p><b>{{ e.video }}</b> <span class="muted">· {{ e.created_text }} · {% if e.source == "scheduled" %}শিডিউল থেকে{% else %}সরাসরি পোস্ট{% endif %}</span></p>
-{% if e.caption %}<p class="muted" style="white-space:pre-wrap">{{ e.caption }}</p>{% endif %}
-{% if e.error %}<p style="color:#ef8a8a">{{ e.error }}</p>{% endif %}
-{% if e.results %}
-<table><thead><tr><th>প্ল্যাটফর্ম</th><th>অ্যাকাউন্ট</th><th>ফলাফল</th></tr></thead><tbody>
-{% for r in e.results %}
-<tr><td>{{ r.platform }}</td><td>{{ r.label }}</td>
-<td>{% if r.ok %}পোস্ট হয়েছে{% if r.url %} — <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্টটি দেখুন</a>{% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}{% else %}হয়নি — {{ r.error }}{% endif %}</td></tr>
-{% endfor %}
-</tbody></table>
-{% endif %}
+<p class="hist-title">{{ e.title or e.video }}</p>
+{% if e.title %}<p class="hist-file">{{ e.video }}</p>{% endif %}
+<p class="hist-meta"><span class="nowrap">{{ e.created_display }}</span> · {% if e.source == "scheduled" %}শিডিউল থেকে{% else %}সরাসরি পোস্ট{% endif %}{% if e.results_display %} · {% for r in e.results_display %}{{ brand_logo(r.platform_key, 'logo-sm') }} {% endfor %}{% endif %}</p>
+{% if e.caption %}<p class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ e.caption }}</p>{% endif %}
+{% if e.error %}<p><span class="badge bad">✕ হয়নি</span> <span class="result-error">{{ e.error_bn }}</span></p>
+<details class="raw-error"><summary>আসল error দেখুন</summary><code>{{ e.error }}</code></details>{% endif %}
+{% if e.results_display %}{{ result_rows(e.results_display) }}{% endif %}
 {% if e.fail_count %}
 <form method="post" action="/admin/social/history" onsubmit="return confirm('ব্যর্থ অ্যাকাউন্টগুলোতে আবার পাঠাবেন? আগে প্ল্যাটফর্মে দেখে নিন পোস্ট আসলে গেছে কিনা।');">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <input type="hidden" name="action" value="retry">
 <input type="hidden" name="entry_id" value="{{ e.id }}">
-<button type="submit">আবার পাঠান (ব্যর্থ {{ e.fail_count }}টি)</button></form>
+<button type="submit" class="secondary">আবার পাঠান (ব্যর্থ {{ e.fail_count|bn }}টি)</button></form>
 {% endif %}
 </div>
 </div>

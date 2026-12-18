@@ -6796,6 +6796,8 @@ _SOCIAL_MANUAL_ONLY = {
     "snackvideo": "SnackVideo — কোনো public posting API নেই; ভিডিও ডাউনলোড করে SnackVideo অ্যাপ থেকে পোস্ট করুন।",
     "imo": "IMO — কোনো public posting API নেই; ভিডিও ডাউনলোড করে IMO অ্যাপ থেকে পোস্ট করুন।",
 }
+_SOCIAL_MANUAL_NAMES = {"whatsapp": "WhatsApp", "likee": "Likee",
+                        "snackvideo": "SnackVideo", "imo": "IMO"}
 
 
 # SOCIAL_REMOVE_SAFETY_V1: Remove asks first, and a removed account can
@@ -6818,16 +6820,72 @@ def _social_readd_anchor(platform):
     return "fb-token-paste" if platform == "facebook" else "platform-" + str(platform)
 
 
+_BN_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+_BN_MONTHS = ("জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন",
+              "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর")
+
+
+def _bn_digits(value):
+    """ASCII digits -> Bangla numerals (display only)."""
+    return str(value).translate(_BN_DIGITS)
+
+
+@app.template_filter("bn")
+def _bn_filter(value):
+    return _bn_digits(value)
+
+
+def _bn_time_text(hour, minute):
+    """24h -> Bangla 12h with day-part: 'রাত ৯:০৫'."""
+    if hour < 4:
+        part = "রাত"
+    elif hour < 6:
+        part = "ভোর"
+    elif hour < 12:
+        part = "সকাল"
+    elif hour < 16:
+        part = "দুপুর"
+    elif hour < 18:
+        part = "বিকেল"
+    elif hour < 20:
+        part = "সন্ধ্যা"
+    else:
+        part = "রাত"
+    h12 = hour % 12 or 12
+    return "%s %s:%s" % (part, _bn_digits(h12), _bn_digits("%02d" % minute))
+
+
+def _bn_date_parts(year, month, day):
+    return "%s %s %s" % (_bn_digits(day), _BN_MONTHS[month - 1],
+                         _bn_digits(year))
+
+
+def _bn_datetime_display(text):
+    """Stored 'YYYY-MM-DD HH:MM' -> Bangla display text. Anything else
+    is returned with Bangla numerals only (never invented)."""
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})",
+                     str(text or "").strip())
+    if not m:
+        m2 = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", str(text or "").strip())
+        if m2:
+            y, mo, d = (int(x) for x in m2.groups())
+            return _bn_date_parts(y, mo, d)
+        return _bn_digits(text or "")
+    y, mo, d, h, mi = (int(x) for x in m.groups())
+    return _bn_date_parts(y, mo, d) + ", " + _bn_time_text(h, mi)
+
+
 def _social_date_text(ts):
-    """Epoch -> 'YYYY-MM-DD' in server local time, or '' if unknown.
-    Never invents a date: unknown/zero/negative stays empty."""
+    """Epoch -> Bangla date ('৩০ নভেম্বর ২০২৬') in server local time,
+    or '' if unknown. Never invents a date."""
     try:
         ts = float(ts)
     except (TypeError, ValueError):
         return ""
     if ts <= 0:
         return ""
-    return time.strftime("%Y-%m-%d", time.localtime(ts))
+    t = time.localtime(ts)
+    return _bn_date_parts(t.tm_year, t.tm_mon, t.tm_mday)
 
 
 def _social_datetime_text(ts):
@@ -6854,7 +6912,7 @@ def _social_expiry_warning(acct, now=None):
             return "Token-এর মেয়াদ শেষ — আবার যুক্ত করুন।"
         days = (expires_at - now) / 86400
         if days <= 7:
-            return "Token-এর মেয়াদ শীঘ্রই শেষ হবে (প্রায় %d দিন বাকি) — আগে থেকে আবার যুক্ত করে রাখুন।" % max(1, int(days + 0.5))
+            return "Token-এর মেয়াদ শীঘ্রই শেষ হবে (প্রায় %s দিন বাকি) — আগে থেকে আবার যুক্ত করে রাখুন।" % _bn_digits(max(1, int(days + 0.5)))
         return ""
     last = acct.get("last_test_at")
     try:
@@ -6869,7 +6927,7 @@ def _social_expiry_warning(acct, now=None):
 
 
 def _social_health_text(acct):
-    last = _social_datetime_text(acct.get("last_test_at"))
+    last = _bn_datetime_display(_social_datetime_text(acct.get("last_test_at")))
     if not last:
         return "শেষ টেস্ট: এখনো করা হয়নি"
     ok = acct.get("last_test_ok")
@@ -7005,6 +7063,66 @@ def _social_public_accounts(platform=None):
             "extra": extra,
         })
     return out
+
+
+def _social_friendly_error(raw):
+    """Raw provider error -> one plain Bangla sentence for the UI.
+    The raw text stays available in an expandable detail; nothing is
+    hidden and no cause is invented beyond the known patterns."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    low = text.lower()
+    if any(k in low for k in ("expired", "invalid oauth", "invalid access token",
+                              "token", "unauthorized", "401", "মেয়াদ শেষ")):
+        return "সংযোগের মেয়াদ শেষ বা token সঠিক নয় — সোশ্যাল মিডিয়া পেজ থেকে আবার যুক্ত করে টেস্ট করুন।"
+    if any(k in low for k in ("permission", "scope", "not authorized",
+                              "forbidden", "403")):
+        return "এই অ্যাকাউন্টে পোস্ট করার অনুমতি নেই — অনুমতি দিয়ে আবার যুক্ত করুন।"
+    if any(k in low for k in ("quota", "rate limit", "too many", "429")):
+        return "প্ল্যাটফর্মের সীমা শেষ হয়েছে — কিছুক্ষণ পরে আবার চেষ্টা করুন।"
+    if any(k in low for k in ("timeout", "timed out", "connection",
+                              "network", "সংযোগ ব্যর্থ")):
+        return "ইন্টারনেট সংযোগে সমস্যা হয়েছে — সংযোগ ঠিক করে আবার পাঠান।"
+    if any(k in low for k in ("not found", "404", "পাওয়া যায়নি")):
+        return "অ্যাকাউন্ট বা ভিডিও পাওয়া যায়নি — অ্যাকাউন্ট যুক্ত আছে কিনা দেখুন।"
+    if "private" in low:
+        return "পোস্টটি private হয়েছে — প্ল্যাটফর্মের অনুমোদন ছাড়া public পোস্ট হবে না।"
+    return "পোস্ট করা যায়নি — নিচে আসল error দেখে ঠিক করুন।"
+
+
+def _social_enrich_results(results):
+    """Display rows for stored/fresh results: platform key (inferred
+    from the account id for old rows), the account's current profile
+    picture, and a Bangla failure sentence. Display only."""
+    by_id = {a["id"]: a for a in _social_public_accounts()}
+    out = []
+    for r in results or []:
+        if not isinstance(r, dict):
+            continue
+        row = dict(r)
+        key = str(row.get("platform_key") or "")
+        if not key:
+            aid = str(row.get("account_id") or "")
+            key = aid.split(":", 1)[0] if ":" in aid else ""
+        row["platform_key"] = key
+        if not row.get("platform"):
+            row["platform"] = _SOCIAL_PLATFORMS.get(key, {}).get("label", key)
+        acct = by_id.get(str(row.get("account_id") or ""))
+        row["picture_url"] = acct["picture_url"] if acct else ""
+        if acct and not row.get("label"):
+            row["label"] = acct["label"]
+        row["error_bn"] = _social_friendly_error(row.get("error"))
+        out.append(row)
+    return out
+
+
+def _social_video_title(video_name):
+    """Product name for a finished video ('' when unknown)."""
+    for v in _social_finished_videos():
+        if v["name"] == video_name:
+            return str(v.get("title") or "")
+    return ""
 
 
 def _social_redirect_uri(platform):
@@ -7407,6 +7525,49 @@ def _social_fb_page_picture(token, page_id):
             return url
     except Exception:
         pass
+    return ""
+
+
+def _social_store_picture(data, acct, url):
+    """Store a fetched profile-picture URL on the account (display
+    only). Empty/invalid URLs change nothing — the UI shows the
+    account's initial letter instead. Never breaks connect/Test."""
+    url = str(url or "").strip()
+    if not url or not (url.startswith("https://")
+                       or url.startswith("/admin/social/avatar/")):
+        return
+    try:
+        extra = dict(acct.get("extra") or {})
+        if extra.get("picture_url") != url:
+            extra["picture_url"] = url
+            _social_update_account(data, acct["id"], {"extra": extra})
+    except Exception:
+        pass
+
+
+def _social_telegram_has_photo(bot_token, chat_id):
+    """True when the Telegram channel/group has a profile photo.
+    The photo itself is served through the admin avatar route — the
+    bot token must never appear in a stored/displayed URL."""
+    try:
+        resp = requests.get(
+            "https://api.telegram.org/bot" + str(bot_token) + "/getChat",
+            params={"chat_id": chat_id}, timeout=30)
+        body = _social_http_ok(resp)
+        result = body.get("result") if isinstance(body, dict) else None
+        photo = result.get("photo") if isinstance(result, dict) else None
+        return bool(resp.status_code == 200 and isinstance(photo, dict)
+                    and photo.get("big_file_id"))
+    except Exception:
+        return False
+
+
+def _social_youtube_picture(snippet):
+    thumbs = (snippet or {}).get("thumbnails") or {}
+    for size in ("medium", "default", "high"):
+        url = str((thumbs.get(size) or {}).get("url") or "").strip()
+        if url.startswith("https://"):
+            return url
     return ""
 
 
@@ -8177,32 +8338,34 @@ def _social_test_account_inner(acct, data):
                 return False, err
             node = str(acct["remote_id"])
             resp = requests.get(_social_graph_base() + "/" + node,
-                                params={"fields": "id,name,username", "access_token": token}, timeout=30)
+                                params={"fields": "id,name,username,profile_picture_url", "access_token": token}, timeout=30)
             body = _social_http_ok(resp)
             if resp.status_code != 200 or not body.get("id"):
                 return False, _social_error_text(body, f"Test ব্যর্থ (HTTP {resp.status_code}) — token-এর মেয়াদ শেষ হতে পারে, আবার Connect করুন।")
-            # SOCIAL_FIXES_V1: refresh the Page's profile picture on
-            # every Test (the CDN URL is display-only and can change).
-            # A failed picture fetch never fails the Test itself.
+            # Refresh the profile picture on every Test (CDN URLs are
+            # display-only and can change). A failed picture fetch
+            # never fails the Test itself.
             if platform == "facebook":
-                pic = _social_fb_page_picture(token, node)
-                if pic:
-                    extra = dict(acct.get("extra") or {})
-                    if extra.get("picture_url") != pic:
-                        extra["picture_url"] = pic
-                        _social_update_account(data, acct["id"], {"extra": extra})
+                _social_store_picture(data, acct,
+                                      _social_fb_page_picture(token, node))
+            else:
+                _social_store_picture(
+                    data, acct, str(body.get("profile_picture_url") or ""))
             return True, "সংযোগ ঠিক আছে: " + str(body.get("name") or body.get("username") or node)
         if platform == "tiktok":
             token, err = _social_access_token(acct, data)
             if err:
                 return False, err
             resp = requests.post(
-                "https://open.tiktokapis.com/v2/user/info/?fields=display_name",
+                "https://open.tiktokapis.com/v2/user/info/?fields=display_name,avatar_url",
                 headers={"Authorization": "Bearer " + token}, timeout=30)
             body = _social_http_ok(resp)
             if resp.status_code != 200 or not isinstance(body.get("data"), dict) \
                     or not body["data"].get("user", {}).get("display_name"):
                 return False, _social_error_text(body, f"Test ব্যর্থ (HTTP {resp.status_code}) — আবার Connect করুন।")
+            _social_store_picture(
+                data, acct,
+                str(body["data"]["user"].get("avatar_url") or ""))
             return True, "সংযোগ ঠিক আছে: " + str(body["data"]["user"]["display_name"])
         if platform == "youtube":
             token, err = _social_access_token(acct, data)
@@ -8214,6 +8377,9 @@ def _social_test_account_inner(acct, data):
             body = _social_http_ok(resp)
             if resp.status_code != 200 or not (body.get("items") or []):
                 return False, _social_error_text(body, f"Test ব্যর্থ (HTTP {resp.status_code}) — আবার Connect করুন।")
+            _social_store_picture(
+                data, acct,
+                _social_youtube_picture(body["items"][0].get("snippet")))
             return True, "সংযোগ ঠিক আছে: " + str(body["items"][0].get("snippet", {}).get("title") or "")
         if platform == "telegram":
             bot_token = str(acct.get("access_token") or "").strip()
@@ -8221,6 +8387,11 @@ def _social_test_account_inner(acct, data):
             body = _social_http_ok(resp)
             if resp.status_code != 200 or not isinstance(body.get("result"), dict):
                 return False, _social_error_text(body, "Telegram bot token সঠিক নয়।")
+            if acct.get("id") and acct.get("remote_id") and \
+                    _social_telegram_has_photo(bot_token, acct["remote_id"]):
+                _social_store_picture(
+                    data, acct,
+                    "/admin/social/avatar/" + str(acct["id"]))
             return True, "সংযোগ ঠিক আছে: @" + str(body["result"].get("username") or "")
     except Exception as exc:
         return False, "Test-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
@@ -8398,7 +8569,10 @@ def _social_duplicate_posts(video, account_ids):
                 out.append({"label": r.get("label") or r.get("platform") or "",
                             "platform": r.get("platform") or "",
                             "url": r.get("url"),
-                            "created_text": entry.get("created_text") or ""})
+                            "created_text": _bn_datetime_display(
+                                entry.get("created_text") or ""),
+                            "platform_key": str(r.get("platform_key") or
+                                                str(r.get("account_id") or "").split(":", 1)[0])})
     return out
 
 
@@ -8853,12 +9027,14 @@ def _schedule_relative_text(epoch, now=None):
     if mins < 1:
         return "আর ১ মিনিটের মধ্যে"
     if mins < 60:
-        return "আর %d মিনিট পরে" % mins
+        return "আর %s মিনিট পরে" % _bn_digits(mins)
     hours, rem = divmod(mins, 60)
     if hours < 24:
-        return "আর %d ঘণ্টা %d মিনিট পরে" % (hours, rem) if rem else "আর %d ঘণ্টা পরে" % hours
+        return ("আর %s ঘণ্টা %s মিনিট পরে" % (_bn_digits(hours), _bn_digits(rem))
+                if rem else "আর %s ঘণ্টা পরে" % _bn_digits(hours))
     days, rem_h = divmod(hours, 24)
-    return "আর %d দিন %d ঘণ্টা পরে" % (days, rem_h) if rem_h else "আর %d দিন পরে" % days
+    return ("আর %s দিন %s ঘণ্টা পরে" % (_bn_digits(days), _bn_digits(rem_h))
+            if rem_h else "আর %s দিন পরে" % _bn_digits(days))
 
 
 _BANGLA_WEEKDAYS = ("সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার",
@@ -8874,7 +9050,8 @@ def _schedule_day_label(epoch, now=None):
         return "আজ"
     if delta == 1:
         return "আগামীকাল"
-    return "%s (%s)" % (_BANGLA_WEEKDAYS[day.weekday()], day.isoformat())
+    return "%s, %s %s" % (_BANGLA_WEEKDAYS[day.weekday()],
+                          _bn_digits(day.day), _BN_MONTHS[day.month - 1])
 
 
 def _schedule_bulk_create(videos, account_ids, caption, template_id,
@@ -9798,11 +9975,23 @@ def _admin_social_live_page():
             "saved_key_masked": _social_mask(saved_key) if saved_key else "—",
             "has_key": bool(saved_key),
         })
+    titles = {v["name"]: str(v.get("title") or "") for v in videos}
+    live_history = _live_history()
+    for sess in live_history:
+        sess["title"] = titles.get(str(sess.get("video") or ""), "")
+        sess["started_display"] = _bn_datetime_display(
+            sess.get("started_at_text") or "")
+    state = _live_status()
+    if isinstance(state.get("session"), dict) and state["session"].get("video"):
+        state["session"]["title"] = titles.get(
+            str(state["session"].get("video") or ""), "")
+        state["session"]["started_display"] = _bn_datetime_display(
+            state["session"].get("started_at_text") or "")
     return render_template(
         "admin_social_live.html", csrf=_admin_csrf(), message=message,
         videos=videos, destinations=destinations,
-        durations=_LIVE_DURATIONS, state=_live_status(),
-        history=_live_history(),
+        durations=_LIVE_DURATIONS, state=state,
+        history=live_history,
         youtube_restored=bool(keys.get("youtube_restored")),
     )
 
@@ -9882,11 +10071,15 @@ def _admin_social_page():
                 if not ok:
                     message = "Telegram bot যাচাই ব্যর্থ: " + test_msg
                 else:
+                    tg_extra = {"chat_id": chat_id}
+                    if _social_telegram_has_photo(bot_token, chat_id):
+                        tg_extra["picture_url"] = \
+                            "/admin/social/avatar/telegram:" + chat_id
                     _social_save_accounts(data, [{
                         "id": "telegram:" + chat_id, "platform": "telegram",
                         "label": "Telegram " + chat_id, "remote_id": chat_id,
                         "access_token": bot_token, "expires_at": None,
-                        "extra": {"chat_id": chat_id}}])
+                        "extra": tg_extra}])
                     message = "Telegram সংযোগ হয়েছে (" + test_msg + ")। Bot-কে channel-এ Admin বানাতে ভুলবেন না।"
         elif action == "remove_account":
             # SOCIAL_REMOVE_SAFETY_V1: Remove deletes ONLY this account
@@ -10032,7 +10225,9 @@ def _admin_social_page():
     connected = _social_public_accounts()
     return render_template(
         "admin_social.html", csrf=_admin_csrf(), message=message,
-        platforms=platforms, manual_only=_SOCIAL_MANUAL_ONLY,
+        platforms=platforms,
+        manual_only=[{"key": k, "name": _SOCIAL_MANUAL_NAMES.get(k, k),
+                      "line": v} for k, v in _SOCIAL_MANUAL_ONLY.items()],
         fb_paste_pages=fb_paste_pages, readd=readd,
         connected=connected, videos=_social_finished_videos(),
         scheduled_count=len([p for p in _schedule_load().get("posts", [])
@@ -10117,18 +10312,22 @@ def _social_callback(platform):
                 else:
                     ig_resp = requests.get(
                         _social_graph_base() + "/" + str(page["id"]),
-                        params={"fields": "instagram_business_account{id,username}",
+                        params={"fields": "instagram_business_account{id,username,profile_picture_url}",
                                 "access_token": page_token}, timeout=30)
                     ig_body = _social_http_ok(ig_resp)
                     ig_acct = ig_body.get("instagram_business_account") if isinstance(ig_body, dict) else None
                     if isinstance(ig_acct, dict) and ig_acct.get("id"):
+                        ig_extra = {"page_id": str(page["id"]),
+                                    "page_name": str(page.get("name") or "")}
+                        ig_pic = str(ig_acct.get("profile_picture_url") or "")
+                        if ig_pic.startswith("https://"):
+                            ig_extra["picture_url"] = ig_pic
                         new_accounts.append({
                             "id": "instagram:" + str(ig_acct["id"]), "platform": "instagram",
                             "label": "@" + str(ig_acct.get("username") or ig_acct["id"]),
                             "remote_id": str(ig_acct["id"]), "access_token": page_token,
                             "expires_at": None,
-                            "extra": {"page_id": str(page["id"]),
-                                      "page_name": str(page.get("name") or "")}})
+                            "extra": ig_extra})
             if not new_accounts:
                 session["_admin_flash_message"] = ("Instagram: কোনো Page-এর সঙ্গে Business/Creator Instagram অ্যাকাউন্ট "
                                                    "যুক্ত নেই। Page Settings → Linked accounts থেকে Instagram যুক্ত করুন।")
@@ -10143,12 +10342,16 @@ def _social_callback(platform):
             body = _social_http_ok(resp)
             user = body.get("data", {}).get("user", {}) if isinstance(body.get("data"), dict) else {}
             open_id = str(tokens.get("open_id") or user.get("open_id") or "tiktok")
+            tt_extra = {}
+            tt_pic = str(user.get("avatar_url") or "")
+            if tt_pic.startswith("https://"):
+                tt_extra["picture_url"] = tt_pic
             _social_save_accounts(data, [{
                 "id": "tiktok:" + open_id, "platform": "tiktok",
                 "label": str(user.get("display_name") or open_id), "remote_id": open_id,
                 "access_token": token, "refresh_token": tokens.get("refresh_token"),
                 "expires_at": time.time() + int(tokens.get("expires_in") or 86400),
-                "extra": {}}])
+                "extra": tt_extra}])
             session["_admin_flash_message"] = "TikTok অ্যাকাউন্ট যুক্ত হয়েছে।"
         elif platform == "youtube":
             token = str(tokens["access_token"])
@@ -10164,18 +10367,64 @@ def _social_callback(platform):
             for item in items:
                 if not isinstance(item, dict) or not item.get("id"):
                     continue
+                yt_extra = {}
+                yt_pic = _social_youtube_picture(item.get("snippet"))
+                if yt_pic:
+                    yt_extra["picture_url"] = yt_pic
                 new_accounts.append({
                     "id": "youtube:" + str(item["id"]), "platform": "youtube",
                     "label": str(item.get("snippet", {}).get("title") or item["id"]),
                     "remote_id": str(item["id"]), "access_token": token,
                     "refresh_token": tokens.get("refresh_token"),
                     "expires_at": time.time() + int(tokens.get("expires_in") or 3600),
-                    "extra": {}})
+                    "extra": yt_extra})
             count = _social_save_accounts(data, new_accounts)
             session["_admin_flash_message"] = f"YouTube: {count}টি channel যুক্ত হয়েছে।"
     except Exception as exc:
         session["_admin_flash_message"] = "Connect-এর পর অ্যাকাউন্ট পড়া যায়নি: " + _social_clean_log(str(exc))[:300]
     return redirect(url_for("_admin_social_page"))
+
+
+@app.route("/admin/social/avatar/<path:account_id>", methods=["GET"])
+def _social_avatar(account_id):
+    """Telegram channel/group profile photo, proxied server-side:
+    Telegram file URLs embed the bot token, so the token is used
+    here only and never reaches the browser. Admin only."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    acct = _social_account(account_id)
+    if not acct or acct.get("platform") != "telegram":
+        abort(404)
+    bot_token = str(acct.get("access_token") or "")
+    chat_id = str(acct.get("remote_id") or "")
+    try:
+        resp = requests.get(
+            "https://api.telegram.org/bot" + bot_token + "/getChat",
+            params={"chat_id": chat_id}, timeout=30)
+        body = _social_http_ok(resp)
+        photo = ((body.get("result") or {}).get("photo") or {})
+        file_id = str(photo.get("big_file_id") or "")
+        if not file_id:
+            abort(404)
+        resp = requests.get(
+            "https://api.telegram.org/bot" + bot_token + "/getFile",
+            params={"file_id": file_id}, timeout=30)
+        body = _social_http_ok(resp)
+        file_path = str((body.get("result") or {}).get("file_path") or "")
+        if not file_path or ".." in file_path:
+            abort(404)
+        img = requests.get(
+            "https://api.telegram.org/file/bot" + bot_token + "/" + file_path,
+            timeout=30)
+        if img.status_code != 200 or not img.content:
+            abort(404)
+        return Response(
+            img.content,
+            mimetype=img.headers.get("Content-Type") or "image/jpeg",
+            headers={"Cache-Control": "private, max-age=3600"})
+    except Exception:
+        abort(404)
 
 
 @app.route("/admin/social/post", methods=["GET", "POST"])
@@ -10419,7 +10668,8 @@ def _admin_social_post_page():
             videos=videos, accounts=accounts, platforms=platforms,
             selected_video=selected_name, selected_job_id=selected_job_id,
             caption=caption, fields=fields, thumb_url=thumb_url,
-            video_info=video_info, warnings=warnings, results=results,
+            video_info=video_info, warnings=warnings,
+            results=_social_enrich_results(results) if results else results,
             thumb_source=thumb_source, product_photo_url=product_photo_url,
             product_photo_available=product_photo_available,
             selected_size=selected_size, cover_ms=cover_ms,
@@ -10505,20 +10755,34 @@ def _admin_social_scheduled_page():
                   key=lambda p: float(p.get("sent_at") or p.get("created_at") or 0),
                   reverse=True)
     account_labels = {a["id"]: a for a in _social_public_accounts()}
-    # Display labels: the live account's label when it still exists,
-    # else the label stored at schedule time, else the account id.
+    # Display accounts: the live account (label + platform + picture)
+    # when it still exists, else the label stored at schedule time
+    # with the platform inferred from the account id.
+    titles = {v["name"]: str(v.get("title") or "")
+              for v in _social_finished_videos()}
     for post in posts:
         stored = post.get("account_labels") if isinstance(post.get("account_labels"), dict) else {}
         display = []
+        chips = []
         for aid in post.get("account_ids") or []:
             acct = account_labels.get(aid)
             if acct:
                 display.append(acct.get("label") or aid)
-            elif stored.get(aid):
-                display.append(stored[aid])
+                chips.append(acct)
             else:
-                display.append(aid)
+                label = stored.get(aid) or aid
+                display.append(label)
+                chips.append({
+                    "id": aid, "label": label,
+                    "platform": str(aid).split(":", 1)[0] if ":" in str(aid) else "",
+                    "picture_url": ""})
         post["account_labels_display"] = display
+        post["account_chips"] = chips
+        post["title"] = titles.get(str(post.get("video") or ""), "")
+        post["scheduled_display"] = _bn_datetime_display(
+            post.get("scheduled_at_text") or "")
+        post["results_display"] = _social_enrich_results(post.get("results"))
+        post["error_bn"] = _social_friendly_error(post.get("error"))
     now = time.time()
     for post in upcoming:
         post["relative_text"] = _schedule_relative_text(post.get("scheduled_at"), now)
@@ -10539,8 +10803,16 @@ def _admin_social_scheduled_page():
         week.append({"label": _schedule_day_label(
                         _sched_dt.datetime(day.year, day.month, day.day, 12,
                                            tzinfo=_SCHEDULED_TZ).timestamp(), now),
+                     "weekday": _BANGLA_WEEKDAYS[day.weekday()],
+                     "date_text": "%s %s" % (_bn_digits(day.day),
+                                             _BN_MONTHS[day.month - 1]),
                      "count": len(day_posts),
-                     "times": [str(p.get("scheduled_at_text") or "")[11:] for p in day_posts]})
+                     "count_bn": _bn_digits(len(day_posts)),
+                     "times": [_bn_time_text(
+                         int(str(p.get("scheduled_at_text") or "00:00")[11:13] or 0),
+                         int(str(p.get("scheduled_at_text") or "00:00")[14:16] or 0))
+                         for p in day_posts
+                         if len(str(p.get("scheduled_at_text") or "")) >= 16]})
     return render_template(
         "admin_social_scheduled.html", csrf=_admin_csrf(), message=message,
         upcoming=upcoming, grouped_upcoming=grouped, week=week,
@@ -10566,9 +10838,18 @@ def _admin_social_history_page():
             _ok, message = _post_history_retry(request.form.get("entry_id", ""))
         else:
             message = "সঠিক কাজ নির্বাচন করুন।"
+    titles = {v["name"]: str(v.get("title") or "")
+              for v in _social_finished_videos()}
+    history = _post_history()
+    for entry in history:
+        entry["title"] = titles.get(str(entry.get("video") or ""), "")
+        entry["created_display"] = _bn_datetime_display(
+            entry.get("created_text") or "")
+        entry["results_display"] = _social_enrich_results(entry.get("results"))
+        entry["error_bn"] = _social_friendly_error(entry.get("error"))
     return render_template(
         "admin_social_history.html", csrf=_admin_csrf(), message=message,
-        history=_post_history())
+        history=history)
 
 
 @app.route("/admin/social/templates", methods=["POST"])

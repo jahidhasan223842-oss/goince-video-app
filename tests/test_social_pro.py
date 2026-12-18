@@ -315,9 +315,12 @@ class SocialProTests(unittest.TestCase):
         self._seed([self._fb(label="Goince"), self._fb(
             id="facebook:222", label="Moner Abeg", remote_id="222")])
         html = self.client.get("/admin/social").get_data(as_text=True)
-        self.assertIn("যুক্ত অ্যাকাউন্ট (2টি)", html)
-        self.assertIn("Goince ✓", html)
-        self.assertIn("Moner Abeg ✓", html)
+        self.assertIn("যুক্ত অ্যাকাউন্ট (২টি)", html)
+        # SOCIAL_LOGOS_V1: chips carry logo + name + platform + ✓.
+        self.assertIn('data-account-chip="facebook"', html)
+        self.assertIn("Goince", html)
+        self.assertIn("Moner Abeg", html)
+        self.assertIn("acct-chip-ok", html)
         self.assertIn("শেষ টেস্ট:", html)
         # Token path before the advanced Client ID/Secret details.
         self.assertLess(html.index("Token দিয়ে যুক্ত করুন"),
@@ -351,7 +354,7 @@ class SocialProTests(unittest.TestCase):
         html = self.client.get("/admin/social/scheduled").get_data(as_text=True)
         self.assertIn("সাপ্তাহিক বাল্ক শিডিউল", html)
         self.assertIn("আগামী ৭ দিন", html)
-        self.assertIn("আর 1 ঘণ্টা", html)
+        self.assertIn("আর ১ ঘণ্টা", html)
         self.assertIn("ক্যাপশন বদলান", html)
         self.assertIn("রাত ৮–১০টা", html)
 

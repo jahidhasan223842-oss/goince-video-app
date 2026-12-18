@@ -1145,7 +1145,7 @@ class SocialMediaTests(unittest.TestCase):
         for marker in ('id="videoPreview"', 'id="videoPreviewFrame"',
                        'id="vp-info"', 'src="/output/' + VIDEO_NAME + '"',
                        'name="thumb_source"', 'id="thumbSourcePhoto"',
-                       'id="pv-fb-avatar-img"', 'id="pv-fb-avatar-letter"'):
+                       'id="pv-fb-page"', 'pv-account-name'):  # SOCIAL_LOGOS_V1
             self.assertIn(marker, html)
         photo_input = re.search(
             r'<input[^>]*name="thumb_source"[^>]*value="photo"[^>]*>', html)
@@ -1263,7 +1263,7 @@ class SocialMediaTests(unittest.TestCase):
         self.assertIn("https://example.com/pic.jpg", html)
         html = self._page_html(self.client.get("/admin/social/post"))
         self.assertIn('data-picture="https://example.com/pic.jpg"', html)
-        self.assertIn('id="pv-fb-avatar-img"', html)
+        self.assertIn('id="pv-fb-page"', html)  # SOCIAL_LOGOS_V1 preview account
 
         # Picture fetch fails -> Test still succeeds, initial letter
         # fallback shows instead of a blank box, nothing stored.

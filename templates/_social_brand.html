@@ -1,0 +1,84 @@
+{# SOCIAL_LOGOS_V1: real platform logos as inline SVG (no external
+   assets / CDN) + one consistent account avatar (profile picture with
+   a small platform-logo badge on its corner). Used on every social
+   page so an account is always recognisable by its platform — two
+   accounts with the same name on different platforms (e.g. "Goince"
+   on Facebook and on Instagram) are distinguishable at a glance. #}
+{% macro brand_logo(key, cls='') -%}
+<span class="plat-logo plat-badge {{ cls }}" data-platform-logo="{{ key }}" role="img" aria-label="{{ {'facebook':'Facebook','instagram':'Instagram','tiktok':'TikTok','youtube':'YouTube','telegram':'Telegram','whatsapp':'WhatsApp','likee':'Likee','snackvideo':'SnackVideo','imo':'IMO','custom':'RTMP'}.get(key, key) }}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+{%- if key == 'facebook' -%}
+<path fill="#1877F2" d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.09 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.7 4.53-4.7 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.26h3.33l-.53 3.49h-2.8V24C19.62 23.1 24 18.1 24 12.07z"/>
+{%- elif key == 'instagram' -%}
+<defs><linearGradient id="igGrad" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#FEDA75"/><stop offset=".35" stop-color="#FA7E1E"/><stop offset=".65" stop-color="#D62976"/><stop offset=".85" stop-color="#962FBF"/><stop offset="1" stop-color="#4F5BD5"/></linearGradient></defs>
+<rect width="24" height="24" rx="6.5" fill="url(#igGrad)"/>
+<rect x="4.6" y="4.6" width="14.8" height="14.8" rx="4.4" fill="none" stroke="#fff" stroke-width="1.9"/>
+<circle cx="12" cy="12" r="3.6" fill="none" stroke="#fff" stroke-width="1.9"/>
+<circle cx="17.1" cy="6.9" r="1.25" fill="#fff"/>
+{%- elif key == 'tiktok' -%}
+<rect width="24" height="24" rx="6" fill="#010101"/>
+<g fill="none" stroke-width="2.1" stroke-linecap="round"><path d="M15.4 4.2v9.9" stroke="#25F4EE" transform="translate(-.9 .7)"/><path d="M15.4 4.2v9.9" stroke="#FE2C55" transform="translate(.9 -.7)"/><path d="M15.4 4.2v9.9" stroke="#fff"/></g>
+<path d="M15.4 4.2c.35 2.15 1.75 3.55 3.95 3.85" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/>
+<circle cx="11.2" cy="16.9" r="3.5" fill="none" stroke="#25F4EE" stroke-width="2.1" transform="translate(-.7 .5)"/>
+<circle cx="11.2" cy="16.9" r="3.5" fill="none" stroke="#FE2C55" stroke-width="2.1" transform="translate(.7 -.5)"/>
+<circle cx="11.2" cy="16.9" r="3.5" fill="none" stroke="#fff" stroke-width="2.1"/>
+{%- elif key == 'youtube' -%}
+<rect x="1" y="4.6" width="22" height="14.8" rx="4.2" fill="#FF0000"/>
+<path fill="#fff" d="M10 8.7v6.6c0 .55.6.9 1.08.62l5.2-3.3c.45-.28.45-.95 0-1.24l-5.2-3.3C10.6 7.8 10 8.15 10 8.7z"/>
+{%- elif key == 'telegram' -%}
+<circle cx="12" cy="12" r="12" fill="#229ED9"/>
+<path fill="#fff" d="M17.9 6.1 5.6 10.85c-.84.33-.82 1.4.03 1.68l3.13 1.02 1.2 3.77c.17.53.85.72 1.29.36l1.72-1.4 3.1 2.3c.56.42 1.38.1 1.53-.6l2.2-10.6c.16-.78-.63-1.4-1.4-1.18zM9.9 13.1l6.9-4.35c.16-.1.33.12.18.24l-5.85 5.28-.23 2.32L9.9 13.1z"/>
+{%- elif key == 'whatsapp' -%}
+<circle cx="12" cy="12" r="12" fill="#25D366"/>
+<path fill="#fff" d="M12 4.4a7.55 7.55 0 0 0-6.45 11.55L4.6 19.4l3.52-.93A7.6 7.6 0 1 0 12 4.4zm3.72 10.68c-.16.45-.94.88-1.3.9-.33.03-.74.16-2.5-.52-2.1-.84-3.45-2.99-3.56-3.13-.1-.14-.85-1.13-.85-2.16 0-1.03.54-1.54.73-1.75.19-.21.42-.26.56-.26h.4c.13 0 .3-.05.47.36.17.42.58 1.43.63 1.53.05.11.09.24.02.38-.28.56-.58.73-.43.98.56.93 1.24 1.55 2.14 2 .24.12.38.1.52-.06l.7-.82c.15-.2.3-.17.5-.1l1.55.73c.2.1.34.15.39.23.05.09.05.5-.1.95z"/>
+{%- elif key == 'likee' -%}
+<defs><linearGradient id="likeeGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF2E63"/><stop offset="1" stop-color="#FF7A45"/></linearGradient></defs>
+<rect width="24" height="24" rx="6.5" fill="url(#likeeGrad)"/>
+<path fill="#fff" d="M12 19.2S5.2 15.4 5.2 10.3c0-2.5 1.9-4.3 4.1-4.3 1.1 0 2.1.55 2.7 1.4.6-.85 1.6-1.4 2.7-1.4 2.2 0 4.1 1.8 4.1 4.3 0 5.1-6.8 8.9-6.8 8.9z"/>
+{%- elif key == 'snackvideo' -%}
+<defs><linearGradient id="snackGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFB800"/><stop offset="1" stop-color="#FF5A1F"/></linearGradient></defs>
+<rect width="24" height="24" rx="6.5" fill="url(#snackGrad)"/>
+<path fill="#fff" d="M9.4 7.2v9.6c0 .6.66.97 1.18.66l7.6-4.8c.48-.3.48-1 0-1.31l-7.6-4.81c-.52-.33-1.18.04-1.18.66z"/>
+{%- elif key == 'imo' -%}
+<rect width="24" height="24" rx="6.5" fill="#1B9CE4"/>
+<path fill="#fff" d="M12 4.6c-4 0-7.2 2.9-7.2 6.5 0 2 1 3.8 2.6 5L6.7 19l3.1-1.4c.7.2 1.4.3 2.2.3 4 0 7.2-2.9 7.2-6.5S16 4.6 12 4.6z"/>
+<circle cx="8.7" cy="11.1" r="1.15" fill="#1B9CE4"/><circle cx="12" cy="11.1" r="1.15" fill="#1B9CE4"/><circle cx="15.3" cy="11.1" r="1.15" fill="#1B9CE4"/>
+{%- else -%}
+<rect width="24" height="24" rx="6.5" fill="#7C3AED"/>
+<circle cx="12" cy="12" r="2.2" fill="#fff"/>
+<path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.7 5.7a9 9 0 0 0 0 12.6M18.3 5.7a9 9 0 0 1 0 12.6" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/>
+{%- endif -%}
+</svg></span>
+{%- endmacro %}
+
+{% macro avatar(platform, label, picture_url='', cls='') -%}
+<span class="sp-avatar-wrap {{ cls }}" style="--brand:{{ {'facebook':'#1877F2','instagram':'#E1306C','tiktok':'#FE2C55','youtube':'#FF0000','telegram':'#229ED9'}.get(platform, '#8b5cf6') }}"><span class="sp-avatar-fallback">{{ (label or '?')[:1] }}</span>{% if picture_url %}<img src="{{ picture_url }}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'">{% endif %}<span class="avatar-badge">{{ brand_logo(platform) }}</span></span>
+{%- endmacro %}
+
+{% macro account_chip(a) -%}
+<span class="acct-chip" data-account-chip="{{ a.platform }}">{{ avatar(a.platform, a.label, a.picture_url, 'acct-chip-avatar') }}<span class="acct-chip-name">{{ a.label }}</span><span class="acct-chip-plat">{{ {'facebook':'Facebook','instagram':'Instagram','tiktok':'TikTok','youtube':'YouTube','telegram':'Telegram'}.get(a.platform, a.platform) }}</span><span class="acct-chip-ok" aria-hidden="true">✓</span></span>
+{%- endmacro %}
+
+{% macro warn_icon(cls='') -%}
+<svg class="inline-ic warn-ic {{ cls }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 22 20H2z"/><path d="M12 10v4.2M12 17.2h.01"/></svg>
+{%- endmacro %}
+
+{% macro bulb_icon(cls='') -%}
+<svg class="inline-ic bulb-ic {{ cls }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.7.5 1 1.2 1.1 2.1h4.8c.1-.9.4-1.6 1.1-2.1A6 6 0 0 0 12 3z"/></svg>
+{%- endmacro %}
+
+{% macro help_icon(cls='') -%}
+<svg class="inline-ic help-ic {{ cls }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path d="M9.6 9.3A2.6 2.6 0 1 1 12 12.2v1.3M12 17h.01"/></svg>
+{%- endmacro %}
+
+{% macro result_rows(results) -%}
+<div class="result-rows">
+{% for r in results %}
+<div class="result-row">
+{{ avatar(r.platform_key, r.label, r.picture_url, 'result-avatar') }}
+<div class="result-main"><b>{{ r.label }}</b> <span class="muted">{{ r.platform }}</span>
+{% if r.ok %}<span class="badge on">✓ পোস্ট হয়েছে</span>{% if r.url %} <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্টটি দেখুন</a>{% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}
+{% else %}<span class="badge bad">✕ হয়নি</span><br><span class="result-error">{{ r.error_bn or 'পোস্ট করা যায়নি।' }}</span>{% if r.error %}<details class="raw-error"><summary>আসল error দেখুন</summary><code>{{ r.error }}</code></details>{% endif %}{% endif %}
+</div></div>
+{% endfor %}
+</div>
+{%- endmacro %}

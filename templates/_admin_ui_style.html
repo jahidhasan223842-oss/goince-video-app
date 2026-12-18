@@ -144,10 +144,40 @@ details.help summary::-webkit-details-marker{display:none}
 details.help summary:after{content:"+";margin-left:auto;color:var(--blue);font-size:20px;font-weight:400}
 details.help[open] summary:after{content:"−"}
 details.help .help-body{padding:2px 16px 15px;border-top:1px solid var(--line);line-height:1.65;color:#c6cfef}
-/* Platform brand badge (coloured initial, no external assets). */
-.plat-badge{width:38px;height:38px;border-radius:11px;display:inline-grid;place-items:center;flex-shrink:0;
-color:#fff;font-weight:800;font-size:17px;background:var(--brand,#8b5cf6)}
-.plat-badge svg{width:20px;height:20px}
+/* SOCIAL_LOGOS_V1: real platform logos (inline SVG, no external assets). */
+.plat-logo{display:inline-grid;place-items:center;flex-shrink:0;width:38px;height:38px;border-radius:11px;background:transparent}
+.plat-logo svg{width:100%;height:100%;display:block;border-radius:inherit}
+.plat-logo.logo-sm{width:22px;height:22px;border-radius:6px}
+.plat-logo.logo-md{width:30px;height:30px;border-radius:9px}
+.plat-logo.logo-lg{width:44px;height:44px;border-radius:13px}
+.inline-ic{width:17px;height:17px;vertical-align:-3px;flex-shrink:0}
+.warn-ic{color:var(--amber)}.bulb-ic{color:#fde68a}.help-ic{color:var(--blue)}
+/* Account avatar: profile picture (or initial) + platform-logo badge. */
+.sp-avatar-wrap{position:relative;width:42px;height:42px;flex-shrink:0;display:inline-block}
+.sp-avatar-fallback{position:absolute;inset:0;display:grid;place-items:center;border-radius:50%;background:var(--brand,#8b5cf6);color:#fff;font-weight:800;font-size:18px}
+.sp-avatar-wrap>img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
+.avatar-badge{position:absolute;right:-4px;bottom:-4px;width:19px;height:19px;border-radius:50%;background:var(--bg);padding:1.5px;display:grid;place-items:center;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+.avatar-badge .plat-logo{width:100%;height:100%;border-radius:50%}
+.acct-chip{display:inline-flex;align-items:center;gap:8px;padding:5px 12px 5px 6px;border-radius:99px;border:1px solid rgba(74,222,128,.45);background:rgba(74,222,128,.08);margin:3px 4px 3px 0;font-weight:650;max-width:100%}
+.acct-chip-avatar{width:28px;height:28px}.acct-chip-avatar .sp-avatar-fallback{font-size:13px}
+.acct-chip-avatar .avatar-badge{width:15px;height:15px;right:-3px;bottom:-3px}
+.acct-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-chip-plat{color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
+.acct-chip-ok{color:var(--green);font-weight:800}
+.result-rows{display:grid;gap:8px;margin:10px 0}
+.result-row{display:flex;gap:12px;align-items:flex-start;background:rgba(9,13,34,.55);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.result-avatar{width:38px;height:38px}.result-main{flex:1;min-width:0;overflow-wrap:anywhere}
+.result-error{color:#fda4af}
+.raw-error{margin-top:4px}.raw-error summary{cursor:pointer;color:var(--muted);font-size:12.5px}
+.raw-error code{display:block;margin-top:4px;white-space:pre-wrap}
+.quiet-link{color:var(--muted);font-weight:650;cursor:pointer}
+.quiet-link:hover{color:#fff}
+button.quiet,.btn.quiet{background:transparent;color:var(--muted);border:1px solid var(--line);box-shadow:none;min-height:38px;padding:7px 13px}
+button.quiet:hover,.btn.quiet:hover{color:#fff;background:rgba(139,92,246,.12)}
+button:disabled{opacity:.38;filter:grayscale(.6)}
+.nowrap{white-space:nowrap}
+.thumb-placeholder{display:grid;place-items:center;background:rgba(139,92,246,.14);color:#c4b5fd;border:1px dashed rgba(167,139,250,.4);border-radius:8px}
+.thumb-placeholder svg{width:26px;height:26px}
 input[type=range]{padding:0;min-height:32px;accent-color:#8b5cf6;background:transparent;border:0}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:3px 11px;border-radius:20px;font-size:12.5px;
@@ -166,6 +196,8 @@ transform:translateX(-105%);transition:transform .22s ease;box-shadow:0 0 60px r
 body.nav-open .sidebar{transform:translateX(0)}
 .scrim{display:block;position:fixed;inset:0;background:rgba(3,6,18,.66);z-index:65;opacity:0;pointer-events:none;transition:opacity .22s}
 body.nav-open .scrim{opacity:1;pointer-events:auto}
+.sidebar{padding-bottom:0}
+.sidebar-foot{position:sticky;bottom:0;margin-top:auto;padding:12px 0 14px;background:var(--side);z-index:2}
 .main{padding:20px 13px 44px}
 h1{font-size:23px}.card{padding:17px 15px}
 .grid{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
