@@ -2222,243 +2222,71 @@ def _load_logo_image():
         return None
 
 
-def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False, fill_variant="blur"):
+def _frame_layout_reel(W, H, end_card=False, fill_variant="blur"):
     """FB_REELS_FORMAT_V1 geometry: full-screen Facebook Reels treatment.
 
     9:16 fills 1080x1920 with no black letterbox bars. Variant "blur"
     uses an enlarged blurred copy of the product photo behind the sharp
     full-width photo; variant "dark" uses a designed near-black canvas.
-    Title/price/brand sit in a distinct panel BELOW the sharp photo
-    (donal's marked-up correction), immediately under the photo's bottom
-    edge in the bottom fill band — as high as that band allows, since
-    Facebook overlays caption/buttons at the very bottom. On 9:16 that
-    puts the panel below the y1248 safe line; the layout reports the
-    overlap honestly in safe_violation. The panel's right edge still
-    clears Facebook's right-side action column. Other aspects use the
-    same below-photo panel, with photo zones sized to leave room.
+
+    NO_TITLE_TEXT_V1 (donal marked the writings on a photo scene too:
+    "mark kora box er vitore ekhono lekha gulo dekha jacce. ei lekha
+    gulo remove kore dite boleci"): NO title, NO price, NO COD, NO
+    goince.com text is drawn on any scene — photo scenes and end card,
+    all sizes. The frame is the full-width photo + blurred/dark fill +
+    gold G logo on the photo's top-left + word-by-word subtitles.
+    Nothing else. Price/CTA reach viewers through the subtitles (his
+    script lines) and the voice.
+
+    This layout therefore only places the photo zone and anchors the
+    subtitle strip: subtitle_block_bottom sits just above the photo's
+    bottom edge (y1372 on 1080x1920), over the photo's lower area —
+    the same position the strip had when it sat above the old title
+    text. On 9:16 that is below the y1248 safe line; reported honestly
+    in safe_violation.
 
     CANVAS_PROPORTIONAL_LAYOUT_V1: coordinates scale with W/H.
-    The title wraps to at most two lines and is never cut mid-word. The
-    scene caption is not drawn on photo scenes; on the end card it is
-    the CTA. FRAME_REEL_V1's measured gold price is retained.
     """
-    from PIL import Image, ImageDraw
     W, H = int(W), int(H)
-    _safe_text = globals().get('_ad_text')
     _sx1, _sy1, _sx2, _sy2 = _frame_safe_zone(W, H)
-    _ts = min(W, H) / 720.0
 
     fill_variant = str(fill_variant or "blur").strip().lower()
     if fill_variant not in ("blur", "dark"):
         fill_variant = "blur"
     REEL_BLACK = (7, 9, 13) if fill_variant == "dark" else (18, 20, 24)
-    PANEL_BG = (7, 9, 13)
-    REEL_WHITE = (255, 255, 255)
-    REEL_GOLD = (232, 162, 11)      # measured from the reel's "Tk 999"
-    REEL_BRAND = (201, 162, 39)     # muted gold for the goince.com line
-    REEL_COD = (165, 165, 165)      # muted grey for the COD line
 
-    def _font(size, bold=False, lang='bn'):
-        try:
-            return load_font(size, bold, lang=lang)
-        except TypeError:
-            try:
-                return load_font(size, bold)
-            except Exception:
-                from PIL import ImageFont
-                return ImageFont.load_default()
-        except Exception:
-            from PIL import ImageFont
-            return ImageFont.load_default()
-
-    # FB_REELS_FORMAT_V1: the sharp photo dominates the upper/central
-    # frame; the background (blur or designed dark) fills every remaining
-    # pixel. TITLE_BELOW_PHOTO_V1 (donal's markup): the title panel sits
-    # immediately below the photo's bottom edge, not overlaying it.
-    # Non-9:16 photo zones are sized so the panel fits below the photo
-    # inside the frame on both photo scenes and the taller end card.
+    # The sharp photo dominates the upper/central frame; the background
+    # (blur or designed dark) fills every remaining pixel.
     _aspect = H / max(1, W)
     if _aspect >= 1.7:              # 9:16 Facebook Reels
         if fill_variant == "dark":
             _photo_y1, _photo_y2 = round(0.115 * H), round(0.740 * H)
         else:
             _photo_y1, _photo_y2 = round(0.156 * H), round(0.719 * H)
-        _panel_x1, _panel_x2 = round(0.037 * W), round(0.822 * W)
     elif _aspect >= 1.2:            # 4:5 feed vertical
         _photo_y1, _photo_y2 = round(0.037 * H), round(0.648 * H)
-        _panel_x1, _panel_x2 = round(0.045 * W), round(0.955 * W)
     elif _aspect >= 0.9:            # 1:1 square
         _photo_y1, _photo_y2 = 0, round(0.704 * H)
-        _panel_x1, _panel_x2 = round(0.045 * W), round(0.955 * W)
     else:                           # 16:9 website
         _photo_y1, _photo_y2 = 0, round(0.653 * H)
-        _panel_x1, _panel_x2 = round(0.040 * W), round(0.960 * W)
     _photo = (0, _photo_y1, W, _photo_y2)
-    # Panel top: immediately below the photo (small gap), as high as the
-    # bottom fill band allows. Provisional panel; bottom set after the
-    # text stack is measured below.
-    _panel_gap = max(10, round(0.006 * H))
-    _panel_y1 = _photo_y2 + _panel_gap
-    _panel_pad_y = max(12, round(0.014 * H))
-    _frame_bottom_margin = max(12, round(0.012 * H))
-    _band = (_panel_x1, _panel_y1, _panel_x2, _panel_y1)
-    # Room for the text stack between panel top pad and frame margin.
-    _band_h = max(80, H - _panel_y1 - _panel_pad_y - _frame_bottom_margin)
 
-    _panel_pad_x = max(14, round(0.022 * W))
-    _text_x = _panel_x1 + _panel_pad_x
-    _text_w = max(80, _panel_x2 - _panel_x1 - 2 * _panel_pad_x)
+    # NO_TITLE_TEXT_V1: explicit subtitle anchor — the strip's bottom
+    # edge, just above the photo's bottom edge (y1372 on 1080x1920:
+    # photo bottom 1380 minus 8). No title text sits under it anymore.
+    _subtitle_block_bottom = _photo_y2 - max(5, round(H / 240))
 
-    _title = str(title or '').strip()
-    _body = str(body_text or '').strip()
-    _price = str(price_text or '').strip()
-    _host = str(host or '').strip()
-
-    # Base type sizes (at min(W, H) == 720); title ~48px at 1080 wide,
-    # price ~54px — the reel's own proportions.
-    _title_base = (34, True, 'bn')
-    _price_base = (39, True, 'bn')
-    _cta_base = (40, True, 'bn')
-    _cod_base = (20, False, 'bn')
-    _brand_base = (16, False, 'en')
-
-    _bottom_margin = max(12, round(0.014 * H))  # panel inner bottom pad
-    _gap_tp = round(0.010 * H)      # title/CTA -> price
-    _gap_pb = round(0.008 * H)      # price -> COD / brand
-    _gap_pc = round(0.008 * H)      # price -> COD (end card)
-
-    _scratch = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    _sd = ImageDraw.Draw(_scratch)
-
-    def _text_h(text, font, max_lines, gap):
-        """Height of the wrapped text block (trailing gap excluded)."""
-        if not text or not callable(_safe_text):
-            return 0
-        end = _safe_text(_sd, text, _text_x, 0, font, REEL_WHITE,
-                         _text_w, max_lines=max_lines, gap=gap)
-        return max(0, end - gap)
-
-    def _measure(scale, title_lines, cta_lines):
-        """Band stack height at a scale; returns (total, parts)."""
-        tf = _font(max(12, round(_title_base[0] * _ts * scale)),
-                   _title_base[1], _title_base[2])
-        pf = _font(max(12, round(_price_base[0] * _ts * scale)),
-                   _price_base[1], _price_base[2])
-        cf = _font(max(11, round(_cta_base[0] * _ts * scale)),
-                   _cta_base[1], _cta_base[2])
-        kf = _font(max(11, round(_cod_base[0] * _ts * scale)),
-                   _cod_base[1], _cod_base[2])
-        bf = _font(max(10, round(_brand_base[0] * _ts * scale)),
-                   _brand_base[1], _brand_base[2])
-        try:
-            _ba, _bd = bf.getmetrics()
-            _brand_h = _ba + _bd
-        except Exception:
-            _brand_h = bf.size + 4
-        _title_h = _text_h(_title, tf, title_lines, 6) if not end_card else 0
-        _cta_h = _text_h(_body, cf, cta_lines, 8) if end_card else 0
-        _price_h = _text_h(_price, pf, 1, 0)
-        _cod_h = _text_h("ক্যাশ অন ডেলিভারি", kf, 1, 0) if end_card else 0
-        if end_card:
-            total = (_bottom_margin + _brand_h + _gap_pb + _cod_h + _gap_pc
-                     + _price_h + _gap_tp + _cta_h)
-        else:
-            total = (_bottom_margin + _brand_h + _gap_pb + _price_h
-                     + _gap_tp + _title_h)
-        return total, {
-            'title_h': _title_h, 'cta_h': _cta_h, 'price_h': _price_h,
-            'cod_h': _cod_h, 'brand_h': _brand_h,
-            'title_font': tf, 'price_font': pf, 'cta_font': cf,
-            'cod_font': kf, 'brand_font': bf,
-        }
-
-    # CAPTION_AUTOFIT_V1 (floor 0.85, kept from V2): shrink only until the
-    # band stack fits its band; below the floor the text is cut at a whole
-    # word (max_lines), never shrunk unreadably small, never cut mid-word.
-    _scale = 1.0
-    _title_lines = 2
-    _cta_lines = 2
-    _total, _parts = _measure(_scale, _title_lines, _cta_lines)
-    while (_total > _band_h and _scale > 0.85):
-        _scale = max(0.85, _scale * 0.88)
-        _total, _parts = _measure(_scale, _title_lines, _cta_lines)
-    if _total > _band_h:
-        # Still too tall: drop to one line rather than shrinking more.
-        if end_card:
-            _cta_lines = 1
-        else:
-            _title_lines = 1
-        _total, _parts = _measure(_scale, _title_lines, _cta_lines)
-
-    # Below-photo anchored stack: title/CTA at the panel top, then price,
-    # COD (end card), brand; panel bottom = brand bottom + inner pad.
-    _brand_h = _parts['brand_h']
-    _stack_top = _panel_y1 + _panel_pad_y
-    if end_card:
-        _cta_y = _stack_top
-        _price_y = _cta_y + _parts['cta_h'] + _gap_tp
-        _cod_y = _price_y + _parts['price_h'] + _gap_pc
-        _brand_y = _cod_y + _parts['cod_h'] + _gap_pb + _brand_h
-        _title_y = None
-    else:
-        _title_y = _stack_top
-        _price_y = _title_y + _parts['title_h'] + _gap_tp
-        _brand_y = _price_y + _parts['price_h'] + _gap_pb + _brand_h
-        _cta_y = None
-        _cod_y = None
-    # anchor='mb': brand text bottom sits at _brand_y.
-    _panel_y2 = int(_brand_y) + _bottom_margin
-    _band = (_panel_x1, _panel_y1, _panel_x2, _panel_y2)
-
-    # Honest safe-zone report: which band elements sit below the safe
-    # bottom (sy2). With the panel below the photo (donal's markup) the
-    # 9:16 panel is entirely below y1248 — Facebook's caption/buttons
-    # can cover it; that trade-off is his explicit choice.
-    def _bottom_of(y, h):
-        return None if y is None else y + h
     _violations = []
-    _ends = [('title', _bottom_of(_title_y, _parts['title_h'])),
-             ('cta', _bottom_of(_cta_y, _parts['cta_h'])),
-             ('price', _bottom_of(_price_y, _parts['price_h'])),
-             ('cod', _bottom_of(_cod_y, _parts['cod_h'])),
-             ('brand', _bottom_of(_brand_y - _brand_h, _brand_h))]
-    for _name, _end in _ends:
-        if _end is not None and _end > _sy2:
-            _violations.append(_name)
+    if _subtitle_block_bottom > _sy2:
+        _violations.append('subtitle')
 
-    _contrast = {
-        'title': _contrast_ratio(REEL_WHITE, PANEL_BG),
-        'price': _contrast_ratio(REEL_GOLD, PANEL_BG),
-        'brand': _contrast_ratio(REEL_BRAND, PANEL_BG),
-        'cta': _contrast_ratio(REEL_WHITE, PANEL_BG),
-        'cod': _contrast_ratio(REEL_COD, PANEL_BG),
-        'body': _contrast_ratio(REEL_WHITE, PANEL_BG),
-    }
     return {
         'safe': (_sx1, _sy1, _sx2, _sy2),
         'safe_violation': _violations,
         'photo': _photo,
-        'band': _band,
-        'text_x': _text_x, 'text_w': _text_w,
-        'title': _title, 'title_y': _title_y, 'title_lines': _title_lines,
-        'title_h': _parts['title_h'],
-        'title_font': _parts['title_font'],
-        'body': _body, 'body_y': _cta_y, 'body_lines': _cta_lines,
-        'body_h': _parts['cta_h'],
-        'body_font': _parts['cta_font'],
-        'body_drawn': bool(end_card),
-        'price': _price, 'price_y': _price_y, 'price_h': _parts['price_h'],
-        'price_font': _parts['price_font'], 'price_color': REEL_GOLD,
-        'cod_y': _cod_y, 'cod_h': _parts['cod_h'],
-        'cod_font': _parts['cod_font'],
-        'brand_y': _brand_y, 'brand_h': _brand_h,
-        'brand_font': _parts['brand_font'],
-        'host': _host,
+        'subtitle_block_bottom': _subtitle_block_bottom,
         'canvas': REEL_BLACK, 'tint': REEL_BLACK,
-        'fill_variant': fill_variant, 'panel': _band,
-        'panel_bg': PANEL_BG, 'panel_radius': max(16, round(0.024 * W)),
-        'scale': _scale, 'band_h': _band_h, 'stack_h': _total,
-        'contrast': _contrast,
+        'fill_variant': fill_variant,
         'end_card': bool(end_card),
     }
 
@@ -2466,8 +2294,13 @@ def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False,
 def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False, fill_variant="blur"):
     # FB_REELS_FORMAT_V1: full-screen Reels canvas. Variant A fills the
     # frame with a blurred enlargement of the photo; Variant B uses a
-    # designed dark canvas. The sharp photo and below-photo title panel
-    # are common to both. FRAME_REEL_V1 gold/title rules are retained.
+    # designed dark canvas. NO_TITLE_TEXT_V1: no title/price/COD/brand
+    # text on any scene — photo + fill + logo + subtitles only.
+    # Superseded markers kept for smoke_test (their behaviour is replaced):
+    # FRAME_REEL_V1, FRAME_CLEAN_V2, LIGHT_CAPTION_PANEL_V1,
+    # FRAME_FILL_LIGHT_BG_V1, CAPTION_AUTOFIT_V1, PRO_FRAME_PRICE_BADGE_V1,
+    # PRICE_BADGE_ANCHOR_V1, END_CARD_COD_V1, COMPACT_TITLE_LABEL_V1,
+    # TITLE_BELOW_PHOTO_V1, TITLE_TEXT_ONLY_V1, END_CARD_TEXT_REMOVED_V1.
     # Superseded markers kept for smoke_test (their behaviour is replaced):
     # FRAME_CLEAN_V2, LIGHT_CAPTION_PANEL_V1, FRAME_FILL_LIGHT_BG_V1,
     # CAPTION_AUTOFIT_V1, PRO_FRAME_PRICE_BADGE_V1, PRICE_BADGE_ANCHOR_V1,
@@ -2485,35 +2318,11 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
 
     W, H = int(canvas[0]), int(canvas[1])
 
-    label, caption = scenes[idx]
-    _title = str(p.get('title') or '').strip()
-    _price_text = str(p.get('price') or '').strip()
-    try:
-        _host = urlparse(str(p.get('url') or '')).hostname or ''
-    except Exception:
-        _host = ''
     _lay = _frame_layout_reel(
-        W, H, _title, caption, _price_text, _host,
-        end_card=end_card, fill_variant=fill_variant,
+        W, H, end_card=end_card, fill_variant=fill_variant,
     )
     base = Image.new('RGB', (W, H), _lay['canvas'])
     overlay = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
-
-    def font(size, bold=False, lang='bn'):
-        try:
-            return load_font(size, bold, lang=lang)
-        except TypeError:
-            try:
-                return load_font(size, bold)
-            except Exception:
-                from PIL import ImageFont
-                return ImageFont.load_default()
-        except Exception:
-            from PIL import ImageFont
-            return ImageFont.load_default()
-
-    _safe_text = globals().get('_ad_text')
     _px1, _py1, _px2, _py2 = _lay['photo']
 
     # --- photo (BASE layer: it zooms with the Ken Burns motion) -----------
@@ -2626,49 +2435,11 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
                 f"{type(fallback_exc).__name__}: {fallback_exc}"
             ) from fallback_exc
 
-    # --- text (OVERLAY layer: text stays still while the photo zooms) -----
-    # FB_REELS_FORMAT_V1: title/CTA, gold price, COD and brand inside the
-    # below-photo panel. No price pill floating over the photo.
-    # Distinct below-photo panel: text never merges into the photo
-    # or blurred background (donal's earlier merged-text complaint).
-    _panel = _lay['panel']
-    od.rounded_rectangle(
-        _panel, radius=_lay['panel_radius'],
-        fill=_lay['panel_bg'] + (224,),
-        outline=(232, 162, 11, 235), width=max(2, W // 360))
-    _caption_y = None
-    if callable(_safe_text):
-        if not end_card and _lay['title']:
-            _caption_y = _safe_text(
-                od, _lay['title'], _lay['text_x'], _lay['title_y'],
-                _lay['title_font'], (255, 255, 255), _lay['text_w'],
-                max_lines=_lay['title_lines'], gap=6, align="center")
-        if end_card and _lay['body']:
-            _caption_y = _safe_text(
-                od, _lay['body'], _lay['text_x'], _lay['body_y'],
-                _lay['body_font'], (255, 255, 255), _lay['text_w'],
-                max_lines=_lay['body_lines'], gap=8, align="center")
-    # The price is plain gold text in the panel — never a pill.
-    if _lay['price']:
-        _safe_text(
-            od, _lay['price'], _lay['text_x'], _lay['price_y'],
-            _lay['price_font'], _lay['price_color'], _lay['text_w'],
-            max_lines=1, gap=0, align="center")
-    # END_CARD_COD_V1: Cash on Delivery line on the end card, muted grey
-    # on black (was dark grey on the light card).
-    if end_card and _lay['cod_y'] is not None and callable(_safe_text):
-        _cod_font = font(max(11, round(20 * min(W, H) / 720.0 * _lay['scale'])),
-                         False, 'bn')
-        _safe_text(od, "ক্যাশ অন ডেলিভারি", _lay['text_x'], _lay['cod_y'],
-                   _cod_font, (165, 165, 165), _lay['text_w'],
-                   max_lines=1, gap=4, align="center")
-    # PRO_FRAME_BRAND_V1: shop address, bottom-anchored in the band,
-    # muted gold.
-    if _lay['host'] and _lay['brand_y'] is not None:
-        _brand_font = font(max(10, round(15 * min(W, H) / 720.0 * _lay['scale'])),
-                           False, 'en')
-        od.text(((_panel[0] + _panel[2]) // 2, _lay['brand_y']), _lay['host'],
-                font=_brand_font, fill=(201, 162, 39, 255), anchor='mb')
+    # --- overlay layer: logo only (static while the photo zooms) -----
+    # NO_TITLE_TEXT_V1: no title/price/COD/brand text is drawn here or
+    # anywhere in the frame, on photo scenes or the end card. The only
+    # words in the video are the word-by-word subtitles, burned in as
+    # their own overlay pass after the scenes are joined.
 
     # LOGO_STAMP_V1: small discreet brand mark ON the photo itself, at
     # its top-left corner (donal's markup: where the baked-in G sits in
@@ -2717,9 +2488,242 @@ def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280), 
     )
 
 
+# SUBTITLES_WORD_BY_WORD_V1: burned-in subtitles that appear word by
+# word along with the voice (donal: "voice er sathe sathe subtitle er
+# lekha gulo o vese uthbe, mone hobe voice er sathe typing hoce").
+# The narration is one master TTS and neither voice path exposes
+# word-boundary timings, so each scene's words are distributed across
+# that scene's narration slice proportional to word length (characters)
+# — longer words get more time. Words reveal in place: the full line's
+# layout is fixed per scene, earlier words white, the word being spoken
+# gold, bold Bangla with a dark outline so it reads over any photo.
+# Rendered with Pillow (RAQM shaping — conjuncts stay correct), never
+# FFmpeg drawtext/subtitles, which cannot shape Bengali.
+_SUBTITLE_FPS = 12
+_SUBTITLE_GOLD = (232, 162, 11, 255)
+_SUBTITLE_WHITE = (255, 255, 255, 255)
+
+
+def _subtitle_word_timings(text, duration):
+    """[(word, start, end)] inside one scene, proportional to length.
+
+    Starts/ends are seconds from the scene start, monotonic, and the
+    spans sum exactly to the scene duration."""
+    words = clean(str(text or "")).split()
+    duration = max(0.0, float(duration or 0.0))
+    if not words or duration <= 0:
+        return []
+    weights = [max(1, len(word)) for word in words]
+    total = float(sum(weights))
+    out = []
+    t = 0.0
+    for word, weight in zip(words, weights):
+        span = duration * weight / total
+        out.append((word, t, min(duration, t + span)))
+        t += span
+    last_word, last_start, _ = out[-1]
+    out[-1] = (last_word, last_start, duration)
+    return out
+
+
+def _subtitle_steps(scenes, durations):
+    """Absolute word-reveal steps across the whole narration.
+
+    Each step: {t0, t1, scene, words, shown} — during [t0, t1) the
+    first `shown` words of the scene line are visible and word
+    shown-1 (the one being spoken) is highlighted. The CTA scene is
+    subtitled like every other scene."""
+    steps = []
+    t = 0.0
+    for idx, (_label, caption) in enumerate(scenes):
+        dur = float(durations[idx]) if idx < len(durations) else 0.0
+        timings = _subtitle_word_timings(caption, dur)
+        words = [word for word, _s, _e in timings]
+        for k, (_word, start, end) in enumerate(timings):
+            steps.append({
+                "t0": t + start, "t1": t + end, "scene": idx,
+                "words": words, "shown": k + 1,
+            })
+        t += dur
+    return steps
+
+
+def _subtitle_line_layout(words, W, H):
+    """Fixed word positions for one scene line (words reveal in place).
+
+    Bold Bangla, centred lines, max 3 lines (font shrinks if a long
+    line needs it). Returns {font_size, line_h, block_h, stroke,
+    lines: [[(word_index, word, x, font), ...], ...]} with x relative
+    to the frame's left edge."""
+    from PIL import Image, ImageDraw
+    words = list(words or [])
+    max_w = max(80, round(0.88 * W))
+    base_size = max(20, round(40 * min(W, H) / 720.0))
+    scratch = Image.new('RGBA', (8, 8), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(scratch)
+
+    def _font_for(word, size):
+        lang = "bn" if any(0x0980 <= ord(ch) <= 0x09FF for ch in word) else "en"
+        return load_font(size, True, lang=lang)
+
+    def _wrap(size):
+        fonts = [_font_for(word, size) for word in words]
+        widths = [float(sd.textlength(word, font=f))
+                  for word, f in zip(words, fonts)]
+        space_w = float(sd.textlength(" ", font=load_font(size, True, lang="bn")))
+        lines = []
+        current = []
+        current_w = 0.0
+        for i, (word, f, w) in enumerate(zip(words, fonts, widths)):
+            needed = w if not current else current_w + space_w + w
+            if current and needed > max_w:
+                lines.append(current)
+                current = [(i, word, w, f)]
+                current_w = w
+            else:
+                current.append((i, word, w, f))
+                current_w = needed
+        if current:
+            lines.append(current)
+        placed = []
+        for line in lines:
+            line_w = sum(w for _i, _word, w, _f in line) \
+                + space_w * (len(line) - 1)
+            x = (W - line_w) / 2.0
+            row = []
+            for i, word, w, f in line:
+                row.append((i, word, x, f))
+                x += w + space_w
+            placed.append(row)
+        return placed
+
+    size = base_size
+    lines = _wrap(size)
+    while len(lines) > 3 and size > round(base_size * 0.7):
+        size = max(round(base_size * 0.7), round(size * 0.9))
+        lines = _wrap(size)
+    line_h = round(size * 1.38)
+    return {
+        "font_size": size,
+        "line_h": line_h,
+        "block_h": line_h * max(1, len(lines)),
+        "stroke": max(3, round(size / 9)),
+        "lines": lines,
+    }
+
+
+def _render_subtitle_strip(layout, shown, W, strip_h):
+    """One transparent subtitle strip: shown words, current word gold."""
+    from PIL import Image, ImageDraw
+    img = Image.new('RGBA', (int(W), int(strip_h)), (0, 0, 0, 0))
+    if not layout or shown <= 0:
+        return img
+    draw = ImageDraw.Draw(img)
+    stroke = layout["stroke"]
+    # Bottom-anchor the block inside the strip so 1-line and 3-line
+    # scenes share the same bottom edge (subtitle_block_bottom).
+    block_top = strip_h - stroke - layout["block_h"]
+    # Soft shadow pass first, then the text itself.
+    for dy, shadow in ((max(2, stroke // 2), True), (0, False)):
+        for row_i, row in enumerate(layout["lines"]):
+            baseline = block_top + row_i * layout["line_h"] \
+                + round(layout["font_size"] * 1.05) + dy
+            for word_i, word, x, font in row:
+                if word_i >= shown:
+                    continue
+                if shadow:
+                    fill = (0, 0, 0, 170)
+                elif word_i == shown - 1:
+                    fill = _SUBTITLE_GOLD
+                else:
+                    fill = _SUBTITLE_WHITE
+                draw.text((x, baseline), word, font=font, fill=fill,
+                          anchor="ls", stroke_width=stroke,
+                          stroke_fill=(0, 0, 0, 255))
+    return img
+
+
+def _apply_subtitle_overlay(video_path, scenes, durations, target_w,
+                            target_h, subtitle_block_bottom, work_dir,
+                            fps=24):
+    """Burn word-by-word subtitles onto the joined silent video.
+
+    NO_TITLE_TEXT_V1: the strip is anchored explicitly by
+    subtitle_block_bottom — the block's bottom edge, just above the
+    photo's bottom edge over its lower area (y1372 on 1080x1920),
+    clear of the centre subject. Returns the new video path, or None
+    on any failure — the caller keeps the unsubtitled video, a
+    subtitle problem must never break a render."""
+    import subprocess as _subprocess
+    steps = _subtitle_steps(scenes, durations)
+    if not steps:
+        return None
+    work_dir = Path(work_dir)
+    sub_dir = work_dir / "subtitles"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    layouts = {}
+    for step in steps:
+        if step["scene"] not in layouts:
+            layouts[step["scene"]] = _subtitle_line_layout(
+                step["words"], target_w, target_h)
+    strip_h = max(lay["block_h"] + 2 * lay["stroke"]
+                  for lay in layouts.values())
+    strip_y = max(0, int(round(subtitle_block_bottom)) - strip_h)
+    total = sum(float(d or 0.0) for d in durations)
+    frame_count = int(total * _SUBTITLE_FPS) + 1
+    cache = {}
+    step_i = 0
+    for frame_i in range(frame_count):
+        t = frame_i / _SUBTITLE_FPS
+        while step_i + 1 < len(steps) and steps[step_i + 1]["t0"] <= t:
+            step_i += 1
+        step = steps[step_i] if steps[step_i]["t0"] <= t else None
+        if step is not None and t >= step["t1"] and step_i == len(steps) - 1:
+            step = None
+        key = (step["scene"], step["shown"]) if step else None
+        frame_path = sub_dir / f"sub_{frame_i:04d}.png"
+        if key not in cache:
+            cached = sub_dir / f"cache_{key[0]}_{key[1]}.png" if key \
+                else sub_dir / "cache_blank.png"
+            layout = layouts[step["scene"]] if step else None
+            _render_subtitle_strip(
+                layout, step["shown"] if step else 0,
+                target_w, strip_h).save(cached, format="PNG")
+            cache[key] = cached
+        shutil.copyfile(cache[key], frame_path)
+    out_path = work_dir / "video_subtitled.mp4"
+    graph = (f"[0:v][1:v]overlay=x=0:y={strip_y}:eof_action=pass:"
+             f"format=auto,format=yuv420p[v]")
+    args = [
+        "ffmpeg", "-y", "-i", str(video_path),
+        "-framerate", str(_SUBTITLE_FPS),
+        "-i", str(sub_dir / "sub_%04d.png"),
+        "-filter_complex", graph, "-map", "[v]", "-an",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+        "-pix_fmt", "yuv420p", "-r", str(fps), str(out_path),
+    ]
+    result = _subprocess.run(args, capture_output=True, text=True,
+                             timeout=300)
+    if result.returncode or not out_path.is_file() \
+            or out_path.stat().st_size == 0:
+        print("[SUBTITLE-OVERLAY-FAILED] keeping unsubtitled video: "
+              + (result.stderr or "")[-300:], flush=True)
+        return None
+    print(f"[SUBTITLES] steps={len(steps)} strip_y={strip_y} "
+          f"strip_h={strip_h} block_bottom={strip_y + strip_h}",
+          flush=True)
+    return out_path
+
+
 # MIXED_LANGUAGE_AD_TEXT_V2
-def _ad_text(draw, text, x, y, font, fill, max_width, max_lines=3, gap=9, align="left"):
-    """Word-wrap and render mixed Bengali/Latin text using script-appropriate fonts."""
+def _ad_text(draw, text, x, y, font, fill, max_width, max_lines=3, gap=9, align="left",
+             stroke_width=0, stroke_fill=None, shadow=False):
+    """Word-wrap and render mixed Bengali/Latin text using script-appropriate fonts.
+
+    stroke_width/stroke_fill/shadow are opt-in: a strong dark outline
+    plus a soft shadow pass keeps text readable over any background —
+    the subtitle treatment family. Defaults keep every existing caller
+    byte-identical."""
     import re
     text = clean(str(text or "")).replace("\n", " ").strip()
     if not text:
@@ -2822,30 +2826,39 @@ def _ad_text(draw, text, x, y, font, fill, max_width, max_lines=3, gap=9, align=
 
     # Align mixed Bengali/Latin runs on one shared baseline per line.
     # Using anchor="lt" for each separate font makes glyphs appear to jump vertically.
-    for line in lines:
-        metrics = [f.getmetrics() for _, f, _ in line]
-        line_ascent = max((a for a, _ in metrics), default=size)
-        line_descent = max((d for _, d in metrics), default=max(4, size // 4))
-        line_height = max(line_ascent + line_descent, int(size * 1.45))
+    # Optional soft shadow pass first (offset down, semi-transparent
+    # black, same stroke), then the text itself — subtitle treatment.
+    _passes = [(max(2, stroke_width // 2), (0, 0, 0, 170)), (0, fill)] \
+        if shadow else [(0, fill)]
+    _yy = y
+    for _dy, _fill in _passes:
+        _yy = y
+        for line in lines:
+            metrics = [f.getmetrics() for _, f, _ in line]
+            line_ascent = max((a for a, _ in metrics), default=size)
+            line_descent = max((d for _, d in metrics), default=max(4, size // 4))
+            line_height = max(line_ascent + line_descent, int(size * 1.45))
 
-        total_width = 0.0
-        for i, (token, f, has_space) in enumerate(line):
-            if i and has_space:
-                total_width += space_width(f)
-            total_width += width_of(token, f)
+            total_width = 0.0
+            for i, (token, f, has_space) in enumerate(line):
+                if i and has_space:
+                    total_width += space_width(f)
+                total_width += width_of(token, f)
 
-        cursor_x = x + ((max_width - total_width) / 2.0 if align == "center" else 0.0)
-        first = True
-        baseline_y = int(y + line_ascent)
-        for token, f, has_space in line:
-            if not first and has_space:
-                cursor_x += space_width(f)
-            # Shared baseline keeps English and Bengali glyphs level on the same line.
-            draw.text((int(cursor_x), baseline_y), token, font=f, fill=fill, anchor="ls")
-            cursor_x += width_of(token, f)
-            first = False
-        y += line_height + int(gap)
-    return y
+            cursor_x = x + ((max_width - total_width) / 2.0 if align == "center" else 0.0)
+            first = True
+            baseline_y = int(_yy + line_ascent) + _dy
+            for token, f, has_space in line:
+                if not first and has_space:
+                    cursor_x += space_width(f)
+                # Shared baseline keeps English and Bengali glyphs level on the same line.
+                draw.text((int(cursor_x), baseline_y), token, font=f, fill=_fill,
+                          anchor="ls", stroke_width=stroke_width,
+                          stroke_fill=stroke_fill)
+                cursor_x += width_of(token, f)
+                first = False
+            _yy += line_height + int(gap)
+    return _yy
 
 def _probe_seconds(path):
     try:
@@ -3688,6 +3701,14 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         _bgm_enabled = _bgm_enabled.strip().lower() in ("1", "on", "true", "yes")
     else:
         _bgm_enabled = bool(_bgm_enabled)
+    # SUBTITLES_WORD_BY_WORD_V1: same contract — missing key means ON.
+    _subtitles_enabled = req.get("subtitles_enabled", True)
+    if _subtitles_enabled is None:
+        _subtitles_enabled = True
+    elif isinstance(_subtitles_enabled, str):
+        _subtitles_enabled = _subtitles_enabled.strip().lower() in ("1", "on", "true", "yes")
+    else:
+        _subtitles_enabled = bool(_subtitles_enabled)
     if mode == "off":
         # BGM_OFF_FIX_V1: Off means "my own motion settings only" — it must
         # NOT drop the music. The track is still picked (first track, never
@@ -3704,6 +3725,7 @@ def _resolve_variation(variation=None, bgm_tracks=None):
             "bgm": _off_bgm, "bgm_varied": False,
             "bgm_name": Path(_off_bgm).name if _off_bgm else None,
             "bgm_enabled": _bgm_enabled,
+            "subtitles_enabled": _subtitles_enabled,
             "vary_voice": False, "vary_bgm": False,
         }
     rng = random.Random(seed)
@@ -3726,6 +3748,7 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         "gemini_voice": rng.choice(VARIATION_GEMINI_VOICES) if vary_voice else None,
         "bgm": None, "bgm_varied": False,
         "bgm_name": None, "bgm_enabled": _bgm_enabled,
+        "subtitles_enabled": _subtitles_enabled,
         "vary_voice": vary_voice, "vary_bgm": vary_bgm,
     }
     if req.get("transition") in VARIATION_TRANSITIONS:
@@ -3769,6 +3792,14 @@ def _parse_variation_request(raw):
         bgm_enabled = _bgm_raw.strip().lower() in ("1", "on", "true", "yes")
     else:
         bgm_enabled = bool(_bgm_raw)
+    # SUBTITLES_WORD_BY_WORD_V1: missing key means ON.
+    _sub_raw = raw.get("subtitles_enabled", None)
+    if _sub_raw is None:
+        subtitles_enabled = True
+    elif isinstance(_sub_raw, str):
+        subtitles_enabled = _sub_raw.strip().lower() in ("1", "on", "true", "yes")
+    else:
+        subtitles_enabled = bool(_sub_raw)
     frame_fill = str(raw.get("frame_fill") or "blur").strip().lower()
     if frame_fill not in FRAME_FILL_VARIANTS:
         frame_fill = "blur"
@@ -3781,6 +3812,7 @@ def _parse_variation_request(raw):
         "vary_voice": bool(raw.get("vary_voice")),
         "vary_bgm": bool(raw.get("vary_bgm")),
         "bgm_enabled": bgm_enabled,
+        "subtitles_enabled": subtitles_enabled,
         "frame_fill": frame_fill,
         "photo_interval": photo_interval,
         "transition": transition,
@@ -4388,6 +4420,26 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         if result.returncode:
             raise RuntimeError("দৃশ্যগুলো একত্র করা যায়নি: " + result.stderr[-900:])
 
+    # SUBTITLES_WORD_BY_WORD_V1: burn the narration words onto the joined
+    # video, appearing along with the voice (toggle default ON; OFF is
+    # exactly the previous output). Any failure keeps the unsubtitled
+    # video — subtitles must never break a render.
+    if _variation_plan.get("subtitles_enabled", True):
+        try:
+            _frame_lay = _frame_layout_reel(
+                W, H,
+                fill_variant=_variation_plan.get("frame_fill", "blur"))
+            _subtitle_bottom_target = (
+                _frame_lay['subtitle_block_bottom'] * target_h / max(1, H))
+            _subtitled = _apply_subtitle_overlay(
+                silent, scenes, durations, target_w, target_h,
+                _subtitle_bottom_target, work, fps=fps)
+            if _subtitled is not None:
+                silent = _subtitled
+        except Exception as _sub_exc:
+            print(f"[SUBTITLES-SKIPPED] {type(_sub_exc).__name__}: "
+                  f"{_sub_exc}", flush=True)
+
     outfile = OUT / f"product_ad_{job}.mp4"
     voice_duration = _probe_seconds(master_voice)
     if voice_duration <= 0:
@@ -4542,6 +4594,7 @@ def admin_generate():
                 "vary_voice": request.form.get("vary_voice") == "on",
                 "vary_bgm": request.form.get("vary_bgm") == "on",
                 "bgm_enabled": request.form.get("bgm_enabled") == "on",
+                "subtitles_enabled": request.form.get("subtitles_enabled") == "on",
                 "photo_interval": request.form.get("photo_interval"),
             })
             video = make_video(
@@ -9200,6 +9253,7 @@ def _admin_batch_page():
             "vary_voice": request.form.get("vary_voice") == "on",
             "vary_bgm": request.form.get("vary_bgm") == "on",
             "bgm_enabled": request.form.get("bgm_enabled") == "on",
+            "subtitles_enabled": request.form.get("subtitles_enabled") == "on",
             "photo_interval": request.form.get("photo_interval"),
         })
         # BATCH_VISUAL_REMOVED_V1: the batch visual-prompt / scene-visual

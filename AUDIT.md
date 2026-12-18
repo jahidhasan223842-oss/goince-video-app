@@ -2584,3 +2584,96 @@ limit or behaviour removed):
   the title panel the caption/buttons cover. Admin → 🖼 লোগো / Logo
   should show his G; upload/remove should take effect on the next
   render.
+
+## §40 — Word-by-word subtitles; all title/price/brand text removed (2026-12-18, user-approved)
+
+Donal asked for subtitles that appear along with the voice "as if
+typing" and, over five demo rounds (v1–v5) with marked-up
+screenshots, had every piece of drawn text removed step by step:
+first the fixed title panel below the photo, then the shrink-wrap
+label box that replaced it, then the end-card writings, finally
+the title/price/goince.com text on photo scenes too. Final
+approved frame: full-width photo + blurred fill + gold G logo on
+the photo top-left + word-by-word subtitles — nothing else drawn.
+He reviewed demo v5 (10 clean gallery photos, 1.5 s interval,
+seed 3, silent stand-in narration + reel audio as BGM) and said
+"ঠিক আছে, ফাইনাল করে পাঠাও" (OK, finalize and send it).
+
+- **Subtitles (SUBTITLES_WORD_BY_WORD_V1).** Each scene's
+  narration text is burned in word by word, synced to the voice:
+  words reveal progressively in place (full-line layout fixed per
+  scene, no jumping), the word being spoken is gold, earlier
+  words white, bold Bangla 60 px at 1080 wide with black outline
+  + soft shadow, centred over the photo's lower area (strip
+  y1192–1372, block bottom y1372 on 1080×1920, just above the
+  photo's bottom edge), max 3 lines with font shrink for long
+  lines. CTA scene subtitled too. Applied as one overlay pass on
+  the joined video before audio mux; any failure falls back to
+  the unsubtitled video so a render never breaks.
+- **Timing method — proportional, with the honest caveat.**
+  Neither voice path exposes word-boundary timings (checked:
+  narration is one master TTS, scenes are equal slices of it),
+  so each scene's words are distributed across its narration
+  slice proportional to character length — longer words get more
+  time. It reads as typing along with the voice but is not
+  frame-exact sync: a word may appear a fraction of a second
+  before/after it is spoken. Donal was told this before
+  approving.
+- **Shaping.** Pillow + RAQM (verified available), never FFmpeg
+  text drawing. Bengali conjuncts render correctly — checked
+  visually (পেঁয়াজ, কাটতে, রিচার্জেবল) and by test (ক্ষত্রিয়
+  স্ত্রী shaped narrower than the naive glyph sum).
+- **Toggle.** "সাবটাইটেল চালু রাখুন" checkbox on generate + batch
+  pages, default ON, remembered via localStorage
+  `goince_subtitles` (same pattern as the photo-interval
+  control); flows through parse/resolve in both variation modes
+  and both form paths. Missing key = ON (same contract as the
+  BGM toggle). OFF = exactly the previous output.
+- **No title text anywhere (NO_TITLE_TEXT_V1).** Title, price,
+  COD and goince.com text are no longer drawn on any scene —
+  photo scenes or end card, all four sizes (9:16, 1:1, 4:5,
+  16:9). Dead layout code removed cleanly:
+  `_frame_layout_reel(W, H, end_card, fill_variant)` now only
+  places the photo zone + subtitle anchor (`subtitle_block_bottom`
+  explicit); all label/title/price/COD/brand geometry, fonts,
+  contrast measurement and stack code deleted; the renderer
+  draws photo + blurred fill + logo only. The safe-zone report
+  now honestly lists only `["subtitle"]` on 9:16 — the old
+  below-the-safe-line title panel (§39) no longer exists, so
+  Facebook caption/buttons have nothing of ours to cover. Price
+  and CTA reach viewers through the subtitles (his script
+  lines) and the voice.
+- **Demo rounds, for the record.** v1 was rejected (raw reel
+  frames as stand-ins made the demo look like a video inside a
+  video — donal: "video demo amr cawa moto hoye ni"); v2 clean
+  photos + compact label; v3 box removed, text only; v4
+  end-card writings removed; v5 all title text removed —
+  approved. No app-code change was needed between v2 and v5
+  beyond the text-removal steps; each demo was frame-checked
+  before showing.
+- **Verification.** Full suite in the repo copy: **201 unittest
+  tests PASS** (194 baseline + 10 new subtitle tests + 1
+  shrink-wrap test, −5 frame tests consolidated in the
+  `test_frame_clean.py` rewrite for NO_TITLE_TEXT_V1),
+  `py_compile` clean, smoke test PASS. New/updated tests: word
+  timings sum to scene duration / monotonic / proportional,
+  reveal steps cover all scenes incl. CTA, gold/white/unshown
+  pixel checks, conjunct shaping, toggle default/off/present on
+  both pages, no text-layout keys survive, explicit subtitle
+  anchor (block bottom 1372), end-card geometry = photo-scene
+  geometry, zero overlay ink below the photo on any scene/size,
+  overlay ink is logo-only. Demo MP4 verified with ffprobe:
+  1080×1920, 24 fps, audio present, 15.000 s. Diff confined to
+  `app.py`, `templates/index.html`, `templates/admin_batch.html`,
+  `tests/smoke_test.py`, `tests/test_frame_clean.py`, new
+  `tests/test_subtitles.py` — social/scheduling/loop-live/BGM/
+  voice/gallery/transitions/logo untouched; no secret files
+  opened or copied.
+- NOT live-verified: donal must on his PC `git pull` + restart,
+  then render one real video with his 5 scenes and confirm —
+  subtitles appear word by word with the real Bangla voice
+  (timing close enough), current word gold, no title/price text
+  anywhere, logo on the photo corner, and the subtitle toggle
+  on the generate page turns them off/on. Demo had no voiceover
+  (Edge TTS unreachable from the build VM), so real-voice sync
+  is the one thing only his PC can prove.

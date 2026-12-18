@@ -239,6 +239,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     <label style="display:block;margin-top:12px;font-weight:400"><input type="checkbox" id="vary-voice" name="vary_voice" style="width:auto"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
     <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="vary-bgm" name="vary_bgm" style="width:auto"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
     <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" checked style="width:auto"> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
+    <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="subtitles-enabled" name="subtitles_enabled" checked style="width:auto"> সাবটাইটেল চালু রাখুন (ভয়েসের সাথে সাথে লেখা ভেসে উঠবে)</label>
     <label for="photo-interval" style="display:block;margin-top:12px">প্রতি ছবি কত সেকেন্ড (ছবি বদলানোর সময়)</label>
     <input id="photo-interval" name="photo_interval" type="number" min="1" max="10" step="0.5" value="3" style="display:block;width:100%;padding:9px;margin:5px 0 4px;border-radius:7px">
     <p class="muted" style="margin:0">ডিফল্ট ৩ সেকেন্ড। কমালে বেশি ছবি দেখাবে, বাড়ালে কম ছবি বেশিক্ষণ থাকবে। শেষের (CTA) ছবিটা পুরো শেষ দৃশ্য ধরে থাকবে।</p>
@@ -250,12 +251,14 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     // BGM_TOGGLE_V1: the switch defaults ON — a missing element (old cached
     // page) must not silently turn the music off.
     var bgmEl = document.getElementById('bgm-enabled');
+    var subEl = document.getElementById('subtitles-enabled');
     return {
       mode: (document.getElementById('variation-mode')||{}).value || 'auto',
       seed: seedEl && seedEl.value ? Number(seedEl.value) : null,
       vary_voice: !!(document.getElementById('vary-voice')||{}).checked,
       vary_bgm: !!(document.getElementById('vary-bgm')||{}).checked,
       bgm_enabled: !bgmEl || bgmEl.checked,
+      subtitles_enabled: !subEl || subEl.checked,
       photo_interval: Number((document.getElementById('photo-interval')||{}).value) || 3
     };
   };
@@ -268,6 +271,16 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
         if(saved) pi.value = saved;
         pi.addEventListener('change', function(){
           try{ localStorage.setItem('goince_photo_interval', pi.value); }catch(e){}
+        });
+      }catch(e){}
+    }
+    // SUBTITLES_WORD_BY_WORD_V1: remember the subtitle switch (default ON).
+    var sub = document.getElementById('subtitles-enabled');
+    if(sub){
+      try{
+        if(localStorage.getItem('goince_subtitles') === 'off') sub.checked = false;
+        sub.addEventListener('change', function(){
+          try{ localStorage.setItem('goince_subtitles', sub.checked ? 'on' : 'off'); }catch(e){}
         });
       }catch(e){}
     }

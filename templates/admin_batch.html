@@ -179,20 +179,32 @@
   <label style="font-weight:400"><input type="checkbox" id="vary-voice" name="vary_voice" style="width:auto"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
   <label style="font-weight:400"><input type="checkbox" id="vary-bgm" name="vary_bgm" style="width:auto"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
   <label style="font-weight:400"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" checked style="width:auto"> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
+  <label style="font-weight:400"><input type="checkbox" id="subtitles-enabled" name="subtitles_enabled" checked style="width:auto"> সাবটাইটেল চালু রাখুন (ভয়েসের সাথে সাথে লেখা ভেসে উঠবে)</label>
   <label for="photo-interval">প্রতি ছবি কত সেকেন্ড (ছবি বদলানোর সময়)</label>
   <input id="photo-interval" name="photo_interval" type="number" min="1" max="10" step="0.5" value="3">
   <p class="gen-note">ডিফল্ট ৩ সেকেন্ড। কমালে বেশি ছবি দেখাবে, বাড়ালে কম ছবি বেশিক্ষণ থাকবে। শেষের (CTA) ছবিটা পুরো শেষ দৃশ্য ধরে থাকবে।</p>
   <script>
   (function(){
     var pi = document.getElementById('photo-interval');
-    if(!pi) return;
-    try{
-      var saved = localStorage.getItem('goince_photo_interval');
-      if(saved) pi.value = saved;
-      pi.addEventListener('change', function(){
-        try{ localStorage.setItem('goince_photo_interval', pi.value); }catch(e){}
-      });
-    }catch(e){}
+    if(pi){
+      try{
+        var saved = localStorage.getItem('goince_photo_interval');
+        if(saved) pi.value = saved;
+        pi.addEventListener('change', function(){
+          try{ localStorage.setItem('goince_photo_interval', pi.value); }catch(e){}
+        });
+      }catch(e){}
+    }
+    // SUBTITLES_WORD_BY_WORD_V1: remember the subtitle switch (default ON).
+    var sub = document.getElementById('subtitles-enabled');
+    if(sub){
+      try{
+        if(localStorage.getItem('goince_subtitles') === 'off') sub.checked = false;
+        sub.addEventListener('change', function(){
+          try{ localStorage.setItem('goince_subtitles', sub.checked ? 'on' : 'off'); }catch(e){}
+        });
+      }catch(e){}
+    }
   })();
   </script>
   <p class="gen-note">পরামর্শ: একই ভিডিও ফাইল বারবার আপলোড করবেন না, আর একই প্রোডাক্ট পরপর পোস্ট করবেন না — স্ক্রিপ্টের কথাও একটু বদলে নিন। ভিন্নতা ঝুঁকি কমায়, তবে কোনো প্ল্যাটফর্মের সিদ্ধান্তের নিশ্চয়তা দেয় না।</p>

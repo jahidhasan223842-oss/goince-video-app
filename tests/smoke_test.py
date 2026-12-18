@@ -72,6 +72,7 @@ required_markers = [
     "BGM_TOGGLE_V1", "BGM_ADMIN_V1", "CLOUDFLARE_WORKERS_AI_INTEGRATION_V1",
     "FB_REELS_FORMAT_V1", "GALLERY_SCENES_V1", "PROFESSIONAL_TRANSITIONS_V1",
     "LOGO_STAMP_V1", "LOGO_ADMIN_V1", "GALLERY_ALL_PHOTOS_V1", "PHOTO_INTERVAL_V1", "PHOTO_CYCLE_V1", "PHOTO_SHUFFLE_V1",
+    "NO_TITLE_TEXT_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:
