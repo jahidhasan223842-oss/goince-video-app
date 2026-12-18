@@ -1,9 +1,6 @@
-"""FRAME_REEL_V1 geometry tests: black canvas, full-width photo, bottom band.
+"""FB_REELS_FORMAT_V1 geometry tests: full-screen fill, panel below photo.
 
-Replaces the FRAME_CLEAN_V2 tests: the user's reference reel is the
-standard now — pure black canvas, photo spanning the full width in the
-middle, bottom band with white title + gold price. Run from the
-repo/scratch root:  python -m unittest tests.test_frame_clean -v
+Run from repo/scratch root: python -m unittest tests.test_frame_clean -v
 """
 import sys
 import unittest
@@ -30,14 +27,15 @@ LONG_CAPTION = ("একটি ডিভাইসেই প্যাকেট ক
                 "সিল করার সুবিধা! ব্যবহার করা সহজ, সাইজে ছোট, সাথে "
                 "কাটারও আছে, ব্যাটারি ছাড়াই চলে, ভ্রমণে নেওয়া যায়।")
 REEL_GOLD = (232, 162, 11)   # measured from the reel's "Tk 999"
-REEL_BLACK = (0, 0, 0)
+PANEL_BG = (7, 9, 13)
 
 
 def _layout(W, H, end_card=False, title=TITLE,
-            body=CAPTION, price=PRICE, host=HOST):
+            body=CAPTION, price=PRICE, host=HOST, fill_variant="blur"):
     import app as m
     return m._frame_layout_reel(W, H, title, body, price, host,
-                                end_card=end_card)
+                                end_card=end_card,
+                                fill_variant=fill_variant)
 
 
 class FrameReelTests(unittest.TestCase):
@@ -50,27 +48,44 @@ class FrameReelTests(unittest.TestCase):
         print("\n[FRAME-CONTRAST] " + ", ".join(
             f"{k}={v:.2f}:1" for k, v in lay["contrast"].items()))
 
-    def test_canvas_is_pure_black_all_sizes(self):
-        # The reel's canvas is black on every size.
-        for (W, H) in SIZES.values():
-            lay = _layout(W, H)
-            self.assertEqual(lay["canvas"], REEL_BLACK, (W, H))
-            self.assertEqual(lay["tint"], REEL_BLACK, (W, H))
+    def test_fill_variants_and_no_black_letterbox_geometry(self):
+        for variant in ("blur", "dark"):
+            lay = _layout(1080, 1920, fill_variant=variant)
+            self.assertEqual(lay["fill_variant"], variant)
+            self.assertNotEqual(lay["canvas"], (0, 0, 0))
+            self.assertEqual(lay["panel_bg"], PANEL_BG)
+        # Unknown values fall back to the professional blurred fill.
+        self.assertEqual(_layout(1080, 1920, fill_variant="x")["fill_variant"],
+                         "blur")
 
-    def test_photo_spans_full_width_and_dominates(self):
-        # Measured off the reel (9:16): photo 0.219H -> 0.78H, full width.
-        expected_top = {"9:16": 0.22, "4:5": 0.10, "1:1": 0.06, "16:9": 0.05}
-        expected_h = {"9:16": 0.56, "4:5": 0.60, "1:1": 0.64, "16:9": 0.60}
+    def test_photo_full_width_and_panel_below_photo(self):
+        # TITLE_BELOW_PHOTO_V1: donal's markup — panel below the photo.
+        expected = {
+            "9:16": (0.156, 0.563),
+            "4:5": (0.037, 0.611),
+            "1:1": (0.000, 0.704),
+            "16:9": (0.000, 0.653),
+        }
         for name, (W, H) in SIZES.items():
             lay = _layout(W, H)
             px1, py1, px2, py2 = lay["photo"]
-            self.assertEqual(px1, 0, name)
-            self.assertEqual(px2, W, name)
-            self.assertAlmostEqual(py1 / H, expected_top[name], places=2, msg=name)
-            self.assertAlmostEqual((py2 - py1) / H, expected_h[name],
+            self.assertEqual((px1, px2), (0, W), name)
+            self.assertAlmostEqual(py1 / H, expected[name][0], places=2, msg=name)
+            self.assertAlmostEqual((py2 - py1) / H, expected[name][1],
                                    places=2, msg=name)
-            # The photo dominates: at least half the frame height on 9:16.
-            self.assertGreaterEqual(py2 - py1, round(0.50 * H), name)
+            panel = lay["panel"]
+            # Panel sits below the photo, inside the frame.
+            self.assertGreater(panel[1], py2, name)
+            self.assertLessEqual(panel[3], H, name)
+            self.assertGreaterEqual(panel[0], 0, name)
+            self.assertLess(panel[2], W, name)
+        # 9:16 panel clears Facebook's right action column and starts
+        # immediately below the photo zone (y1380 + 12 gap).
+        lay = _layout(1080, 1920)
+        self.assertLessEqual(lay["panel"][2], round(0.83 * 1080))
+        self.assertEqual(lay["photo"], (0, 300, 1080, 1380))
+        self.assertEqual(lay["panel"][1], 1392)
+        self.assertEqual(lay["panel"][3], 1668)
 
     def test_title_fits_whole_no_midword_cut(self):
         # The reel's defect was a title cut mid-word ("...Electric Fo").
@@ -101,15 +116,13 @@ class FrameReelTests(unittest.TestCase):
             self.assertLessEqual(lay["title_lines"], 2, name)
             self.assertLessEqual(lay["stack_h"], lay["band_h"], name)
 
-    def test_title_band_below_photo_with_gap(self):
-        # The band is its own area below the photo: title starts below the
-        # photo rect, price below the title, brand below the price.
+    def test_text_stack_inside_panel_below_photo(self):
         for name, (W, H) in SIZES.items():
             for end_card in (False, True):
                 lay = _layout(W, H, end_card=end_card)
-                _, py1, _, py2 = lay["photo"]
+                panel = lay["panel"]
                 first_y = lay["title_y"] if not end_card else lay["body_y"]
-                self.assertGreaterEqual(first_y, py2 + 10, (name, end_card))
+                self.assertGreaterEqual(first_y, panel[1], (name, end_card))
                 self.assertGreaterEqual(lay["price_y"],
                                         first_y + (lay["title_h"] if not end_card
                                                    else lay["body_h"]),
@@ -117,8 +130,11 @@ class FrameReelTests(unittest.TestCase):
                 self.assertGreaterEqual(lay["brand_y"] - lay["brand_h"],
                                         lay["price_y"] + lay["price_h"],
                                         (name, end_card))
-                # Everything stays inside the frame.
-                self.assertLessEqual(lay["brand_y"], H, (name, end_card))
+                self.assertLessEqual(lay["brand_y"], panel[3],
+                                     (name, end_card))
+                self.assertGreater(panel[1], lay["photo"][3],
+                                   (name, end_card))
+                self.assertLessEqual(panel[3], H, (name, end_card))
 
     def test_price_is_gold_text_not_pill(self):
         # The reel's price is plain gold text ("Tk 999") — no pill, no
@@ -128,15 +144,16 @@ class FrameReelTests(unittest.TestCase):
             self.assertNotIn("pill", lay)
             self.assertEqual(lay["price_color"], REEL_GOLD, (W, H))
             self.assertEqual(lay["price"], PRICE, (W, H))
-            # Price sits in the band, below the photo, above the brand.
-            _, _, _, py2 = lay["photo"]
-            self.assertGreaterEqual(lay["price_y"], py2)
+            # Price sits inside the below-photo panel, above the brand.
+            self.assertGreaterEqual(lay["price_y"], lay["panel"][1])
+            self.assertLessEqual(lay["price_y"] + lay["price_h"],
+                                 lay["panel"][3])
             self.assertLessEqual(lay["price_y"] + lay["price_h"],
                                  lay["brand_y"])
 
     def test_contrast_all_elements_aaa(self):
         # White title/CTA, gold price, muted-gold brand, grey COD — all on
-        # pure black. Everything holds AAA (>= 7:1) on every size, both
+        # the near-black overlay panel. Everything holds AAA (>= 7:1) on every size, both
         # scenes.
         for (W, H) in SIZES.values():
             for end_card in (False, True):
@@ -148,27 +165,34 @@ class FrameReelTests(unittest.TestCase):
                 self.assertGreaterEqual(c["cta"], 7.0, (W, H))
                 self.assertGreaterEqual(c["cod"], 7.0, (W, H))
 
-    def test_safe_zone_conflict_is_reported_not_hidden(self):
-        # Honest, not silent: on 9:16 the whole band sits below the safe
-        # bottom (the reel's look and full safe-zone compliance cannot
-        # both hold there), and the layout says so in 'safe_violation'.
+    def test_safe_zone_overlap_reported_honestly(self):
+        # TITLE_BELOW_PHOTO_V1 is donal's explicit choice: on 9:16 the
+        # panel below the photo falls entirely below the y1248 safe
+        # line. The layout must report that, with exact coordinates.
         lay = _layout(1080, 1920)
-        for el in ("title", "price", "brand"):
-            self.assertIn(el, lay["safe_violation"], ("9:16", el))
-        lay_ec = _layout(1080, 1920, end_card=True)
-        for el in ("cta", "price", "cod", "brand"):
-            self.assertIn(el, lay_ec["safe_violation"], ("9:16 EC", el))
-        # The same layout on 16:9 escapes for the title — the report is
-        # per-size, not a blanket claim.
-        lay169 = _layout(1280, 720)
-        self.assertNotIn("title", lay169["safe_violation"])
-        # And the text is still inside the frame on every size.
-        for (W, H) in SIZES.values():
+        self.assertEqual(lay["safe"][3], 1248)
+        self.assertEqual(lay["panel"][1], 1392)
+        self.assertEqual(lay["panel"][3], 1668)
+        # Whole 276px panel is below the safe line; bottom is 420px past it.
+        self.assertEqual(lay["panel"][3] - lay["panel"][1], 276)
+        self.assertEqual(lay["panel"][3] - 1248, 420)
+        self.assertEqual(set(lay["safe_violation"]),
+                         {"title", "price", "brand"})
+        lay_ec = _layout(1080, 1920, end_card=True, body=CTA)
+        self.assertEqual(lay_ec["panel"][1], 1392)
+        self.assertEqual(lay_ec["panel"][3], 1835)
+        self.assertEqual(lay_ec["panel"][3] - 1248, 587)
+        self.assertEqual(set(lay_ec["safe_violation"]),
+                         {"cta", "price", "cod", "brand"})
+        for name, (W, H) in SIZES.items():
             for end_card in (False, True):
                 lay = _layout(W, H, end_card=end_card)
-                self.assertLessEqual(lay["brand_y"], H)
-                first_y = lay["title_y"] if not end_card else lay["body_y"]
-                self.assertGreaterEqual(first_y, lay["band"][1])
+                self.assertGreater(lay["panel"][1], lay["photo"][3],
+                                   (name, end_card))
+                self.assertLessEqual(lay["panel"][3], H, (name, end_card))
+                self.assertGreaterEqual(lay["text_x"], lay["panel"][0])
+                self.assertLessEqual(lay["text_x"] + lay["text_w"],
+                                     lay["panel"][2])
 
     def test_no_body_caption_on_photo_scenes(self):
         # The reel shows only title + price on screen; the scene caption
@@ -206,9 +230,9 @@ class FrameReelTests(unittest.TestCase):
                 self.assertLessEqual(lay["stack_h"], lay["band_h"],
                                      (W, H, end_card))
 
-    def test_render_matches_reel(self):
-        # Real renders with a synthetic product photo: black canvas, photo
-        # spanning the full width, black band with white title + gold price.
+    def test_render_full_screen_fill(self):
+        # Real renders: blurred/dark fill reaches every edge (no pure
+        # black letterbox rows), below-photo panel carries title + price.
         import tempfile
         from PIL import Image, ImageDraw
         photo = Path(tempfile.gettempdir()) / "frame_reel_test_photo.png"
@@ -231,20 +255,22 @@ class FrameReelTests(unittest.TestCase):
                 with Image.open(fp) as im:
                     self.assertEqual(im.size, (W, H))
                     px = im.convert("RGB")
-                    # Canvas corners are pure black (no light canvas/card).
-                    for (cx, cy) in [(5, 5), (W - 5, 5), (5, H - 5), (W - 5, H - 5)]:
-                        self.assertTrue(all(v <= 8 for v in px.getpixel((cx, cy))),
-                                        (name, cx, cy, px.getpixel((cx, cy))))
+                    # No sampled row is a pure-black letterbox bar.
+                    for cy in (2, H // 4, H // 2, (3 * H) // 4, H - 3):
+                        row = [px.getpixel((x, cy)) for x in range(0, W, 17)]
+                        self.assertFalse(
+                            all(all(v <= 8 for v in q) for q in row),
+                            (name, cy))
                     # Photo zone centre is the photo (bright, green shape),
                     # not black and not a white card edge.
                     lay = _layout(W, H)
                     _, py1, _, py2 = lay["photo"]
                     mid = px.getpixel((W // 2, (py1 + py2) // 2))
                     self.assertGreater(sum(mid), 200, (name, mid))
-                    # Band corners stay black; title rows carry white text.
-                    bx1, by1, _, _ = lay["band"]
-                    self.assertTrue(all(v <= 8 for v in px.getpixel((5, by1 + 10))),
-                                    (name, "band corner"))
+                    # Panel interior is dark; title rows carry white text.
+                    panel = lay["panel"]
+                    self.assertTrue(all(v <= 40 for v in px.getpixel(
+                        (panel[0] + 24, panel[1] + 24))), (name, "panel"))
                     title_rows = range(lay["title_y"],
                                        lay["title_y"] + lay["title_h"])
                     bright = any(
@@ -270,9 +296,9 @@ class FrameReelTests(unittest.TestCase):
             with Image.open(fp) as im:
                 self.assertEqual(im.size, (1080, 1920))
                 px = im.convert("RGB")
-                self.assertTrue(all(v <= 8 for v in px.getpixel((5, 5))))
+                self.assertFalse(all(v <= 8 for v in px.getpixel((5, 5))))
             # Base/overlay split is kept: overlay is transparent over the
-            # photo centre (text lives in the band only).
+            # photo centre (text lives in the below-photo panel only).
             base_fp = Path(tmp) / "9:16_base.png"
             ov_fp = Path(tmp) / "9:16_overlay.png"
             self.assertTrue(base_fp.is_file())
@@ -283,14 +309,16 @@ class FrameReelTests(unittest.TestCase):
                 self.assertEqual(ov.convert("RGBA").getpixel(
                     (540, (py1 + py2) // 2))[3], 0)
 
-    def test_reel_look_all_sizes(self):
-        # Black canvas + gold price on every size — never a light card.
+    def test_full_screen_look_all_sizes(self):
         for (W, H) in SIZES.values():
-            lay = _layout(W, H)
-            self.assertEqual(lay["canvas"], REEL_BLACK, (W, H))
-            self.assertEqual(lay["price_color"], REEL_GOLD, (W, H))
-            self.assertGreaterEqual(lay["contrast"]["price"], 7.0, (W, H))
-
+            for variant in ("blur", "dark"):
+                lay = _layout(W, H, fill_variant=variant)
+                self.assertEqual(lay["fill_variant"], variant, (W, H))
+                self.assertEqual(lay["price_color"], REEL_GOLD, (W, H))
+                self.assertGreaterEqual(lay["contrast"]["price"], 7.0, (W, H))
+                self.assertGreater(lay["panel"][1], lay["photo"][3],
+                                   (W, H, variant))
+                self.assertLessEqual(lay["panel"][3], H, (W, H, variant))
 
 if __name__ == "__main__":
     unittest.main()

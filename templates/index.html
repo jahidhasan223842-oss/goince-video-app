@@ -239,6 +239,9 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     <label style="display:block;margin-top:12px;font-weight:400"><input type="checkbox" id="vary-voice" name="vary_voice" style="width:auto"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
     <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="vary-bgm" name="vary_bgm" style="width:auto"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
     <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" checked style="width:auto"> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
+    <label for="photo-interval" style="display:block;margin-top:12px">প্রতি ছবি কত সেকেন্ড (ছবি বদলানোর সময়)</label>
+    <input id="photo-interval" name="photo_interval" type="number" min="1" max="10" step="0.5" value="3" style="display:block;width:100%;padding:9px;margin:5px 0 4px;border-radius:7px">
+    <p class="muted" style="margin:0">ডিফল্ট ৩ সেকেন্ড। কমালে বেশি ছবি দেখাবে, বাড়ালে কম ছবি বেশিক্ষণ থাকবে। শেষের (CTA) ছবিটা পুরো শেষ দৃশ্য ধরে থাকবে।</p>
     <p class="muted" style="margin:12px 0 0">পরামর্শ: একই ভিডিও ফাইল বারবার আপলোড করবেন না, আর একই প্রোডাক্ট পরপর পোস্ট করবেন না — স্ক্রিপ্টের কথাও একটু বদলে নিন। ভিন্নতা ঝুঁকি কমায়, তবে কোনো প্ল্যাটফর্মের সিদ্ধান্তের নিশ্চয়তা দেয় না।</p>
   </div>
   <script>
@@ -252,10 +255,22 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
       seed: seedEl && seedEl.value ? Number(seedEl.value) : null,
       vary_voice: !!(document.getElementById('vary-voice')||{}).checked,
       vary_bgm: !!(document.getElementById('vary-bgm')||{}).checked,
-      bgm_enabled: !bgmEl || bgmEl.checked
+      bgm_enabled: !bgmEl || bgmEl.checked,
+      photo_interval: Number((document.getElementById('photo-interval')||{}).value) || 3
     };
   };
   (function(){
+    // PHOTO_INTERVAL_V1: remember donal's last seconds-per-photo.
+    var pi = document.getElementById('photo-interval');
+    if(pi){
+      try{
+        var saved = localStorage.getItem('goince_photo_interval');
+        if(saved) pi.value = saved;
+        pi.addEventListener('change', function(){
+          try{ localStorage.setItem('goince_photo_interval', pi.value); }catch(e){}
+        });
+      }catch(e){}
+    }
     var btn = document.getElementById('variation-reroll');
     if(!btn) return;
     btn.addEventListener('click', function(){

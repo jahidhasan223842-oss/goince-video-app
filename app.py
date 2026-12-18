@@ -1301,8 +1301,6 @@ def _collect_product_image_urls(product_url, primary_image=""):
         seen.add(value)
         result.append(value)
         chosen.append(item)
-        if len(result) >= 40:
-            break
     _collect_product_image_urls.last_debug = [{"url": c["url"], "score": c["score"], "why": c["why"]} for c in chosen]
     return result
 
@@ -2153,44 +2151,96 @@ def _frame_safe_zone(W, H):
     return (x1, round(top_f * H), W - x1, round((1 - bottom_f) * H))
 
 
-def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False):
-    """FRAME_REEL_V1 geometry: the user's reference reel, measured frame by
-    frame — pure black canvas, full-width photo in the middle, bottom band
-    with white title + gold price. Replaces FRAME_CLEAN_V2's light cards.
 
-    Measured from the Goince food-chopper reel (1080x1920):
-      top black bar 0 -> 0.219H, photo 0.219H -> 0.78H (full width),
-      bottom band 0.78H -> 1.0H, title ~0.885H, price ~0.945H,
-      price gold #E8A20B (measured (232, 162, 11)).
-    The reel's own defect is fixed here, not copied: its title is ONE line
-    truncated mid-word ("...Electric Fo"). Here the title WRAPS to max 2
-    lines and is never cut mid-word (autofit floor 0.85, then a whole-word
-    cut with "…" only if it still cannot fit).
+# LOGO_STAMP_V1: donal's gold "G" brand mark, stamped small on the
+# photo's own top-left corner of every frame (his marked-up correction:
+# not above the photo). assets/logo.png is the shipped
+# default (his own brand file); an admin upload replaces it via
+# assets/logo_custom.png, and Remove writes assets/logo_disabled so
+# no logo is stamped until a new one is uploaded.
+_LOGO_MAX_BYTES = 5 * 1024 * 1024
 
-    The scene caption (body_text) is NOT drawn on photo scenes — the reel
-    shows only the product title + price on screen, and the caption lives
-    in the Bangla narration. On the end card the body IS drawn, as the big
-    CTA line. His words are never rewritten.
 
-    SAFE-ZONE HONESTY: the reel's look puts the title + price in the bottom
-    band, and on 9:16 that band sits inside the bottom 35% the platforms
-    cover with their own UI. Matching the reel and staying fully inside the
-    safe zone are impossible at the same time on 9:16 — this layout keeps
-    the reel's geometry and reports the conflict in 'safe_violation'
-    instead of silently moving the text. The reel he posted has exactly
-    the same property.
+def _logo_dir():
+    return Path(__file__).resolve().parent / "assets"
 
-    No gold "G" logo watermark: no such asset exists in the repo, so the
-    brand is the goince.com text line only.
 
-    The canvas is always pure black and the price is always the reel's
-    gold. Variation differs per render through motion, transitions and
-    zoom/pan jitter.
+def _logo_current_path():
+    """Resolved logo file the renderer stamps, or None when removed."""
+    assets = _logo_dir()
+    if (assets / "logo_disabled").is_file():
+        return None
+    custom = assets / "logo_custom.png"
+    if custom.is_file():
+        return custom
+    default = assets / "logo.png"
+    return default if default.is_file() else None
 
-    CANVAS_PROPORTIONAL_LAYOUT_V1 continues here: every coordinate is
-    computed proportionally from W/H, so the same layout works on all four
-    sizes. VARIATION_END_CARD_V1 continues here too: the CTA scene gets
-    its own bigger type + COD line below, in the same band.
+
+def _prepare_logo_image(image):
+    """Return an RGBA logo with a flat corner-colour background keyed out.
+
+    Donal's supplied logo is a gold G on an opaque navy square; keying
+    the flat navy leaves a clean transparent watermark. Images that
+    already carry real transparency are used as-is.
+    """
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(image).convert("RGBA")
+    alpha = im.getchannel("A")
+    if alpha.getextrema()[0] < 250:
+        return im
+    corners = [im.getpixel((0, 0)), im.getpixel((im.width - 1, 0)),
+               im.getpixel((0, im.height - 1)),
+               im.getpixel((im.width - 1, im.height - 1))]
+    bg = tuple(sorted(c[i] for c in corners)[1] for i in range(3))
+    px = im.load()
+    for y in range(im.height):
+        for x in range(im.width):
+            r, g, b, a = px[x, y]
+            dist = ((r - bg[0]) ** 2 + (g - bg[1]) ** 2
+                    + (b - bg[2]) ** 2) ** 0.5
+            if dist <= 18:
+                px[x, y] = (r, g, b, 0)
+            elif dist < 72:
+                # Feathered edge; pull semi-transparent pixels away from
+                # the navy background so no dark halo survives.
+                t = (dist - 18) / 54.0
+                px[x, y] = (r, g, b, round(255 * t))
+    return im
+
+
+def _load_logo_image():
+    """Prepared current logo as PIL RGBA, or None (removed/missing/bad)."""
+    path = _logo_current_path()
+    if path is None:
+        return None
+    try:
+        from PIL import Image
+        with Image.open(path) as opened:
+            return _prepare_logo_image(opened.copy())
+    except Exception:
+        return None
+
+
+def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False, fill_variant="blur"):
+    """FB_REELS_FORMAT_V1 geometry: full-screen Facebook Reels treatment.
+
+    9:16 fills 1080x1920 with no black letterbox bars. Variant "blur"
+    uses an enlarged blurred copy of the product photo behind the sharp
+    full-width photo; variant "dark" uses a designed near-black canvas.
+    Title/price/brand sit in a distinct panel BELOW the sharp photo
+    (donal's marked-up correction), immediately under the photo's bottom
+    edge in the bottom fill band — as high as that band allows, since
+    Facebook overlays caption/buttons at the very bottom. On 9:16 that
+    puts the panel below the y1248 safe line; the layout reports the
+    overlap honestly in safe_violation. The panel's right edge still
+    clears Facebook's right-side action column. Other aspects use the
+    same below-photo panel, with photo zones sized to leave room.
+
+    CANVAS_PROPORTIONAL_LAYOUT_V1: coordinates scale with W/H.
+    The title wraps to at most two lines and is never cut mid-word. The
+    scene caption is not drawn on photo scenes; on the end card it is
+    the CTA. FRAME_REEL_V1's measured gold price is retained.
     """
     from PIL import Image, ImageDraw
     W, H = int(W), int(H)
@@ -2198,7 +2248,11 @@ def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False)
     _sx1, _sy1, _sx2, _sy2 = _frame_safe_zone(W, H)
     _ts = min(W, H) / 720.0
 
-    REEL_BLACK = (0, 0, 0)
+    fill_variant = str(fill_variant or "blur").strip().lower()
+    if fill_variant not in ("blur", "dark"):
+        fill_variant = "blur"
+    REEL_BLACK = (7, 9, 13) if fill_variant == "dark" else (18, 20, 24)
+    PANEL_BG = (7, 9, 13)
     REEL_WHITE = (255, 255, 255)
     REEL_GOLD = (232, 162, 11)      # measured from the reel's "Tk 999"
     REEL_BRAND = (201, 162, 39)     # muted gold for the goince.com line
@@ -2217,25 +2271,43 @@ def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False)
             from PIL import ImageFont
             return ImageFont.load_default()
 
-    # Photo zone + band, per aspect (fractions of H, measured off the reel).
+    # FB_REELS_FORMAT_V1: the sharp photo dominates the upper/central
+    # frame; the background (blur or designed dark) fills every remaining
+    # pixel. TITLE_BELOW_PHOTO_V1 (donal's markup): the title panel sits
+    # immediately below the photo's bottom edge, not overlaying it.
+    # Non-9:16 photo zones are sized so the panel fits below the photo
+    # inside the frame on both photo scenes and the taller end card.
     _aspect = H / max(1, W)
-    if _aspect >= 1.7:              # 9:16 Reels / TikTok — the reel itself
-        _top_f, _photo_h_f = 0.22, 0.56
+    if _aspect >= 1.7:              # 9:16 Facebook Reels
+        if fill_variant == "dark":
+            _photo_y1, _photo_y2 = round(0.115 * H), round(0.740 * H)
+        else:
+            _photo_y1, _photo_y2 = round(0.156 * H), round(0.719 * H)
+        _panel_x1, _panel_x2 = round(0.037 * W), round(0.822 * W)
     elif _aspect >= 1.2:            # 4:5 feed vertical
-        _top_f, _photo_h_f = 0.10, 0.60
+        _photo_y1, _photo_y2 = round(0.037 * H), round(0.648 * H)
+        _panel_x1, _panel_x2 = round(0.045 * W), round(0.955 * W)
     elif _aspect >= 0.9:            # 1:1 square
-        _top_f, _photo_h_f = 0.06, 0.64
+        _photo_y1, _photo_y2 = 0, round(0.704 * H)
+        _panel_x1, _panel_x2 = round(0.045 * W), round(0.955 * W)
     else:                           # 16:9 website
-        _top_f, _photo_h_f = 0.05, 0.60
-    _photo_y1 = round(_top_f * H)
-    _photo_y2 = round((_top_f + _photo_h_f) * H)
-    _band_y1 = _photo_y2
-    _band_h = H - _band_y1
+        _photo_y1, _photo_y2 = 0, round(0.653 * H)
+        _panel_x1, _panel_x2 = round(0.040 * W), round(0.960 * W)
     _photo = (0, _photo_y1, W, _photo_y2)
-    _band = (0, _band_y1, W, H)
+    # Panel top: immediately below the photo (small gap), as high as the
+    # bottom fill band allows. Provisional panel; bottom set after the
+    # text stack is measured below.
+    _panel_gap = max(10, round(0.006 * H))
+    _panel_y1 = _photo_y2 + _panel_gap
+    _panel_pad_y = max(12, round(0.014 * H))
+    _frame_bottom_margin = max(12, round(0.012 * H))
+    _band = (_panel_x1, _panel_y1, _panel_x2, _panel_y1)
+    # Room for the text stack between panel top pad and frame margin.
+    _band_h = max(80, H - _panel_y1 - _panel_pad_y - _frame_bottom_margin)
 
-    _text_x = round(0.06 * W)
-    _text_w = W - 2 * _text_x
+    _panel_pad_x = max(14, round(0.022 * W))
+    _text_x = _panel_x1 + _panel_pad_x
+    _text_w = max(80, _panel_x2 - _panel_x1 - 2 * _panel_pad_x)
 
     _title = str(title or '').strip()
     _body = str(body_text or '').strip()
@@ -2244,13 +2316,13 @@ def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False)
 
     # Base type sizes (at min(W, H) == 720); title ~48px at 1080 wide,
     # price ~54px — the reel's own proportions.
-    _title_base = (32, True, 'bn')
-    _price_base = (36, True, 'bn')
-    _cta_base = (38, True, 'bn')
+    _title_base = (34, True, 'bn')
+    _price_base = (39, True, 'bn')
+    _cta_base = (40, True, 'bn')
     _cod_base = (20, False, 'bn')
-    _brand_base = (15, False, 'en')
+    _brand_base = (16, False, 'en')
 
-    _bottom_margin = round(0.045 * H)
+    _bottom_margin = max(12, round(0.014 * H))  # panel inner bottom pad
     _gap_tp = round(0.010 * H)      # title/CTA -> price
     _gap_pb = round(0.008 * H)      # price -> COD / brand
     _gap_pc = round(0.008 * H)      # price -> COD (end card)
@@ -2318,23 +2390,30 @@ def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False)
             _title_lines = 1
         _total, _parts = _measure(_scale, _title_lines, _cta_lines)
 
-    # Bottom-anchored stack (the reel's text sits low in its band).
-    _brand_y = H - _bottom_margin  # anchor='mb': text bottom sits here
+    # Below-photo anchored stack: title/CTA at the panel top, then price,
+    # COD (end card), brand; panel bottom = brand bottom + inner pad.
     _brand_h = _parts['brand_h']
+    _stack_top = _panel_y1 + _panel_pad_y
     if end_card:
-        _cod_y = _brand_y - _brand_h - _gap_pb - _parts['cod_h']
-        _price_y = _cod_y - _gap_pc - _parts['price_h']
-        _cta_y = _price_y - _gap_tp - _parts['cta_h']
+        _cta_y = _stack_top
+        _price_y = _cta_y + _parts['cta_h'] + _gap_tp
+        _cod_y = _price_y + _parts['price_h'] + _gap_pc
+        _brand_y = _cod_y + _parts['cod_h'] + _gap_pb + _brand_h
         _title_y = None
     else:
-        _price_y = _brand_y - _brand_h - _gap_pb - _parts['price_h']
-        _title_y = _price_y - _gap_tp - _parts['title_h']
+        _title_y = _stack_top
+        _price_y = _title_y + _parts['title_h'] + _gap_tp
+        _brand_y = _price_y + _parts['price_h'] + _gap_pb + _brand_h
         _cta_y = None
         _cod_y = None
+    # anchor='mb': brand text bottom sits at _brand_y.
+    _panel_y2 = int(_brand_y) + _bottom_margin
+    _band = (_panel_x1, _panel_y1, _panel_x2, _panel_y2)
 
     # Honest safe-zone report: which band elements sit below the safe
-    # bottom (sy2). On 9:16 this is the whole band — the reel's look and
-    # full safe-zone compliance cannot both hold there.
+    # bottom (sy2). With the panel below the photo (donal's markup) the
+    # 9:16 panel is entirely below y1248 — Facebook's caption/buttons
+    # can cover it; that trade-off is his explicit choice.
     def _bottom_of(y, h):
         return None if y is None else y + h
     _violations = []
@@ -2348,12 +2427,12 @@ def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False)
             _violations.append(_name)
 
     _contrast = {
-        'title': _contrast_ratio(REEL_WHITE, REEL_BLACK),
-        'price': _contrast_ratio(REEL_GOLD, REEL_BLACK),
-        'brand': _contrast_ratio(REEL_BRAND, REEL_BLACK),
-        'cta': _contrast_ratio(REEL_WHITE, REEL_BLACK),
-        'cod': _contrast_ratio(REEL_COD, REEL_BLACK),
-        'body': _contrast_ratio(REEL_WHITE, REEL_BLACK),
+        'title': _contrast_ratio(REEL_WHITE, PANEL_BG),
+        'price': _contrast_ratio(REEL_GOLD, PANEL_BG),
+        'brand': _contrast_ratio(REEL_BRAND, PANEL_BG),
+        'cta': _contrast_ratio(REEL_WHITE, PANEL_BG),
+        'cod': _contrast_ratio(REEL_COD, PANEL_BG),
+        'body': _contrast_ratio(REEL_WHITE, PANEL_BG),
     }
     return {
         'safe': (_sx1, _sy1, _sx2, _sy2),
@@ -2376,21 +2455,24 @@ def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False)
         'brand_font': _parts['brand_font'],
         'host': _host,
         'canvas': REEL_BLACK, 'tint': REEL_BLACK,
+        'fill_variant': fill_variant, 'panel': _band,
+        'panel_bg': PANEL_BG, 'panel_radius': max(16, round(0.024 * W)),
         'scale': _scale, 'band_h': _band_h, 'stack_h': _total,
         'contrast': _contrast,
         'end_card': bool(end_card),
     }
 
 
-def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False):
-    # FRAME_REEL_V1: the user's reference reel, measured frame by frame —
-    # pure black canvas, full-width photo in the middle, bottom band with
-    # white title + gold price. Replaces FRAME_CLEAN_V2's light cards.
+def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False, fill_variant="blur"):
+    # FB_REELS_FORMAT_V1: full-screen Reels canvas. Variant A fills the
+    # frame with a blurred enlargement of the photo; Variant B uses a
+    # designed dark canvas. The sharp photo and below-photo title panel
+    # are common to both. FRAME_REEL_V1 gold/title rules are retained.
     # Superseded markers kept for smoke_test (their behaviour is replaced):
     # FRAME_CLEAN_V2, LIGHT_CAPTION_PANEL_V1, FRAME_FILL_LIGHT_BG_V1,
     # CAPTION_AUTOFIT_V1, PRO_FRAME_PRICE_BADGE_V1, PRICE_BADGE_ANCHOR_V1,
     # END_CARD_COD_V1.
-    from PIL import Image, ImageDraw, ImageOps
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
     from pathlib import Path as _Path
     from os import PathLike as _PathLike
 
@@ -2412,9 +2494,9 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         _host = ''
     _lay = _frame_layout_reel(
         W, H, _title, caption, _price_text, _host,
-        end_card=end_card,
+        end_card=end_card, fill_variant=fill_variant,
     )
-    base = Image.new('RGB', (W, H), (0, 0, 0))
+    base = Image.new('RGB', (W, H), _lay['canvas'])
     overlay = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay)
 
@@ -2435,42 +2517,91 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     _px1, _py1, _px2, _py2 = _lay['photo']
 
     # --- photo (BASE layer: it zooms with the Ken Burns motion) -----------
-    # FRAME_REEL_V1: no card, no shadow, no border, no inner pad — the
-    # photo is contain-fit straight into the full-width photo zone on the
-    # black canvas, exactly like the reel. Transparent pixels composite
-    # onto black, not white.
+    # FB_REELS_FORMAT_V1: no black letterbox. The background fills the
+    # whole canvas (blurred photo or designed dark gradient); the sharp
+    # product photo is contain-fit into one consistent full-width zone.
     _photo_rect = None
+
+    def _prepared_photo():
+        _photo = ImageOps.exif_transpose(product_img)
+        if _photo.mode in ('RGBA', 'LA', 'P'):
+            _rgba = _photo.convert('RGBA')
+            _black = Image.new('RGB', _rgba.size, (0, 0, 0))
+            _black.paste(_rgba, mask=_rgba.split()[-1])
+            _photo = _black
+        else:
+            _photo = _photo.convert('RGB')
+        # PRODUCT_IMAGE_TRIM_V1: remove excess near-white margins.
+        from PIL import ImageChops
+        _white_bg = Image.new("RGB", _photo.size, (255, 255, 255))
+        _diff = ImageChops.difference(_photo, _white_bg).convert("L")
+        _diff = _diff.point(lambda value: 255 if value > 24 else 0)
+        _bbox = _diff.getbbox()
+        if _bbox:
+            _trimmed = _photo.crop(_bbox)
+            if _trimmed.width > 20 and _trimmed.height > 20:
+                _photo = _trimmed
+        return _photo
+
+    def _paint_background(_photo):
+        if _lay['fill_variant'] == 'blur' and _photo is not None:
+            _bg = ImageOps.fit(_photo, (W, H), method=Image.Resampling.LANCZOS)
+            _bg = _bg.filter(ImageFilter.GaussianBlur(radius=max(24, W * 0.038)))
+            _bg = ImageEnhance.Brightness(_bg).enhance(0.58)
+            _bg = ImageEnhance.Color(_bg).enhance(0.88)
+            base.paste(_bg, (0, 0))
+            return
+        # Designed dark canvas: vertical near-black/navy gradient with a
+        # restrained warm glow behind the product and a fine gold rule.
+        _top = (25, 34, 48)
+        _bottom = (8, 11, 18)
+        _grad = Image.new('RGB', (1, H))
+        for _y in range(H):
+            _t = _y / max(1, H - 1)
+            _grad.putpixel((0, _y), tuple(
+                round(_top[i] + (_bottom[i] - _top[i]) * _t) for i in range(3)))
+        base.paste(_grad.resize((W, H)), (0, 0))
+        _glow = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+        _gd = ImageDraw.Draw(_glow)
+        _gd.ellipse((-W * 0.25, H * 0.02, W * 1.05, H * 0.68),
+                    fill=(232, 162, 11, 52))
+        _glow = _glow.filter(ImageFilter.GaussianBlur(radius=max(40, W * 0.09)))
+        base.paste(Image.alpha_composite(base.convert('RGBA'), _glow).convert('RGB'), (0, 0))
+        _pattern = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+        _pd = ImageDraw.Draw(_pattern)
+        _step = max(54, W // 14)
+        for _x in range(-H, W + H, _step):
+            _pd.line((_x, H, _x + H // 2, H // 2),
+                     fill=(255, 255, 255, 13), width=1)
+        for _r in range(max(120, W // 5), W, max(90, W // 7)):
+            _pd.ellipse((W // 2 - _r, int(H * 0.78) - _r // 2,
+                         W // 2 + _r, int(H * 0.78) + _r // 2),
+                        outline=(232, 162, 11, 22), width=2)
+        base.paste(Image.alpha_composite(
+            base.convert('RGBA'), _pattern).convert('RGB'), (0, 0))
+        _bd = ImageDraw.Draw(base)
+        _bd.line((0, H - max(3, H // 360), W, H - max(3, H // 360)),
+                 fill=(232, 162, 11), width=max(2, W // 360))
+
     try:
         if product_img is not None:
-            _photo = ImageOps.exif_transpose(product_img)
-            if _photo.mode in ('RGBA', 'LA', 'P'):
-                _rgba = _photo.convert('RGBA')
-                _black = Image.new('RGB', _rgba.size, (0, 0, 0))
-                _black.paste(_rgba, mask=_rgba.split()[-1])
-                _photo = _black
-            else:
-                _photo = _photo.convert('RGB')
-            # PRODUCT_IMAGE_TRIM_V1: remove excess near-white margins.
-            from PIL import ImageChops
-            _trim_source = _photo.convert("RGB")
-            _white_bg = Image.new("RGB", _trim_source.size, (255, 255, 255))
-            _diff = ImageChops.difference(_trim_source, _white_bg).convert("L")
-            _diff = _diff.point(lambda value: 255 if value > 24 else 0)
-            _bbox = _diff.getbbox()
-            if _bbox:
-                _trimmed = _photo.crop(_bbox)
-                if _trimmed.width > 20 and _trimmed.height > 20:
-                    _photo = _trimmed
-            # Contain-fit into the full-width photo zone, centred.
+            _photo = _prepared_photo()
+            _paint_background(_photo)
+            # Contain-fit into the consistent full-width photo zone.
             _fg = ImageOps.contain(
                 _photo, (max(1, _px2 - _px1), max(1, _py2 - _py1)),
                 method=Image.Resampling.LANCZOS)
             _fx = _px1 + (_px2 - _px1 - _fg.width) // 2
             _fy = _py1 + (_py2 - _py1 - _fg.height) // 2
-            if _fg.mode == "RGBA":
-                base.paste(_fg, (_fx, _fy), _fg)
-            else:
-                base.paste(_fg.convert("RGB"), (_fx, _fy))
+            # Soft shadow separates the sharp photo from either fill.
+            _shadow = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+            _sd = ImageDraw.Draw(_shadow)
+            _sd.rounded_rectangle(
+                (_fx + 8, _fy + 14, _fx + _fg.width - 8, _fy + _fg.height + 12),
+                radius=max(18, W // 45), fill=(0, 0, 0, 105))
+            _shadow = _shadow.filter(ImageFilter.GaussianBlur(radius=max(12, W * 0.018)))
+            base.paste(Image.alpha_composite(base.convert('RGBA'), _shadow).convert('RGB'), (0, 0))
+            base.paste(_fg.convert("RGB"), (_fx, _fy))
             _photo_rect = (_fx, _fy, _fg.width, _fg.height)
     except Exception as photo_exc:
         print(f"[PRODUCT-PHOTO-RENDER-ERROR] scene={idx}: "
@@ -2479,6 +2610,7 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             if product_img is None:
                 raise RuntimeError("এই scene-এর জন্য কোনো product image পাওয়া যায়নি।")
             _fallback_photo = ImageOps.exif_transpose(product_img).convert("RGB")
+            _paint_background(_fallback_photo)
             _fallback_photo = ImageOps.contain(
                 _fallback_photo,
                 (max(1, _px2 - _px1), max(1, _py2 - _py1)),
@@ -2495,10 +2627,15 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             ) from fallback_exc
 
     # --- text (OVERLAY layer: text stays still while the photo zooms) -----
-    # FRAME_REEL_V1: bottom band, bottom-anchored like the reel — title in
-    # white, price in gold, brand in muted gold. No card, no pill, no
-    # accent bar. On the end card the body is the big CTA line, then the
-    # price, the COD line and the brand.
+    # FB_REELS_FORMAT_V1: title/CTA, gold price, COD and brand inside the
+    # below-photo panel. No price pill floating over the photo.
+    # Distinct below-photo panel: text never merges into the photo
+    # or blurred background (donal's earlier merged-text complaint).
+    _panel = _lay['panel']
+    od.rounded_rectangle(
+        _panel, radius=_lay['panel_radius'],
+        fill=_lay['panel_bg'] + (224,),
+        outline=(232, 162, 11, 235), width=max(2, W // 360))
     _caption_y = None
     if callable(_safe_text):
         if not end_card and _lay['title']:
@@ -2511,8 +2648,7 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
                 od, _lay['body'], _lay['text_x'], _lay['body_y'],
                 _lay['body_font'], (255, 255, 255), _lay['text_w'],
                 max_lines=_lay['body_lines'], gap=8, align="center")
-    # FRAME_REEL_V1: the price is plain gold text in the band — the reel's
-    # "Tk 999", never a pill, never floating over the product photo.
+    # The price is plain gold text in the panel — never a pill.
     if _lay['price']:
         _safe_text(
             od, _lay['price'], _lay['text_x'], _lay['price_y'],
@@ -2526,13 +2662,39 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         _safe_text(od, "ক্যাশ অন ডেলিভারি", _lay['text_x'], _lay['cod_y'],
                    _cod_font, (165, 165, 165), _lay['text_w'],
                    max_lines=1, gap=4, align="center")
-    # PRO_FRAME_BRAND_V1: shop address, bottom-anchored in the band, muted
-    # gold. No gold "G" logo watermark: no such asset exists in the repo.
+    # PRO_FRAME_BRAND_V1: shop address, bottom-anchored in the band,
+    # muted gold.
     if _lay['host'] and _lay['brand_y'] is not None:
         _brand_font = font(max(10, round(15 * min(W, H) / 720.0 * _lay['scale'])),
                            False, 'en')
-        od.text((W // 2, _lay['brand_y']), _lay['host'],
+        od.text(((_panel[0] + _panel[2]) // 2, _lay['brand_y']), _lay['host'],
                 font=_brand_font, fill=(201, 162, 39, 255), anchor='mb')
+
+    # LOGO_STAMP_V1: small discreet brand mark ON the photo itself, at
+    # its top-left corner (donal's markup: where the baked-in G sits in
+    # his sample photo), same place on every frame incl. the end card.
+    # Static in the overlay while the photo zooms beneath it.
+    _logo = _load_logo_image()
+    if _logo is not None:
+        _logo_size = max(44, round(min(W, H) * 0.104))
+        _logo = _logo.resize((_logo_size, _logo_size),
+                             Image.Resampling.LANCZOS)
+        _logo_inset = max(14, round(0.022 * W))
+        if _photo_rect is not None:
+            _logo_x = _photo_rect[0] + _logo_inset
+            _logo_y = _photo_rect[1] + _logo_inset
+        else:
+            _logo_x = _px1 + _logo_inset
+            _logo_y = _py1 + _logo_inset
+        _shadow = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+        _silhouette = Image.new('RGBA', _logo.size, (0, 0, 0, 150))
+        _silhouette.putalpha(_logo.getchannel('A').point(
+            lambda a: round(a * 0.55)))
+        _shadow.paste(_silhouette, (_logo_x + 3, _logo_y + 4), _silhouette)
+        _shadow = _shadow.filter(
+            ImageFilter.GaussianBlur(radius=max(3, W // 240)))
+        overlay.alpha_composite(_shadow)
+        overlay.alpha_composite(_logo, (_logo_x, _logo_y))
 
     filepath = _Path(filepath)
     base_path = filepath.with_name(filepath.stem + '_base.png')
@@ -2547,11 +2709,11 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     flat = Image.alpha_composite(base.convert('RGBA'), overlay)
     flat.save(filepath, format='PNG')
 
-def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False):
-    # PREMIUM_PRODUCT_COMMERCIAL_V1: last definition wins in Python.
+def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False, fill_variant="blur"):
+    # FB_REELS_FORMAT_V1: last definition wins in Python.
     return _render_premium_commercial_layers(
         p, scenes, idx, product_img, filepath, canvas=canvas,
-        end_card=end_card,
+        end_card=end_card, fill_variant=fill_variant,
     )
 
 
@@ -2698,8 +2860,10 @@ def _probe_seconds(path):
     return 3.0
 
 
-def _download_ad_product_images(p, work, limit=10):
-    """Download up to limit distinct product-gallery images, rejecting tiny/tracking assets."""
+def _download_ad_product_images(p, work, limit=None):
+    """Download ALL distinct product-gallery images (no artificial cap;
+    limit only when a caller explicitly passes one), rejecting
+    tiny/tracking assets."""
     import hashlib
     from PIL import Image, ImageOps
     candidates = []
@@ -2720,8 +2884,8 @@ def _download_ad_product_images(p, work, limit=10):
     headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/125 Safari/537.36", "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"}
     if p.get("url"):
         headers["Referer"] = p["url"]
-    for number, source in enumerate(candidates[:240]):
-        if len(output) >= max(1, int(limit)):
+    for number, source in enumerate(candidates):
+        if limit is not None and len(output) >= max(1, int(limit)):
             break
         try:
             response = _safe_get(source, headers=headers, timeout=(5, 16), stream=True)
@@ -3129,7 +3293,12 @@ VARIATION_MOTION_PRESETS = (
     "zoom_in_pan_left", "zoom_in_pan_right", "zoom_out_pan",
     "static",
 )
-VARIATION_TRANSITIONS = ("crossfade", "dip", "cut")
+VARIATION_TRANSITIONS = ("professional", "crossfade", "dip", "cut")
+# PROFESSIONAL_TRANSITIONS_V1: the only transition families a render may
+# use. Deliberately absent: page-curl, cube, circle wipe, pixelate and
+# long dissolves — those are what make photo ads feel like slideshows.
+PROFESSIONAL_TRANSITION_TYPES = ("fade", "slide", "zoom", "dip_black")
+FRAME_FILL_VARIANTS = ("blur", "dark")
 # Gemini TTS prebuilt voices (male/female) — an unknown name fails the call
 # and _VoiceSession falls through to the next provider, so a bad pick is safe.
 VARIATION_GEMINI_VOICES = ("Kore", "Puck", "Fenrir", "Aoede")
@@ -3224,6 +3393,244 @@ def _ken_burns_exprs(preset, frame_count, zoom_jitter=1.0, pan_jitter=0.0):
     return z_expr, _axis("x", "iw"), _axis("y", "ih")
 
 
+
+def _gallery_scene_plan(images, scene_count):
+    """GALLERY_SCENES_V1: one product photo per narration scene.
+
+    The first image is the hero/chosen product image and stays in scene
+    1. With at least as many distinct photos as scenes, every scene gets
+    a different photo. With fewer, photos cycle without the same photo
+    appearing back-to-back (possible whenever there are 2+ photos).
+    One photo repeats exactly as before.
+    """
+    scene_count = max(0, int(scene_count or 0))
+    distinct = []
+    seen = set()
+    for image in images or []:
+        key = id(image) if not isinstance(image, (str, os.PathLike)) else str(image)
+        if key in seen:
+            continue
+        seen.add(key)
+        distinct.append(image)
+    if not distinct or scene_count == 0:
+        return []
+    return [distinct[i % len(distinct)] for i in range(scene_count)]
+
+
+
+
+def _clamp_photo_interval(value, default=3.0):
+    """PHOTO_INTERVAL_V1: seconds-per-photo, donal's control.
+
+    Default 3s, clamped server-side to 1-10s (UI steps by 0.5s).
+    """
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        seconds = float(default)
+    if seconds != seconds or seconds in (float("inf"), float("-inf")):
+        seconds = float(default)
+    return max(1.0, min(10.0, seconds))
+
+
+
+def _shuffled_photo_sequence(distinct, count, seed):
+    """PHOTO_SHUFFLE_V1: per-render shuffled photo sequence.
+
+    Each pass is a fresh shuffle of all gallery photos (driven by the
+    variation seed: random seed = new order every render, fixed seed
+    reproduces). Every photo appears once per pass before any repeat,
+    and the first photo of a pass never equals the last of the
+    previous pass, so the same photo never sits back-to-back.
+    seed=None keeps plain gallery order (direct/test calls).
+    """
+    distinct = list(distinct or [])
+    count = max(0, int(count or 0))
+    if not distinct or count == 0:
+        return []
+    if len(distinct) == 1:
+        return [distinct[0]] * count
+    if seed is None:
+        return [distinct[i % len(distinct)] for i in range(count)]
+    rng = random.Random(int(seed) ^ 0x9E3779B9)
+    sequence = []
+    while len(sequence) < count:
+        pass_photos = list(distinct)
+        rng.shuffle(pass_photos)
+        if sequence and pass_photos[0] is sequence[-1]:
+            swap = rng.randrange(1, len(pass_photos))
+            pass_photos[0], pass_photos[swap] = (
+                pass_photos[swap], pass_photos[0])
+        sequence.extend(pass_photos)
+    return sequence[:count]
+
+
+def _gallery_visual_plan(images, scene_durations, photo_interval=3.0,
+                         seed=None):
+    """GALLERY_ALL_PHOTOS_V1: distribute ALL gallery photos over the video.
+
+    Exact pacing rule (PHOTO_INTERVAL_V1, donal's seconds-per-photo
+    control, default 3s, clamped 1-10s):
+    - Photo slots = floor(total narration seconds / interval). The
+      CTA/end-card photo counts as ONE of those slots and holds for
+      its whole scene; the remaining slots cycle through scenes
+      1..n-1 (a scene may show several photos in sequence), allocated
+      in proportion to scene duration and stretched evenly within a
+      scene, so the average seconds-per-photo matches the interval.
+    - Photo order is shuffled per render (PHOTO_SHUFFLE_V1, variation
+      seed; always shuffled, even Variation Off — a fixed seed
+      reproduces the order). More gallery photos than slots: the
+      first slots-many of the shuffled order show; the rest are
+      skipped. (18s at the 3s default = 6 photos; lowering to 1.2s
+      shows 15.) The CTA photo is the next in the shuffled sequence.
+    - Fewer photos than slots (PHOTO_CYCLE_V1, donal's rotation rule):
+      the sequence cycles back around in gallery order
+      (1-2-3-4-5-1-2-3...) at the chosen interval until scenes 1..n-1
+      end; the CTA photo is the next in rotation and holds its scene.
+      The same photo never repeats back-to-back (2+ photos; two
+      photos alternate 1-2-1-2). Video duration stays locked to the
+      narration: the plan durations always sum to the scene durations.
+    - One photo: one visual per scene, exactly the old behaviour.
+
+    Returns [(image, scene_index, duration_seconds), ...] in play order.
+    """
+    durations = [max(0.1, float(d or 0.1)) for d in (scene_durations or [])]
+    if not durations:
+        return []
+    distinct = []
+    seen = set()
+    for image in images or []:
+        key = id(image) if not isinstance(image, (str, os.PathLike)) else str(image)
+        if key in seen:
+            continue
+        seen.add(key)
+        distinct.append(image)
+    if not distinct:
+        return []
+    scene_count = len(durations)
+    if len(distinct) == 1 or scene_count == 1:
+        return [(distinct[0], i, durations[i]) for i in range(scene_count)]
+    total = sum(durations)
+    interval = _clamp_photo_interval(photo_interval)
+    slots = max(1, int(total // interval))
+    if slots <= scene_count:
+        # Interval so long that slots fit inside the scene count:
+        # one photo per scene from the first slots-many of the
+        # shuffled order, rotating without back-to-back repeats.
+        used = _shuffled_photo_sequence(
+            distinct, max(1, min(len(distinct), slots)), seed)
+        return [(used[i % len(used)], i, durations[i])
+                for i in range(scene_count)]
+    cycle_scenes = scene_count - 1
+    # PHOTO_CYCLE_V1: cycling slots fill scenes 1..n-1 in gallery
+    # order, wrapping around when photos run out before the voice
+    # does; CTA takes the next photo in rotation. When photos exceed
+    # slots this is simply the first slots-many (no wrap reached).
+    cycling_count = slots - 1
+    sequence = _shuffled_photo_sequence(distinct, slots, seed)
+    cycling, cta_photo = sequence[:-1], sequence[-1]
+    # Allocate cycling photos to scenes balancing per-photo duration,
+    # at least one per scene.
+    counts = [1] * cycle_scenes
+    while sum(counts) < len(cycling):
+        i = max(range(cycle_scenes),
+                key=lambda k: (durations[k] / (counts[k] + 1), k))
+        counts[i] += 1
+    plan = []
+    idx = 0
+    for scene_index in range(cycle_scenes):
+        count = counts[scene_index]
+        per_photo = durations[scene_index] / count
+        for _ in range(count):
+            plan.append((cycling[idx], scene_index, per_photo))
+            idx += 1
+    plan.append((cta_photo, scene_count - 1, durations[-1]))
+    return plan
+
+
+def _professional_transition_plan(scene_labels, motions, seed=1, mode="auto",
+                                  requested=None):
+    """PROFESSIONAL_TRANSITIONS_V1: per-join transition plan.
+
+    Returns one dict per join: {type, xfade, duration}. Dip-to-black is
+    reserved for the joins into PRICE and CTA. Other joins use a short
+    fade, a slide in the camera-pan direction, or a zoom transition,
+    chosen deterministically from the variation seed. Legacy requests
+    map onto the professional set ("crossfade" -> fade joins, "dip" ->
+    dip joins, "cut" -> fade joins; hard cuts are not used).
+    """
+    labels = [str(x or "").strip().upper() for x in (scene_labels or [])]
+    motions = list(motions or [])
+    rng = random.Random(int(seed or 1) ^ 0x5EED)
+    requested = str(requested or "").strip().lower()
+    slide_for = {
+        "pan_left": "slideleft", "zoom_in_pan_left": "slideleft",
+        "diag_down_left": "slideleft",
+        "pan_right": "slideright", "zoom_in_pan_right": "slideright",
+        "diag_up_right": "slideright", "orbit_360": "slideright",
+        "pan_up": "slideup", "pan_down": "slidedown",
+        "sewing_demo": "slidedown",
+    }
+    zoom_motions = {"camera_push", "zoom_in_fast", "zoom_in_slow",
+                    "zoom_in_pan_left", "zoom_in_pan_right", "default",
+                    "hand_interaction"}
+    plan = []
+    for join in range(max(0, len(labels) - 1)):
+        incoming = labels[join + 1]
+        outgoing_motion = motions[join] if join < len(motions) else "default"
+        incoming_motion = motions[join + 1] if join + 1 < len(motions) else "default"
+        if (incoming in ("PRICE", "CTA") and labels[join] != incoming) or requested == "dip":
+            kind, xfade, duration = "dip_black", "fadeblack", 0.42
+        elif requested == "crossfade" or requested == "cut":
+            kind, xfade, duration = "fade", "fade", 0.45
+        elif outgoing_motion in slide_for and rng.random() < 0.72:
+            kind, xfade, duration = "slide", slide_for[outgoing_motion], 0.42
+        elif (outgoing_motion in zoom_motions
+              and incoming_motion in zoom_motions and rng.random() < 0.55):
+            kind, xfade, duration = "zoom", "zoomin", 0.45
+        else:
+            kind, xfade, duration = "fade", "fade", 0.45
+        plan.append({"type": kind, "xfade": xfade, "duration": duration,
+                     "into": incoming})
+    return plan
+
+
+
+def _effective_scene_motions(scene_count, motion_scenes=None, variation_plan=None):
+    """Resolve the motion preset + Motion-Off flag for every scene.
+
+    User per-scene choices (scenes 1-4) and explicit Motion Off are
+    honoured. Variation Auto supplies adjacent-distinct presets. The
+    CTA/end-card scene (no user preset) gets a slow push-in that never
+    repeats scene 4's movement.
+    """
+    plan = variation_plan if isinstance(variation_plan, dict) else {}
+    auto_motions = plan.get("motions") if plan.get("mode") == "auto" else None
+    presets, off_flags = [], []
+    for i in range(max(0, int(scene_count or 0))):
+        raw = "default"
+        if (isinstance(motion_scenes, list) and i < 4
+                and i < len(motion_scenes)
+                and isinstance(motion_scenes[i], dict)):
+            raw = str(motion_scenes[i].get("preset") or "default").strip().lower()
+        off = raw == "off"
+        if auto_motions and i < 4 and not off:
+            preset = auto_motions[i]
+        elif i >= 4:
+            preset = "camera_push"
+        else:
+            preset = raw
+        if preset == "off":
+            preset = "static"
+        if preset not in _KEN_BURNS_PRESETS:
+            preset = "default"
+        if i >= 4 and presets and preset == presets[-1]:
+            preset = "zoom_in_slow" if presets[-1] != "zoom_in_slow" else "camera_push"
+        presets.append(preset)
+        off_flags.append(off)
+    return presets, off_flags
+
+
 def _collect_bgm_tracks():
     """User-provided BGM only. Legacy single files first (today's behaviour),
     then every track in assets/bgm/ (sorted). No bundled music exists in the
@@ -3268,6 +3675,10 @@ def _resolve_variation(variation=None, bgm_tracks=None):
     seed = max(1, min(999999999, int(seed)))
     vary_voice = bool(req.get("vary_voice"))
     vary_bgm = bool(req.get("vary_bgm"))
+    frame_fill = str(req.get("frame_fill") or "blur").strip().lower()
+    if frame_fill not in FRAME_FILL_VARIANTS:
+        frame_fill = "blur"
+    photo_interval = _clamp_photo_interval(req.get("photo_interval"))
     # BGM_TOGGLE_V1: explicit music on/off. Missing key (old API clients)
     # means ON — only an explicit off turns the music off.
     _bgm_enabled = req.get("bgm_enabled", True)
@@ -3286,7 +3697,8 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         return {
             "mode": "off", "seed": seed,
             "motions": None,
-            "transition": "dip", "caption_anim": "slide",
+            "transition": "professional", "caption_anim": "slide",
+            "frame_fill": frame_fill, "photo_interval": photo_interval,
             "zoom_jitter": 1.0, "pan_jitter": [0.0, 0.0, 0.0, 0.0],
             "edge_voice": None, "gemini_voice": None,
             "bgm": _off_bgm, "bgm_varied": False,
@@ -3295,13 +3707,18 @@ def _resolve_variation(variation=None, bgm_tracks=None):
             "vary_voice": False, "vary_bgm": False,
         }
     rng = random.Random(seed)
-    motions = [rng.choice(VARIATION_MOTION_PRESETS) for _ in range(4)]
-    while len(set(motions)) < 2:
-        motions[rng.randrange(4)] = rng.choice(VARIATION_MOTION_PRESETS)
+    # Adjacent scenes never move identically in Auto mode; the static
+    # preset is also excluded so every scene keeps slow camera motion.
+    _auto_motions = [m for m in VARIATION_MOTION_PRESETS if m != "static"]
+    motions = []
+    for _ in range(4):
+        _choices = [m for m in _auto_motions if not motions or m != motions[-1]]
+        motions.append(rng.choice(_choices))
     plan = {
         "mode": "auto", "seed": seed,
         "motions": motions,
-        "transition": rng.choice(["crossfade", "crossfade", "dip", "cut"]),
+        "transition": "professional", "frame_fill": frame_fill,
+        "photo_interval": photo_interval,
         "caption_anim": rng.choice(["slide", "fade"]),
         "zoom_jitter": round(rng.uniform(0.85, 1.15), 3),
         "pan_jitter": [round(rng.uniform(-0.08, 0.08), 3) for _ in range(4)],
@@ -3333,7 +3750,7 @@ def _parse_variation_request(raw):
     """Validate a variation request from the API / form. Returns a small dict
     that _resolve_variation() turns into the full plan."""
     if not isinstance(raw, dict):
-        return {"mode": "auto"}
+        return {"mode": "auto", "photo_interval": 3.0}
     mode = str(raw.get("mode") or "auto").strip().lower()
     if mode not in ("auto", "off"):
         mode = "auto"
@@ -3352,11 +3769,21 @@ def _parse_variation_request(raw):
         bgm_enabled = _bgm_raw.strip().lower() in ("1", "on", "true", "yes")
     else:
         bgm_enabled = bool(_bgm_raw)
+    frame_fill = str(raw.get("frame_fill") or "blur").strip().lower()
+    if frame_fill not in FRAME_FILL_VARIANTS:
+        frame_fill = "blur"
+    photo_interval = _clamp_photo_interval(raw.get("photo_interval"))
+    transition = str(raw.get("transition") or "professional").strip().lower()
+    if transition not in VARIATION_TRANSITIONS:
+        transition = "professional"
     return {
         "mode": mode, "seed": seed,
         "vary_voice": bool(raw.get("vary_voice")),
         "vary_bgm": bool(raw.get("vary_bgm")),
         "bgm_enabled": bgm_enabled,
+        "frame_fill": frame_fill,
+        "photo_interval": photo_interval,
+        "transition": transition,
     }
 
 
@@ -3414,14 +3841,10 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
     except ValueError: fps = 24
     if fps not in (24, 30): fps = 24
     W, H = canvas_w, canvas_h
-    try:
-        max_product_images = int(os.getenv("AD_PRODUCT_MAX_IMAGES", "20"))
-    except (TypeError, ValueError):
-        max_product_images = 20
-    max_product_images = max(1, min(max_product_images, 40))
-    product_images = _download_ad_product_images(
-        p, work, limit=max_product_images
-    )
+    # GALLERY_ALL_PHOTOS_V1: collect every gallery photo — donal asked
+    # for all of them ("15 ta photo ase... unlimited"), no small cap.
+    # Pacing (how many fit) is decided later by _gallery_visual_plan.
+    product_images = _download_ad_product_images(p, work)
     # STABLE_PRODUCT_IMAGE_ORDER_V1:
     # Preserve the scraper's ranked order so the primary product image
     # remains first; never randomly select a gallery collage as the hero.
@@ -3674,78 +4097,118 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
                     str(ai_exc)[:300],
                 )
 
-    # ORIGINAL_PRODUCT_FIRST_V1:
-    # BLACK_SCENE_FALLBACK_FIX_V1:
-    # Start with real product photographs before using AI-generated visuals.
-    visual_plan = []
-    ai_pos = 0
-    original_pos = 0
-    max_visuals = max(10, int(total_duration / 2.5))
-
-    while len(visual_plan) < max_visuals and (
-        original_pos < len(product_images) or ai_pos < len(ai_images)
-    ):
-        if original_pos < len(product_images):
-            visual_plan.append(("original", product_images[original_pos]))
-            original_pos += 1
-
-        if len(visual_plan) < max_visuals and ai_pos < len(ai_images):
-            visual_plan.append(("ai", ai_images[ai_pos]))
-            ai_pos += 1
-
     if not product_images:
         raise RuntimeError(
             "ভিডিওর প্রথম দৃশ্য তৈরির জন্য আসল Product Photo পাওয়া যায়নি।"
         )
 
-    # Ensure every narration segment has at least one corresponding visual.
-    # Only repeat an existing visual if there are fewer images than narration scenes.
-    if len(visual_plan) < len(scenes):
-        original_plan = list(visual_plan)
-        while len(visual_plan) < len(scenes):
-            visual_plan.append(original_plan[len(visual_plan) % len(original_plan)])
+    if ai_images:
+        # AI scene mode keeps its established alternating original/AI
+        # visual plan unchanged.
+        visual_plan = []
+        ai_pos = 0
+        original_pos = 0
+        max_visuals = max(10, int(total_duration / 2.5))
+        while len(visual_plan) < max_visuals and (
+            original_pos < len(product_images) or ai_pos < len(ai_images)
+        ):
+            if original_pos < len(product_images):
+                visual_plan.append(("original", product_images[original_pos]))
+                original_pos += 1
+            if len(visual_plan) < max_visuals and ai_pos < len(ai_images):
+                visual_plan.append(("ai", ai_images[ai_pos]))
+                ai_pos += 1
+        if len(visual_plan) < len(scenes):
+            original_plan = list(visual_plan)
+            while len(visual_plan) < len(scenes):
+                visual_plan.append(
+                    original_plan[len(visual_plan) % len(original_plan)])
+    else:
+        # GALLERY_ALL_PHOTOS_V1: default photo source is the product
+        # gallery — ALL photos distributed over the narration at the
+        # _gallery_visual_plan pacing (hero first, CTA holds one photo).
+        _gallery_plan = _gallery_visual_plan(
+            product_images, durations,
+            photo_interval=_variation_plan.get("photo_interval", 3.0),
+            seed=_variation_plan.get("seed"))
+        visual_plan = [("original", image)
+                       for image, _scene, _dur in _gallery_plan]
+        print(
+            f"[GALLERY] photos={len(product_images)} "
+            f"shown={len({id(image) for image, _s, _d in _gallery_plan})} "
+            f"visuals={len(_gallery_plan)} "
+            f"interval={_variation_plan.get('photo_interval', 3.0)}s",
+            flush=True,
+        )
 
     total_visuals = len(visual_plan)
-    scene_for_visual = [
-        min(len(scenes) - 1, (visual_index * len(scenes)) // total_visuals)
-        for visual_index in range(total_visuals)
-    ]
-
-    visuals_per_scene = [0] * len(scenes)
-    for scene_index in scene_for_visual:
-        visuals_per_scene[scene_index] += 1
-
-    # VOICE_LOCKED_VISUAL_DURATION_V1:
-    # Fit all visuals within each scene's narration time.
-    # Photo duration is adaptive; do not extend the video beyond narration.
-    visual_durations = [0.0] * total_visuals
-    for scene_index, visual_count in enumerate(visuals_per_scene):
-        if not visual_count:
-            continue
-
-        visual_indices = [
-            idx for idx, assigned_scene in enumerate(scene_for_visual)
-            if assigned_scene == scene_index
+    if ai_images:
+        scene_for_visual = [
+            min(len(scenes) - 1, (visual_index * len(scenes)) // total_visuals)
+            for visual_index in range(total_visuals)
         ]
-        scene_voice_duration = durations[scene_index]
-        per_visual_duration = scene_voice_duration / visual_count
+        visuals_per_scene = [0] * len(scenes)
+        for scene_index in scene_for_visual:
+            visuals_per_scene[scene_index] += 1
+        # VOICE_LOCKED_VISUAL_DURATION_V1: fit visuals within each
+        # scene's narration time; never extend beyond narration.
+        visual_durations = [0.0] * total_visuals
+        for scene_index, visual_count in enumerate(visuals_per_scene):
+            if not visual_count:
+                continue
+            per_visual_duration = durations[scene_index] / visual_count
+            for visual_index in [
+                    idx for idx, assigned in enumerate(scene_for_visual)
+                    if assigned == scene_index]:
+                visual_durations[visual_index] = per_visual_duration
+    else:
+        scene_for_visual = [scene for _image, scene, _dur in _gallery_plan]
+        visual_durations = [dur for _image, _scene, dur in _gallery_plan]
 
-        for visual_index in visual_indices:
-            visual_durations[visual_index] = per_visual_duration
-
-    # VARIATION_V1: crossfade overlaps eat xf seconds per join, so each clip
-    # except the last renders xf longer — the joined video still ends exactly
-    # on the narration length.
-    _XF_DURATION = 0.4
-    _render_durations = list(visual_durations)
-    _use_crossfade = (
-        _variation_plan.get("transition") == "crossfade"
-        and total_visuals > 1
-        and all(d > 1.0 for d in visual_durations)
+    # PROFESSIONAL_TRANSITIONS_V1: every join is a short xfade (fade /
+    # slide / zoom / dip-to-black). Each clip except the last renders
+    # its join duration longer, so the joined video still ends exactly
+    # on the narration length and both photos are moving mid-transition.
+    _scene_presets, _scene_motion_off = _effective_scene_motions(
+        len(scenes), motion_scenes, _variation_plan)
+    _visual_labels = [scenes[scene_for_visual[i]][0]
+                      for i in range(total_visuals)]
+    # Sub-scene photo changes never repeat the previous photo's motion:
+    # the first photo of a scene uses the scene preset, later photos in
+    # the same scene rotate through other moving presets (Motion Off
+    # scenes stay still, as chosen).
+    _motion_rotation = ["zoom_in_slow", "pan_left", "camera_push",
+                        "pan_right", "zoom_in_pan_left", "pan_up",
+                        "zoom_in_pan_right", "pan_down"]
+    _visual_motions = []
+    for i in range(total_visuals):
+        _scene_i = scene_for_visual[i]
+        if _scene_motion_off[_scene_i] or i == 0 or scene_for_visual[i - 1] != _scene_i:
+            _visual_motions.append(_scene_presets[_scene_i])
+        else:
+            _prev = _visual_motions[-1]
+            _choice = next(
+                (m for m in _motion_rotation
+                 if m != _prev and m != _scene_presets[_scene_i]),
+                "zoom_in_slow")
+            _visual_motions.append(_choice)
+    _transition_plan = _professional_transition_plan(
+        _visual_labels, _visual_motions,
+        seed=_variation_plan.get("seed", 1),
+        mode=_variation_plan.get("mode", "auto"),
+        requested=_variation_plan.get("transition", "professional"),
     )
+    _render_durations = list(visual_durations)
+    _use_crossfade = total_visuals > 1
     if _use_crossfade:
-        for _ri in range(total_visuals - 1):
-            _render_durations[_ri] = visual_durations[_ri] + _XF_DURATION
+        for _ri, _join in enumerate(_transition_plan):
+            _join["duration"] = min(
+                _join["duration"],
+                max(0.18, min(visual_durations[_ri],
+                              visual_durations[_ri + 1]) * 0.35),
+            )
+            _render_durations[_ri] = visual_durations[_ri] + _join["duration"]
+    print(f"[TRANSITIONS] {_transition_plan}", flush=True)
 
     # PHASE 3: Render every prepared visual while keeping each narration
     # segment in its original order. Long segments can contain multiple
@@ -3763,51 +4226,23 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         except Exception:
             pass
 
-        scene_motion = (
-            motion_scenes[scene_index]
-            if isinstance(motion_scenes, list)
-            and 0 <= scene_index < 4
-            and scene_index < len(motion_scenes)
-            and isinstance(motion_scenes[scene_index], dict)
-            else {}
-        )
-        scene_preset = str(scene_motion.get("preset") or "default").strip().lower()
-
-        # MOTION_OFF_V1: an explicit Off choice means "no motion at all".
-        # Normalise it to the frozen "static" render, and remember it so
-        # Variation Auto (below) never overrides it.
-        _motion_off = scene_preset == "off"
-        if _motion_off:
-            scene_preset = "static"
-
-        # MOTION_PRESET_FIX_V1: the user's per-scene preset flows straight
-        # to _ken_burns_exprs below — nothing may reset it to "default"
-        # (the old NiftyVid prompt table did exactly that; it is gone).
-
-        # VARIATION_V1: Auto mode randomises the motion preset per scene 1-4.
-        # MOTION_OFF_V1: an explicit Off is never overridden by Variation.
-        if (
-            _variation_plan.get("mode") == "auto"
-            and _variation_plan.get("motions")
-            and 0 <= scene_index < 4
-            and not _motion_off
-        ):
-            scene_preset = _variation_plan["motions"][scene_index]
-
+        scene_preset = _visual_motions[visual_index]
+        _motion_off = _scene_motion_off[scene_index]
 
         still = work / f"scene_{visual_index:03d}.png"
 
-        # VARIATION_V1: the last scene is the CTA end card — clean centred
+        # VARIATION_END_CARD_V1: the last scene is the CTA end card — clean centred
         # layout with his CTA words and the real price pill.
         _render_ad_scene(
             p, scenes, scene_index,
             visual_asset if visual_kind in ("ai", "original") else None,
             still, canvas=(W, H),
             end_card=(scene_index == len(scenes) - 1),
+            fill_variant=_variation_plan.get("frame_fill", "blur"),
         )
 
         frame_count = max(1, int(duration * fps))
-        # MOTION_PRESET_TO_KEN_BURNS_V1: the scene's Motion Direction preset
+        # MOTION_PRESET_FIX_V1 / MOTION_PRESET_TO_KEN_BURNS_V1: the scene's Motion Direction preset
         # drives the built-in FFmpeg zoom/pan (see _ken_burns_exprs).
         # VARIATION_V1: Auto mode jitters the zoom speed and pan anchor per
         # render, so the same preset never moves exactly the same way twice.
@@ -3825,22 +4260,9 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             pan_jitter=_pan_jitter,
         )
 
-        # VARIATION_V1: transition style — "dip" fades in/out of each clip,
-        # "cut" has no fades, "crossfade" joins clips with xfade below (so no
-        # per-clip fades here).
-        _transition = _variation_plan.get("transition", "dip")
-        if _transition in ("cut", "crossfade"):
-            fade_len = 0.0
-        else:
-            fade_len = min(0.18, max(0.06, duration * 0.06))
-        fade_out_start = max(0.0, duration - fade_len)
-        if fade_len > 0:
-            _clip_fades = (
-                f",fade=t=in:st=0:d={fade_len:.3f},"
-                f"fade=t=out:st={fade_out_start:.3f}:d={fade_len:.3f}"
-            )
-        else:
-            _clip_fades = ""
+        # PROFESSIONAL_TRANSITIONS_V1: no per-clip dip fades — every
+        # join is an xfade below, so motion never freezes at a boundary.
+        _clip_fades = ""
 
         # PHOTO_TO_MOTION_KEN_BURNS_V1:
         # Gentle continuous zoom on the real product photograph; no diagonal shine.
@@ -3908,9 +4330,10 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         clips.append(clip)
 
     silent = work / "video_only.mp4"
-    # VARIATION_XFADE_V1: "crossfade" joins clips with xfade (total length
-    # stays narration-locked because each clip except the last rendered xf
-    # longer). Any failure falls back to the plain concat join.
+    # PROFESSIONAL_TRANSITIONS_V1 / VARIATION_XFADE_V1: professional
+    # xfade joins (total length stays narration-locked because each clip
+    # except the last rendered its join duration longer). Any failure
+    # falls back to the plain concat join.
     _joined = False
     if _use_crossfade and len(clips) > 1:
         try:
@@ -3918,17 +4341,16 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             for _clip in clips:
                 _xf_inputs += ["-i", str(_clip)]
             _xf_parts = []
-            _acc = _render_durations[0] + _render_durations[1] - _XF_DURATION
-            _xf_parts.append(
-                f"[0:v][1:v]xfade=transition=fade:duration={_XF_DURATION}:"
-                f"offset={_render_durations[0] - _XF_DURATION:.3f}[x1]"
-            )
-            for _k in range(2, len(clips)):
+            _acc = _render_durations[0]
+            for _k in range(1, len(clips)):
+                _join = _transition_plan[_k - 1]
+                _src = "[0:v]" if _k == 1 else f"[x{_k - 1}]"
                 _xf_parts.append(
-                    f"[x{_k - 1}][{_k}:v]xfade=transition=fade:duration={_XF_DURATION}:"
-                    f"offset={_acc - _XF_DURATION:.3f}[x{_k}]"
+                    f"{_src}[{_k}:v]xfade=transition={_join['xfade']}:"
+                    f"duration={_join['duration']:.3f}:"
+                    f"offset={_acc - _join['duration']:.3f}[x{_k}]"
                 )
-                _acc = _acc + _render_durations[_k] - _XF_DURATION
+                _acc = _acc + _render_durations[_k] - _join["duration"]
             _xf_parts.append(
                 f"[x{len(clips) - 1}]fade=t=in:st=0:d=0.25,"
                 f"fade=t=out:st={max(0.0, _acc - 0.25):.3f}:d=0.25,format=yuv420p[v]"
@@ -4080,7 +4502,7 @@ def admin_generate():
             return redirect(url_for("admin_generate"), code=303)
         try:
             product = fetch_product(url)
-            product["preview_images"] = list(product.get("images") or [])[:10]
+            product["preview_images"] = list(product.get("images") or [])
             # MANUAL_ONLY_V1: no AI script — the user writes all 5 scenes.
             scenes = []
             for _label in ("HOOK", "PRODUCT", "DETAILS", "PRICE", "CTA"):
@@ -4120,6 +4542,7 @@ def admin_generate():
                 "vary_voice": request.form.get("vary_voice") == "on",
                 "vary_bgm": request.form.get("vary_bgm") == "on",
                 "bgm_enabled": request.form.get("bgm_enabled") == "on",
+                "photo_interval": request.form.get("photo_interval"),
             })
             video = make_video(
                 product, scenes,
@@ -8777,6 +9200,7 @@ def _admin_batch_page():
             "vary_voice": request.form.get("vary_voice") == "on",
             "vary_bgm": request.form.get("vary_bgm") == "on",
             "bgm_enabled": request.form.get("bgm_enabled") == "on",
+            "photo_interval": request.form.get("photo_interval"),
         })
         # BATCH_VISUAL_REMOVED_V1: the batch visual-prompt / scene-visual
         # inputs were removed from the form — under default settings they
@@ -9202,6 +9626,104 @@ def _admin_bgm_page():
         message=session.pop("_admin_flash_message", ""),
         tracks=_bgm_rows(),
     )
+
+
+
+# LOGO_ADMIN_V1: change/remove the frame logo from the admin panel,
+# same pattern as /admin/bgm. Upload writes assets/logo_custom.png
+# (renderer prefers it over the shipped assets/logo.png); Remove
+# deletes the custom file and writes assets/logo_disabled so no logo
+# is stamped. The global admin wall gates these routes.
+def _logo_save_upload(upload):
+    """Validate + save an uploaded logo. Returns (True, '')/(False, error)."""
+    if not upload or not upload.filename:
+        return False, "লোগোর PNG ফাইল বাছুন।"
+    from werkzeug.utils import secure_filename
+    name = secure_filename(str(upload.filename or ""))
+    if not name or Path(name).suffix.lower() != ".png":
+        return False, "শুধু PNG লোগো দেওয়া যাবে।"
+    raw = upload.read(_LOGO_MAX_BYTES + 1)
+    if len(raw) > _LOGO_MAX_BYTES:
+        return False, "লোগো ৫ MB-এর বেশি হতে পারবে না।"
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as opened:
+            if opened.format != "PNG":
+                return False, "ফাইলটি আসল PNG ছবি নয়।"
+            opened.verify()
+        with Image.open(io.BytesIO(raw)) as opened:
+            if not (64 <= opened.width <= 4096
+                    and 64 <= opened.height <= 4096):
+                return False, "লোগোর মাপ ৬৪×৬৪ থেকে ৪০৯৬×৪০৯৬-এর মধ্যে হতে হবে।"
+            prepared = _prepare_logo_image(opened.copy())
+    except Exception:
+        return False, "ফাইলটি আসল PNG ছবি নয়।"
+    assets = _logo_dir()
+    try:
+        assets.mkdir(parents=True, exist_ok=True)
+        prepared.save(assets / "logo_custom.png", format="PNG")
+        os.chmod(assets / "logo_custom.png", 0o644)
+        (assets / "logo_disabled").unlink(missing_ok=True)
+    except OSError:
+        return False, "লোগো সংরক্ষণ করা যায়নি।"
+    return True, ""
+
+
+def _logo_remove():
+    """Remove the stamped logo (custom deleted + disabled marker)."""
+    assets = _logo_dir()
+    try:
+        assets.mkdir(parents=True, exist_ok=True)
+        (assets / "logo_custom.png").unlink(missing_ok=True)
+        (assets / "logo_disabled").write_text("removed\n", encoding="utf-8")
+    except OSError:
+        return False, "লোগো মোছা যায়নি।"
+    return True, ""
+
+
+@app.route("/admin/logo", methods=["GET", "POST"])
+def _admin_logo_page():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+        action = str(request.form.get("action") or "")
+        if action == "upload":
+            ok, error = _logo_save_upload(request.files.get("logo_file"))
+            session["_admin_flash_message"] = (
+                "নতুন লোগো যোগ হয়েছে — এখন থেকে প্রতিটা ফ্রেমে এই লোগো বসবে।"
+                if ok else (error or "লোগো যোগ করা যায়নি।"))
+        elif action == "remove":
+            ok, error = _logo_remove()
+            session["_admin_flash_message"] = (
+                "লোগো মুছে ফেলা হয়েছে — এখন কোনো লোগো বসবে না।"
+                if ok else (error or "লোগো মোছা যায়নি।"))
+        else:
+            session["_admin_flash_message"] = "অজানা কাজ।"
+        return redirect(url_for("_admin_logo_page"))
+    current = _logo_current_path()
+    return render_template(
+        "admin_logo.html", csrf=_admin_csrf(),
+        message=session.pop("_admin_flash_message", ""),
+        has_logo=current is not None,
+        logo_version=int(current.stat().st_mtime) if current else 0,
+        is_custom=bool(current and current.name == "logo_custom.png"),
+    )
+
+
+@app.route("/admin/logo/image")
+def _admin_logo_image():
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    current = _logo_current_path()
+    if current is None:
+        abort(404)
+    return send_from_directory(current.parent, current.name,
+                               mimetype="image/png", max_age=0)
 
 
 if __name__ == "__main__":

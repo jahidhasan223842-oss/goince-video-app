@@ -2430,3 +2430,157 @@ limit or behaviour removed):
   still produces the reel-format video with music. If he ever used
   `AD_AI_SCENE_MODE=gemini`, his saved `GEMINI_API_KEY` should still
   show as Configured in the new section 03.
+
+## §39 — Gallery photos + Facebook Reels format + professional transitions + logo (2026-12-18, user-approved)
+
+- **Approval.** Donal asked for, in his own words across one sitting:
+  a different product-gallery photo per scene ("gallery photo"),
+  transitions that never feel like a slideshow ("protita photo ta
+  jeno slide show mone na hoye professional adds mone hoye", and
+  specifically the photo-to-photo moment), the video made "exactly
+  in the format Facebook reel videos are in" — dropping the current
+  frame treatment if needed — his gold G logo stamped on every
+  frame with an admin option to change it later, a control for how
+  many seconds each photo stays (default 3), photos cycling in
+  rotation until the voice ends, and the photo order changing every
+  render (3,1,4 one time, 2,4,1,5 the next). Samples were rendered
+  first (two fill variants); donal marked up a sample frame (logo
+  onto the photo, title below the photo), the corrections were
+  applied, he reviewed the new sample video and approved: "ok. ebar
+  thik ace". Nothing was pushed before that approval.
+- **Gallery photos (GALLERY_SCENES_V1).** ALL product gallery
+  photos are collected — the old 40-photo collector cap, download
+  cap and 10-photo preview cap are removed. Batch uses the same
+  path. AI scene-image mode is unchanged and still takes precedence
+  when enabled; gallery is the default photo source otherwise.
+  Every photo sits in the same photo zone at the same size/position
+  — no jumping between scenes; the title/price band is unchanged
+  during sub-scene photo changes.
+- **Seconds-per-photo control.** "প্রতি ছবি কত সেকেন্ড" number input
+  on the generate page (`templates/index.html`) and batch page
+  (`templates/admin_batch.html`): default **3**, range 1–10, step
+  0.5, remembered via localStorage key `goince_photo_interval`
+  (shared by both pages). Server clamps 1–10
+  (`_clamp_photo_interval`); the value flows through variation
+  parse/resolve in both Auto and Off modes. Pacing: slots =
+  floor(total narration seconds / interval). The CTA photo counts
+  as one slot and holds its whole scene; remaining slots cycle
+  through scenes 1–4, allocated proportional to scene duration and
+  stretched evenly within a scene, so the average seconds-per-photo
+  matches the chosen interval (individual photos can be somewhat
+  shorter/longer, e.g. PRICE-scene photos ~1.0 s at a 1.5 s
+  interval, because the CTA holds longer). Photos exceeding slots:
+  the first slots-many of the shuffled order show, the rest are
+  skipped — donal lowers the interval himself to fit more (told to
+  him plainly: default 3 s in an 18 s video shows ~6 photos; 1.2 s
+  shows all 15).
+- **Cycling + shuffle.** Video duration stays locked to the
+  narration (script voice ends → video ends). Fewer photos than
+  slots: the sequence wraps in rotation until the voice ends
+  (5 photos / 30 s / 3 s → 1-2-3-4-5-1-2-3-4-5, CTA holds the
+  final slot; 2 photos alternate 1-2-1-2; 1 photo = previous
+  behaviour). Order is shuffled per render via the variation seed
+  (`_shuffled_photo_sequence`) — always, including Variation Off
+  (Off still draws a random seed unless one is fixed; a fixed seed
+  reproduces the order). Each pass is a fresh shuffle with every
+  photo appearing once before any repeat, and the pass boundary
+  never repeats the last photo — the same photo never shows twice
+  back-to-back. The hero/first gallery photo need not come first;
+  the CTA photo is the next in the shuffled sequence.
+- **Facebook Reels format (Variant A, blurred fill)** replaces
+  FRAME_REEL_V1's black bars on 9:16: full-screen 1080×1920, an
+  enlarged blurred copy of the photo fills the frame, the sharp
+  photo sits full-width centred (photo zone x0–1080, y300–1380),
+  title + gold price + goince.com in a semi-opaque near-black
+  panel with gold outline (x40–888, clearing the right button
+  column). A Variant B (designed dark canvas, taller photo zone)
+  was rendered as a sample; donal's markup was on Variant A, so A
+  shipped. Title wraps fully, never truncated; price is plain gold
+  text, no pill; no caption line is drawn on photo scenes
+  (narration only, as before). 1:1, 4:5 and 16:9 keep working in
+  the same design language, photo zones resized so the panel fits
+  below the photo inside the frame (1:1 photo y0–760, panel
+  y770–1008; 4:5 photo y40–700, panel y710–911; 16:9 photo
+  y0–470, panel y480–643). Contrast on the panel: title/CTA
+  19.93:1, price 9.11:1, brand 8.24:1, COD 8.09:1.
+- **Title panel below the photo — honest consequence recorded.**
+  Per donal's markup ("text title nice hobe"), the panel no longer
+  overlays the photo; it sits immediately below the photo's bottom
+  edge in the bottom blurred-fill band, as high as that band allows
+  (9:16 photo-scene panel y1392–1668, 12 px gap below the photo;
+  end-card panel y1392–1835). The Facebook safe line is y1248
+  (bottom 35%): the photo-scene panel starts 144 px below it and
+  its bottom is **420 px past it — the entire panel is below the
+  safe line** (end card bottom 587 px past). So on Facebook the
+  caption/page-name/buttons overlay will cover part of the
+  title/price area. This was told to donal before he approved, and
+  he approved the sample knowing it ("nomuna video er motoi to hobe
+  naki?" — yes, exactly like the sample). `safe_violation` now
+  reports title/price/brand (cta/price/cod/brand on the end card)
+  honestly instead of claiming compliance. If he later wants the
+  panel back above the safe line, that is a geometry change only.
+- **Logo stamp + admin logo page.** Donal supplied his gold G logo
+  (512×512 PNG, gold on dark navy); the navy background was keyed
+  transparent (feathered edges, no halo — verified on a
+  checkerboard) and it ships as the tracked default
+  `assets/logo.png`. Per his markup the stamp sits ON the photo at
+  its top-left corner (inset 24 px from the contain-fit photo
+  edge, 112×112 on 1080 wide, drop shadow, static while the photo
+  zooms) — not above the photo zone; same on the end card and
+  other sizes. New admin page `/admin/logo` (sidebar "🖼 লোগো /
+  Logo", Bangla labels, admin-gated, CSRF): preview the current
+  logo, upload a PNG replacement (extension + real-PNG validation,
+  64–4096 px, 5 MB cap, flat background auto-keyed, re-encoded),
+  Remove with confirmation. Uploads go to `assets/logo_custom.png`
+  and removal writes an `assets/logo_disabled` marker — both
+  gitignored, so his custom choice never enters the repo.
+  Renderer resolution: disabled → no stamp, else custom, else
+  default. Note: supplier photos that already have a G baked in
+  will show it next to/under the stamp; clean gallery photos show
+  only the stamped logo.
+- **Professional transitions (PROFESSIONAL_TRANSITIONS_V1).** Only
+  four types (`PROFESSIONAL_TRANSITION_TYPES`): smooth fade,
+  slide/push (direction follows the outgoing camera pan), zoom
+  (FFmpeg `zoomin`, scale continuity), and dip-to-black into PRICE
+  and CTA for emphasis. No page-curl, cube, circle wipe, pixelate
+  or long dissolves; legacy crossfade/dip/cut values map onto the
+  professional set (no hard cuts). Duration 0.42–0.45 s, clamped
+  for short scenes (≥0.18 s, ≤35% of the shorter neighbour). Each
+  clip renders join-duration longer so the total stays
+  narration-locked and BOTH photos are moving mid-transition — no
+  freeze at boundaries; sub-scene photo changes rotate motion
+  presets so consecutive photos never move identically. User
+  per-scene presets and Motion Off are honoured as chosen
+  (explicit identical adjacent presets and Motion Off stillness
+  stay). The only hard-cut path left is the emergency xfade-failure
+  fallback (plain concat), failure-only.
+- **Verification.** Full suite in the repo copy: **194 unittest
+  tests PASS** (164 baseline + 30 new), `py_compile` clean, smoke
+  test PASS (scratch). New/updated tests: frame fill / safe-zone /
+  contrast / no-black-bars, gallery distribution, interval
+  default/custom/cap/clamp + control present on both pages,
+  cycling rotation + no consecutive repeats + plan durations sum
+  to narration, shuffle different-seed/same-seed + pass
+  completeness + boundary, transition set / dip into PRICE+CTA /
+  slide direction / seed choice, logo upload-replaces /
+  remove-clears / invalid-rejected / renderer stamps-and-omits,
+  panel-below-photo geometry for all sizes with exact 9:16
+  coordinates and safe-overlap amounts, logo on photo and absent
+  above it. Diagnostic sample MP4 (10 distinct reel-frame photos,
+  1.5 s interval, seed 3, test title, silent stand-in narration +
+  reel audio as BGM — Edge TTS unreachable from the build VM)
+  verified with ffprobe: 1080×1920, 24 fps, audio present,
+  15.000 s; donal watched it and approved the format. Diff confined
+  to `app.py`, `templates/index.html`, `templates/admin_batch.html`,
+  `templates/admin_base.html`, new `templates/admin_logo.html`,
+  `assets/logo.png`, `.gitignore`, tests — social/scheduling/
+  loop-live/BGM/voice untouched; no secret files opened or copied.
+- NOT live-verified: donal must on his PC `git pull` + restart,
+  then render one real video (his 5 scenes, a product with several
+  gallery photos) and confirm — full-screen reel format, photos
+  changing at his chosen seconds in a different order each render,
+  transitions smooth (not slideshow), G logo on the photo corner,
+  title/price below the photo, and check on Facebook how much of
+  the title panel the caption/buttons cover. Admin → 🖼 লোগো / Logo
+  should show his G; upload/remove should take effect on the next
+  render.

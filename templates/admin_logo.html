@@ -1,0 +1,48 @@
+{% extends "admin_base.html" %}
+{% block title %}লোগো / Logo{% endblock %}
+{% block heading %}🖼 লোগো / Logo{% endblock %}
+{% block subtitle %}প্রতিটা ভিডিও ফ্রেমের উপরে-বামে বসা ব্র্যান্ড লোগো — এখান থেকে বদলান বা মুছুন{% endblock %}
+{% block content %}
+<style>
+.logo-note{background:var(--inner);border:1px solid var(--line);padding:14px;border-radius:12px;margin-bottom:16px;line-height:1.6}
+.logo-card{background:var(--inner);border:1px solid var(--line);padding:16px;border-radius:12px;margin-bottom:16px}
+.logo-card input[type=file]{background:var(--inner);color:var(--text);border:1px solid var(--line);padding:10px;border-radius:8px;min-height:40px;width:100%;margin:8px 0 12px}
+.logo-preview{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.logo-preview img{width:128px;height:128px;object-fit:contain;background:repeating-conic-gradient(#2a3446 0% 25%,#1b2333 0% 50%) 0 0/24px 24px;border:1px solid var(--line);border-radius:12px;padding:8px}
+.logo-muted{color:var(--muted);font-size:13px}
+</style>
+
+<div class="logo-note">
+  <b>কীভাবে কাজ করে:</b> এই লোগোটা প্রতিটা ভিডিওর প্রতিটা ফ্রেমে উপরে-বামে ছোট করে বসে। নতুন PNG আপলোড করলে পুরনোটা বদলে যাবে। একরঙা পটভূমি থাকলে সেটা নিজে নিজে স্বচ্ছ হয়ে যাবে, শুধু লোগোটাই দেখা যাবে।
+</div>
+
+<div class="logo-card">
+  <h3 style="margin-top:0">এখনকার লোগো</h3>
+  {% if has_logo %}
+  <div class="logo-preview">
+    <img src="/admin/logo/image?v={{ logo_version }}" alt="এখনকার লোগো">
+    <div>
+      <p>{% if is_custom %}আপনার আপলোড করা লোগো ব্যবহার হচ্ছে।{% else %}ডিফল্ট সোনালি G লোগো ব্যবহার হচ্ছে।{% endif %}</p>
+      <form method="post" action="/admin/logo" data-confirm="লোগো মুছে ফেলবেন? এরপর কোনো ভিডিওতে লোগো বসবে না।" onsubmit="return confirm(this.dataset.confirm);">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <input type="hidden" name="action" value="remove">
+        <button type="submit" class="danger">লোগো মুছুন</button>
+      </form>
+    </div>
+  </div>
+  {% else %}
+  <p class="logo-muted">এখন কোনো লোগো নেই — ভিডিওতে লোগো বসবে না। নিচে থেকে একটি PNG আপলোড করুন।</p>
+  {% endif %}
+</div>
+
+<div class="logo-card">
+  <h3 style="margin-top:0">নতুন লোগো আপলোড করুন</h3>
+  <form method="post" action="/admin/logo" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="action" value="upload">
+    <input type="file" name="logo_file" accept=".png" required>
+    <button type="submit" class="btn">আপলোড করুন</button>
+    <span class="logo-muted">শুধু PNG — সর্বোচ্চ ৫ MB। বর্গাকার (যেমন ৫১২×৫১২) হলে সবচেয়ে ভালো দেখাবে।</span>
+  </form>
+</div>
+{% endblock %}

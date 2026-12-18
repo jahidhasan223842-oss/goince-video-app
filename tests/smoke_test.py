@@ -34,7 +34,7 @@ required_templates = {
     "admin_video_settings.html", "admin_library.html", "admin_batch.html",
     "admin_backup.html", "admin_security.html", "admin_login.html", "index.html",
     "admin_social.html", "admin_social_post.html", "admin_social_scheduled.html",
-    "admin_social_live.html",
+    "admin_social_live.html", "admin_bgm.html", "admin_logo.html",
 }
 missing_templates = sorted(name for name in required_templates if not (TEMPLATES / name).is_file())
 if missing_templates:
@@ -70,6 +70,8 @@ required_markers = [
     "SOCIAL_DESIGN_V1", "SOCIAL_FIXES_V1", "SOCIAL_FRAMEPICK_V1",
     "SOCIAL_FB_THUMB_V1", "FRAME_REEL_V1", "SOCIAL_SCHEDULE_V1", "LOOP_LIVE_V1",
     "BGM_TOGGLE_V1", "BGM_ADMIN_V1", "CLOUDFLARE_WORKERS_AI_INTEGRATION_V1",
+    "FB_REELS_FORMAT_V1", "GALLERY_SCENES_V1", "PROFESSIONAL_TRANSITIONS_V1",
+    "LOGO_STAMP_V1", "LOGO_ADMIN_V1", "GALLERY_ALL_PHOTOS_V1", "PHOTO_INTERVAL_V1", "PHOTO_CYCLE_V1", "PHOTO_SHUFFLE_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:

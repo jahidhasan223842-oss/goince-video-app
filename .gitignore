@@ -41,3 +41,7 @@ backup_archive/
 # Venvs - never push
 .venv/
 venv/
+
+# Admin-uploaded logo override / removal marker (default assets/logo.png is tracked)
+assets/logo_custom.png
+assets/logo_disabled
