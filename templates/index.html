@@ -122,7 +122,13 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
   <!-- SCENE_MOTION_UI_V1 --><!-- MOTION_LABELS_HONEST_V1 -->
   <div class="gen-box">
     <h3>দৃশ্যের মোশন</h3>
-    <p class="muted" style="margin:0 0 14px">প্রথম চারটি দৃশ্যের জন্য আলাদা মোশন বাছুন — ছবির জুম / প্যান বদলাবে (ছবি নিজে নড়ে না)।</p>
+    <p class="muted" style="margin:0 0 10px">প্রথম চারটি দৃশ্যের জন্য আলাদা মোশন বাছুন — ছবির জুম / প্যান বদলাবে (ছবি নিজে নড়ে না)।</p>
+    <!-- MOTION_TOGGLE_V1: donal's tick mark — ON = motion in the video,
+         OFF = photos stay still (photo-change transitions still happen).
+         The hidden "off" makes an unchecked tick explicit in plain form
+         posts; a form with no field at all keeps motion on. -->
+    <input type="hidden" name="motion_enabled" value="off">
+    <label class="switch-row" style="margin:0 0 14px"><input type="checkbox" id="motion-enabled" name="motion_enabled" value="on" checked> দৃশ্যের মোশন চালু রাখুন (টিক বন্ধ থাকলে ছবি স্থির থাকবে — শুধু ছবি বদলানোর ট্রানজিশন হবে)</label>
     <div class="gen-motion-grid">
       {# MOTION_EFFECTS_ALL_V1: every zoom/pan effect FFmpeg zoompan can do
          on a still photo — honest labels only, no hand/rotation/orbit. #}
@@ -275,6 +281,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     // page) must not silently turn the music off.
     var bgmEl = document.getElementById('bgm-enabled');
     var subEl = document.getElementById('subtitles-enabled');
+    var motionEl = document.getElementById('motion-enabled');
     return {
       mode: (document.getElementById('variation-mode')||{}).value || 'auto',
       seed: seedEl && seedEl.value ? Number(seedEl.value) : null,
@@ -282,6 +289,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
       vary_bgm: !!(document.getElementById('vary-bgm')||{}).checked,
       bgm_enabled: !bgmEl || bgmEl.checked,
       subtitles_enabled: !subEl || subEl.checked,
+      motion_enabled: !motionEl || motionEl.checked,
       photo_interval: Number((document.getElementById('photo-interval')||{}).value) || 3
     };
   };
@@ -304,6 +312,17 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
         if(localStorage.getItem('goince_subtitles') === 'off') sub.checked = false;
         sub.addEventListener('change', function(){
           try{ localStorage.setItem('goince_subtitles', sub.checked ? 'on' : 'off'); }catch(e){}
+        });
+      }catch(e){}
+    }
+    // MOTION_TOGGLE_V1: remember the motion tick (default ON, shared
+    // with the batch page like photo interval / subtitles).
+    var motion = document.getElementById('motion-enabled');
+    if(motion){
+      try{
+        if(localStorage.getItem('goince_motion') === 'off') motion.checked = false;
+        motion.addEventListener('change', function(){
+          try{ localStorage.setItem('goince_motion', motion.checked ? 'on' : 'off'); }catch(e){}
         });
       }catch(e){}
     }

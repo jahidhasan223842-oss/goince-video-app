@@ -123,6 +123,12 @@
 <div class="gen-box" id="batch-scene-motion">
   <h3>দৃশ্যের মোশন (১–৪)</h3>
   <p class="gen-note">প্রতিটি দৃশ্যের জন্য আলাদা মোশন বাছুন — ছবির জুম / প্যান বদলাবে (ছবি নিজে নড়ে না)। একই সেটিংস এই ব্যাচের সব ভিডিওতে ব্যবহার হবে।</p>
+  <!-- MOTION_TOGGLE_V1: donal's tick mark — ON = motion in the video,
+       OFF = photos stay still (photo-change transitions still happen).
+       The hidden "off" makes an unchecked tick explicit in plain form
+       posts; a form with no field at all keeps motion on. -->
+  <input type="hidden" name="motion_enabled" value="off">
+  <label class="switch-row" style="margin:0 0 14px"><input type="checkbox" id="motion-enabled" name="motion_enabled" value="on" checked> দৃশ্যের মোশন চালু রাখুন (টিক বন্ধ থাকলে ছবি স্থির থাকবে — শুধু ছবি বদলানোর ট্রানজিশন হবে)</label>
   {# MOTION_EFFECTS_ALL_V1: every zoom/pan effect FFmpeg zoompan can do
      on a still photo — honest labels only, no hand/rotation/orbit. #}
   {% set motion_groups = [
@@ -199,6 +205,17 @@
         if(localStorage.getItem('goince_subtitles') === 'off') sub.checked = false;
         sub.addEventListener('change', function(){
           try{ localStorage.setItem('goince_subtitles', sub.checked ? 'on' : 'off'); }catch(e){}
+        });
+      }catch(e){}
+    }
+    // MOTION_TOGGLE_V1: remember the motion tick (default ON, shared
+    // with the generate page like photo interval / subtitles).
+    var motion = document.getElementById('motion-enabled');
+    if(motion){
+      try{
+        if(localStorage.getItem('goince_motion') === 'off') motion.checked = false;
+        motion.addEventListener('change', function(){
+          try{ localStorage.setItem('goince_motion', motion.checked ? 'on' : 'off'); }catch(e){}
         });
       }catch(e){}
     }

@@ -4232,6 +4232,11 @@ def _effective_scene_motions(scene_count, motion_scenes=None, variation_plan=Non
     repeats scene 4's movement.
     """
     plan = variation_plan if isinstance(variation_plan, dict) else {}
+    # MOTION_TOGGLE_V1: tick OFF stills every scene, CTA included, and
+    # wins over per-scene presets and Variation Auto alike.
+    if plan.get("motion_enabled") is False:
+        _count = max(0, int(scene_count or 0))
+        return ["static"] * _count, [True] * _count
     auto_motions = plan.get("motions") if plan.get("mode") == "auto" else None
     presets, off_flags = [], []
     for i in range(max(0, int(scene_count or 0))):
@@ -4258,6 +4263,45 @@ def _effective_scene_motions(scene_count, motion_scenes=None, variation_plan=Non
     return presets, off_flags
 
 
+def _visual_motion_plan(visual_plan, scene_for_visual, scene_presets,
+                        scene_motion_off, motion_enabled=True):
+    """Motion preset for every rendered visual (sub-scene photos too).
+
+    The first photo of a scene uses the scene preset; later photos in
+    the same scene rotate through other moving presets so consecutive
+    photos never move identically. Motion-Off scenes stay still, the
+    supplier clip is static (it already moves), and with the motion
+    tick OFF every photo is static — including the photo after a clip,
+    which must not be "fixed" back into moving.
+    """
+    rotation = ["zoom_in_slow", "pan_left", "camera_push",
+                "pan_right", "zoom_in_pan_left", "pan_up",
+                "zoom_in_pan_right", "pan_down"]
+    motions = []
+    for i in range(len(visual_plan or [])):
+        scene_i = scene_for_visual[i]
+        if (not motion_enabled or scene_motion_off[scene_i] or i == 0
+                or scene_for_visual[i - 1] != scene_i):
+            motions.append(scene_presets[scene_i]
+                           if motion_enabled else "static")
+        else:
+            prev = motions[-1]
+            motions.append(next(
+                (m for m in rotation
+                 if m != prev and m != scene_presets[scene_i]),
+                "zoom_in_slow"))
+    for ci, (kind, _asset) in enumerate(visual_plan or []):
+        if kind != "clip":
+            continue
+        motions[ci] = "static"
+        if (motion_enabled and 0 < ci < len(visual_plan) - 1
+                and motions[ci + 1] == motions[ci - 1]):
+            motions[ci + 1] = next(
+                (m for m in rotation if m != motions[ci - 1]),
+                "zoom_in_slow")
+    return motions
+
+
 def _collect_bgm_tracks():
     """User-provided BGM only. Legacy single files first (today's behaviour),
     then every track in assets/bgm/ (sorted). No bundled music exists in the
@@ -4279,6 +4323,29 @@ def _collect_bgm_tracks():
             if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg") and str(p) not in tracks:
                 tracks.append(str(p))
     return tracks
+
+
+def _motion_enabled_value(raw):
+    """MOTION_TOGGLE_V1: donal's tick mark for scene motion.
+
+    Missing/None means ON (old API clients and old posts keep today's
+    motion); only an explicit off value stills every photo.
+    """
+    if raw is None:
+        return True
+    if isinstance(raw, str):
+        return raw.strip().lower() in ("1", "on", "true", "yes")
+    return bool(raw)
+
+
+def _form_motion_enabled(form):
+    """Plain-form tick: the pages send a hidden "off" plus the checkbox
+    "on", so an unchecked tick is explicit. A form with no field at all
+    (old cached page / old post) keeps motion ON."""
+    values = form.getlist("motion_enabled") if hasattr(form, "getlist") else []
+    if not values:
+        return True
+    return "on" in values
 
 
 def _resolve_variation(variation=None, bgm_tracks=None):
@@ -4323,6 +4390,9 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         _subtitles_enabled = _subtitles_enabled.strip().lower() in ("1", "on", "true", "yes")
     else:
         _subtitles_enabled = bool(_subtitles_enabled)
+    # MOTION_TOGGLE_V1: tick ON = today's motion; tick OFF = every photo
+    # still (transitions between photos are separate and stay).
+    _motion_enabled = _motion_enabled_value(req.get("motion_enabled", True))
     if mode == "off":
         # BGM_OFF_FIX_V1: Off means "my own motion settings only" — it must
         # NOT drop the music. The track is still picked (first track, never
@@ -4340,6 +4410,7 @@ def _resolve_variation(variation=None, bgm_tracks=None):
             "bgm_name": Path(_off_bgm).name if _off_bgm else None,
             "bgm_enabled": _bgm_enabled,
             "subtitles_enabled": _subtitles_enabled,
+            "motion_enabled": _motion_enabled,
             "vary_voice": False, "vary_bgm": False,
         }
     rng = random.Random(seed)
@@ -4363,6 +4434,7 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         "bgm": None, "bgm_varied": False,
         "bgm_name": None, "bgm_enabled": _bgm_enabled,
         "subtitles_enabled": _subtitles_enabled,
+        "motion_enabled": _motion_enabled,
         "vary_voice": vary_voice, "vary_bgm": vary_bgm,
     }
     if req.get("transition") in VARIATION_TRANSITIONS:
@@ -4372,6 +4444,12 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         and all(m in VARIATION_MOTION_PRESETS for m in req["motions"])
     ):
         plan["motions"] = list(req["motions"])
+    if not _motion_enabled:
+        # MOTION_TOGGLE_V1: the tick wins over Variation Auto and over any
+        # explicit motion override — no zoom/pan anywhere, no jitter.
+        plan["motions"] = ["static"] * 4
+        plan["zoom_jitter"] = 1.0
+        plan["pan_jitter"] = [0.0, 0.0, 0.0, 0.0]
     tracks = list(bgm_tracks or [])
     if tracks and _bgm_enabled:
         if vary_bgm and len(tracks) > 1:
@@ -4387,7 +4465,7 @@ def _parse_variation_request(raw):
     """Validate a variation request from the API / form. Returns a small dict
     that _resolve_variation() turns into the full plan."""
     if not isinstance(raw, dict):
-        return {"mode": "auto", "photo_interval": 3.0}
+        return {"mode": "auto", "photo_interval": 3.0, "motion_enabled": True}
     mode = str(raw.get("mode") or "auto").strip().lower()
     if mode not in ("auto", "off"):
         mode = "auto"
@@ -4414,6 +4492,8 @@ def _parse_variation_request(raw):
         subtitles_enabled = _sub_raw.strip().lower() in ("1", "on", "true", "yes")
     else:
         subtitles_enabled = bool(_sub_raw)
+    # MOTION_TOGGLE_V1: missing key means ON (old posts keep motion).
+    motion_enabled = _motion_enabled_value(raw.get("motion_enabled", None))
     frame_fill = str(raw.get("frame_fill") or "blur").strip().lower()
     if frame_fill not in FRAME_FILL_VARIANTS:
         frame_fill = "blur"
@@ -4427,6 +4507,7 @@ def _parse_variation_request(raw):
         "vary_bgm": bool(raw.get("vary_bgm")),
         "bgm_enabled": bgm_enabled,
         "subtitles_enabled": subtitles_enabled,
+        "motion_enabled": motion_enabled,
         "frame_fill": frame_fill,
         "photo_interval": photo_interval,
         "transition": transition,
@@ -4438,11 +4519,17 @@ def _variation_display(plan):
     if not isinstance(plan, dict):
         return ""
     if plan.get("mode") == "off":
-        return f"ভিন্নতা বন্ধ • seed {plan.get('seed')}"
+        _txt = f"ভিন্নতা বন্ধ • seed {plan.get('seed')}"
+        if plan.get("motion_enabled") is False:
+            _txt += " • মোশন বন্ধ"
+        return _txt
     motions = plan.get("motions") or []
-    motion_txt = " / ".join(
-        VARIATION_MOTION_LABELS.get(m, m) for m in motions
-    )
+    if plan.get("motion_enabled") is False:
+        motion_txt = "মোশন বন্ধ"
+    else:
+        motion_txt = " / ".join(
+            VARIATION_MOTION_LABELS.get(m, m) for m in motions
+        )
     parts = [
         f"seed {plan.get('seed')}",
         motion_txt,
@@ -4864,38 +4951,12 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         len(scenes), motion_scenes, _variation_plan)
     _visual_labels = [scenes[scene_for_visual[i]][0]
                       for i in range(total_visuals)]
-    # Sub-scene photo changes never repeat the previous photo's motion:
-    # the first photo of a scene uses the scene preset, later photos in
-    # the same scene rotate through other moving presets (Motion Off
-    # scenes stay still, as chosen).
-    _motion_rotation = ["zoom_in_slow", "pan_left", "camera_push",
-                        "pan_right", "zoom_in_pan_left", "pan_up",
-                        "zoom_in_pan_right", "pan_down"]
-    _visual_motions = []
-    for i in range(total_visuals):
-        _scene_i = scene_for_visual[i]
-        if _scene_motion_off[_scene_i] or i == 0 or scene_for_visual[i - 1] != _scene_i:
-            _visual_motions.append(_scene_presets[_scene_i])
-        else:
-            _prev = _visual_motions[-1]
-            _choice = next(
-                (m for m in _motion_rotation
-                 if m != _prev and m != _scene_presets[_scene_i]),
-                "zoom_in_slow")
-            _visual_motions.append(_choice)
-    # SUPPLIER_CLIP_V1: motion presets do not apply to the clip (it
-    # already moves); the photo after it must not repeat the motion
-    # of the photo before it.
-    for _ci, (_kind, _asset) in enumerate(visual_plan):
-        if _kind != "clip":
-            continue
-        _visual_motions[_ci] = "static"
-        if 0 < _ci < len(visual_plan) - 1 and \
-                _visual_motions[_ci + 1] == _visual_motions[_ci - 1]:
-            _visual_motions[_ci + 1] = next(
-                (m for m in _motion_rotation
-                 if m != _visual_motions[_ci - 1]),
-                "zoom_in_slow")
+    # Sub-scene photo changes never repeat the previous photo's motion
+    # (see _visual_motion_plan). MOTION_TOGGLE_V1: tick OFF = every
+    # photo static; the professional transitions below still join them.
+    _visual_motions = _visual_motion_plan(
+        visual_plan, scene_for_visual, _scene_presets, _scene_motion_off,
+        motion_enabled=_variation_plan.get("motion_enabled", True))
     _transition_plan = _professional_transition_plan(
         _visual_labels, _visual_motions,
         seed=_variation_plan.get("seed", 1),
@@ -5279,6 +5340,7 @@ def admin_generate():
                 "vary_bgm": request.form.get("vary_bgm") == "on",
                 "bgm_enabled": request.form.get("bgm_enabled") == "on",
                 "subtitles_enabled": request.form.get("subtitles_enabled") == "on",
+                "motion_enabled": _form_motion_enabled(request.form),
                 "photo_interval": request.form.get("photo_interval"),
             })
             # SUPPLIER_CLIP_V1: plain-form path — an already-uploaded
@@ -10851,6 +10913,7 @@ def _admin_batch_page():
             "vary_bgm": request.form.get("vary_bgm") == "on",
             "bgm_enabled": request.form.get("bgm_enabled") == "on",
             "subtitles_enabled": request.form.get("subtitles_enabled") == "on",
+            "motion_enabled": _form_motion_enabled(request.form),
             "photo_interval": request.form.get("photo_interval"),
         })
         # BATCH_VISUAL_REMOVED_V1: the batch visual-prompt / scene-visual

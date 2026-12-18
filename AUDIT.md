@@ -3055,3 +3055,48 @@ gate, recorded-video label):
   Goince (health stamp appears), post one real video (history +
   duplicate warning on a second try), bulk-schedule a week, and a
   short loop-live to see the clock/connection card.
+
+## 47. Scene-motion tick mark (2026-12-19, donal: "rakho tobe ekta tik mark rakho oi tik mark ta on korle video te on hobe na korle add hobe na")
+
+- Donal found the scene-motion presets unprofessional-looking and asked
+  to keep them behind a tick mark: tick ON = motion in the video,
+  tick OFF = no motion added. Existing presets are unchanged.
+- **UI:** "দৃশ্যের মোশন চালু রাখুন" tick at the top of the scene-motion
+  box on both the generate and batch pages, default ON, remembered via
+  localStorage `goince_motion` (shared by both pages, like photo
+  interval / subtitles). The label says plainly that with the tick off
+  the photos stay still and only the photo-change transitions happen.
+- **Tick ON:** exactly the previous behaviour — per-scene presets,
+  per-scene Motion Off, Variation Auto motions and jitter all as before.
+- **Tick OFF:** every photo is completely still (static preset, zoom
+  held at 1.000, no pan, no jitter) on every scene including the CTA
+  end card and sub-scene photo changes. The tick wins over per-scene
+  presets, Variation Auto and explicit motion overrides
+  (`_resolve_variation` forces static motions; `_effective_scene_motions`
+  returns static + off for all scenes; `_visual_motion_plan` — the
+  extracted sub-scene rotation — never rotates or "fixes" the photo
+  after a supplier clip back into moving). Professional transitions
+  between photos (fade / dip-to-black into PRICE and CTA) STAY — they
+  are separate from motion. The supplier clip is unaffected (it already
+  moves); subtitles, logo and BGM are unchanged.
+- **Server contract:** `motion_enabled` in the variation request;
+  missing/None means ON, so old API clients and old posts keep today's
+  motion. Plain-form posts send a hidden `off` plus the checkbox `on`,
+  so an unchecked tick is explicit while a form with no field at all
+  (old cached page) still defaults ON (`_form_motion_enabled`).
+  Job/variation summaries show "মোশন বন্ধ" when the tick is off.
+- **Tests:** new `tests/test_motion_toggle.py` (14 tests): missing =
+  ON (parse/resolve/form), explicit values, tick ON auto + variation-off
+  behaviour unchanged, tick OFF static plan with no jitter and no
+  override re-enabling, all scenes incl. CTA static with frozen zoompan
+  expressions, sub-scene + after-clip photos stay static, tick-ON
+  rotation/clip behaviour unchanged, transitions stay when OFF
+  (dip into PRICE/CTA), display text, tick present + checked +
+  remembered on both pages, API and batch posts carrying the tick.
+  Full suite: **282 unittest tests PASS** (268 baseline + 14 new),
+  `py_compile` clean.
+- **Screenshot:** `frame-samples/motion-toggle/demo_tick.png` (generate
+  page motion box with the tick ON, visually verified).
+- NOT live-verified on donal's PC: `git pull` + restart, render one
+  video with the tick off (photos still, transitions only) and one
+  with it on (motion as before).
