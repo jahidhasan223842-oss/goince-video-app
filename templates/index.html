@@ -114,6 +114,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
   <textarea id="manual-scene-PRICE" name="manual-scene-PRICE" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:rgba(8,12,32,.85);color:white;border:1px solid rgba(129,140,248,.35);font:inherit"></textarea>
   <label for="manual-scene-CTA">CTA — অর্ডারের আহ্বান</label>
   <textarea id="manual-scene-CTA" name="manual-scene-CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:rgba(8,12,32,.85);color:white;border:1px solid rgba(129,140,248,.35);font:inherit"></textarea>
+{% set duration_prefix = "manual-scene-" %}{% include "_script_duration.html" %}
 </div>
 
 <div id="tts-provider-choice" style="margin:14px 0">
@@ -570,7 +571,12 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 <h3>{{product.title}}</h3><p>{{product.description or 'ওয়েবসাইট থেকে বিবরণ পাওয়া যায়নি।'}}</p><p><b>দাম:</b> {{product.price or 'দাম পাওয়া যায়নি'}}</p><p class="muted">{{product.url}}</p>
 <h2>স্ক্রিপ্ট / দৃশ্যের পরিকল্পনা</h2>
 {% for label,caption in scenes %}<div class="scene"><div class="accent"><b>{{label}}</b></div>{{caption}}</div>{% endfor %}
-{% if video %}<h2>ভিডিও তৈরি হয়েছে</h2><video controls style="width:min(100%,360px);border-radius:14px" src="{{url_for('output_file',filename=video)}}"></video><br><a class="btn primary" href="{{url_for('output_file',filename=video)}}">MP4 ডাউনলোড</a>{% if voice_provider_label %}<p class="muted">ভয়েস তৈরি করেছে: {{ voice_provider_label }}</p>{% endif %}{% endif %}
+{% if video %}<h2>ভিডিও তৈরি হয়েছে</h2><video controls playsinline preload="metadata" style="width:min(100%,360px);border-radius:14px" src="{{url_for('output_file',filename=video)}}"></video>
+<div class="row" style="margin-top:12px">
+<a class="btn primary" href="{{url_for('output_file',filename=video)}}" download>MP4 ডাউনলোড</a>
+<a class="btn primary" href="{{ url_for('_admin_social_post_page', video=video) }}">সোশ্যাল মিডিয়ায় পোস্ট করুন</a>
+<a class="btn secondary" href="{{ url_for('admin_generate') }}">আবার বানান (নতুন ভিন্নতা)</a>
+</div>{% if voice_provider_label %}<p class="muted">ভয়েস তৈরি করেছে: {{ voice_provider_label }}</p>{% endif %}{% endif %}
 {% if variation %}<p class="muted">ভিন্নতা: seed {{ variation.seed }}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}{% if variation.bgm_name %} • BGM: {{ variation.bgm_name }}{% elif variation.bgm_enabled is defined and not variation.bgm_enabled %} • BGM বন্ধ{% endif %}</p>{% endif %}
 </section>{% endif %}
 </main></div>
@@ -585,6 +591,20 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 #async-progress-fill{height:100%;width:1%;border-radius:99px;background:linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899);transition:width .35s ease}
 #async-progress-meta{display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:14px;color:#eef2ff;font-variant-numeric:tabular-nums;flex-wrap:wrap}
 #async-progress-percent{font-size:28px;font-weight:800;color:#67e8f9}
+/* RENDER_PROGRESS_STEPS_V1: five real pipeline stages */
+#async-progress-steps{list-style:none;margin:18px 0 4px;padding:0;display:grid;gap:9px}
+#async-progress-steps li{display:flex;align-items:center;gap:11px;color:#8b96c4;font-size:15px}
+#async-progress-steps .step-dot{flex:0 0 auto;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;border:1.5px solid rgba(129,140,248,.45);color:#8b96c4;background:rgba(17,23,52,.6)}
+#async-progress-steps li.is-done{color:#a7f3d0}
+#async-progress-steps li.is-done .step-dot{background:rgba(16,185,129,.22);border-color:#34d399;color:#6ee7b7}
+#async-progress-steps li.is-current{color:#fff;font-weight:700}
+#async-progress-steps li.is-current .step-dot{background:linear-gradient(135deg,#06b6d4,#8b5cf6,#ec4899);border-color:transparent;color:#fff;animation:stepPulse 1.15s ease-in-out infinite}
+#async-progress-steps li.is-failed{color:#fecdd3;font-weight:700}
+#async-progress-steps li.is-failed .step-dot{background:rgba(225,29,72,.25);border-color:#fb7185;color:#fda4af}
+@keyframes stepPulse{0%,100%{box-shadow:0 0 0 0 rgba(139,92,246,.45)}50%{box-shadow:0 0 0 7px rgba(139,92,246,0)}}
+.async-result-actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+.async-result-actions .async-download{border:0;cursor:pointer;font:inherit}
+.async-result-actions .async-secondary{display:inline-block;padding:12px 18px;border-radius:12px;background:rgba(34,211,238,.10);border:1px solid rgba(103,232,249,.35);color:#a5f3fc;text-decoration:none;font-weight:700;cursor:pointer;font:inherit}
 #async-result{display:none;margin:24px auto;width:min(1100px,calc(100% - 28px));position:relative;z-index:1;padding:22px;border-radius:20px;border:1px solid rgba(103,232,249,.25);background:rgba(17,23,52,.9);color:#f5f8fc;box-sizing:border-box;overflow-wrap:anywhere;word-break:normal}
 #async-result *{box-sizing:border-box;max-width:100%}
 #async-result h2,#async-result h3,#async-result p,#async-result li{overflow-wrap:anywhere;word-break:normal;line-height:1.55}
@@ -602,6 +622,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     <p id="async-progress-stage">দয়া করে অপেক্ষা করুন। এই সময় পেজ রিলোড হবে না।</p>
     <div id="async-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="1"><div id="async-progress-fill"></div></div>
     <div id="async-progress-meta"><strong id="async-progress-percent">1%</strong><span id="async-progress-small">পেজ খোলা রাখা যাবে</span></div>
+    <ol id="async-progress-steps" aria-label="তৈরির ধাপ"></ol>
   </div>
 </div>
 <section id="async-result" aria-live="polite"></section>
@@ -620,6 +641,24 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
   const headingEl = document.getElementById('async-progress-heading');
   const smallEl = document.getElementById('async-progress-small');
   const result = document.getElementById('async-result');
+  const stepsEl = document.getElementById('async-progress-steps');
+  const STEP_LABELS = ['প্রোডাক্টের তথ্য আনা','ভয়েস তৈরি','ছবি সাজানো','ভিডিও বানানো','শেষ'];
+  function renderSteps(steps){
+    if(!stepsEl) return;
+    const list = (Array.isArray(steps) && steps.length)
+      ? steps
+      : STEP_LABELS.map((label,i)=>({label:label,state:i===0?'current':'pending'}));
+    stepsEl.replaceChildren();
+    list.forEach(function(step,i){
+      const li=document.createElement('li');
+      li.className='is-'+(step.state||'pending');
+      const dot=document.createElement('span'); dot.className='step-dot';
+      dot.textContent = step.state==='done' ? '✓'
+        : step.state==='failed' ? '✕' : String(i+1);
+      const lab=document.createElement('span'); lab.textContent=step.label||'';
+      li.appendChild(dot); li.appendChild(lab); stepsEl.appendChild(li);
+    });
+  }
   let displayed = 1, reported = 1, stage = '', lastButtons = [];
   let timer = null, startedAt = 0, ended = false;
 
@@ -631,9 +670,15 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     percentEl.textContent = displayed + '%';
     track.setAttribute('aria-valuenow', String(displayed));
   }
-  function renderError(message){
+  function renderError(message, failedStep){
     result.replaceChildren(); result.style.display='block';
     const h=document.createElement('h2'); h.textContent='কাজটি সম্পন্ন হয়নি'; result.appendChild(h);
+    if(failedStep){
+      const fs=document.createElement('p');
+      fs.className='async-result-muted';
+      fs.textContent='যে ধাপে আটকেছে: '+failedStep;
+      result.appendChild(fs);
+    }
     const p=document.createElement('p'); p.className='async-result-error'; p.textContent=message || 'অজানা সমস্যা হয়েছে।'; result.appendChild(p);
     result.scrollIntoView({behavior:'smooth',block:'start'});
   }
@@ -690,7 +735,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
         const oldText=rerender.textContent;rerender.disabled=true;rerender.textContent='ভিডিও তৈরি হচ্ছে…';
         lastButtons=[rerender];rerender.dataset.oldText=oldText;
         result.style.display='none';displayed=1;reported=1;stage='';ended=false;startedAt=Date.now();
-        headingEl.textContent='সম্পাদিত স্ক্রিপ্ট দিয়ে ভিডিও তৈরি হচ্ছে';stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
+        headingEl.textContent='সম্পাদিত স্ক্রিপ্ট দিয়ে ভিডিও তৈরি হচ্ছে';stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);renderSteps(null);showProgress();
         try{
           const body={url:p.url,voice_provider:document.getElementById('tts-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:editedScenes,product_image_index:Number(result.dataset.productImageIndex||0),motion_scenes:window.collectMotionScenes?window.collectMotionScenes():[],variation:window.collectVariation?window.collectVariation():{mode:'auto'},...(window.collectSupplierClip?window.collectSupplierClip():{}),...(window.collectAiExtraPhotos?window.collectAiExtraPhotos():{})};
           const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),cache:'no-store'});
@@ -719,7 +764,24 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
         result.appendChild(vp2);
       }
       const v=document.createElement('video'); v.controls=true; v.playsInline=true; v.preload='metadata'; v.src=data.video_url; result.appendChild(v);
-      const a=document.createElement('a'); a.className='async-download'; a.href=data.video_url; a.download=(data.video||'product-ad.mp4').split('/').pop(); a.textContent='MP4 ডাউনলোড'; result.appendChild(a);
+      // INLINE_PREVIEW_POST_V1: watch here, then download / post /
+      // re-render a new variation without hunting for another page.
+      const actions=document.createElement('div'); actions.className='async-result-actions';
+      const a=document.createElement('a'); a.className='async-download'; a.href=data.video_url; a.download=(data.video||'product-ad.mp4').split('/').pop(); a.textContent='MP4 ডাউনলোড'; actions.appendChild(a);
+      const post=document.createElement('a'); post.className='async-download';
+      post.href=data.post_url || ('/admin/social/post?video='+encodeURIComponent((data.video||'').split('/').pop()));
+      post.textContent='সোশ্যাল মিডিয়ায় পোস্ট করুন'; actions.appendChild(post);
+      const again=document.createElement('button'); again.type='button'; again.className='async-secondary';
+      again.textContent='আবার বানান (নতুন ভিন্নতা)';
+      again.addEventListener('click',function(){
+        const seed=document.getElementById('variation-seed');
+        if(seed) seed.value='';
+        const rb=result.querySelector('.async-script-editor') ? Array.from(result.querySelectorAll('button')).find(b=>b.textContent.indexOf('এই স্ক্রিপ্ট')===0) : null;
+        if(rb){ rb.click(); }
+        else { window.scrollTo({top:0,behavior:'smooth'}); }
+      });
+      actions.appendChild(again);
+      result.appendChild(actions);
     }
     if(p.url){const link=document.createElement('p');link.className='async-result-muted'; const a=document.createElement('a'); a.href=safeImageUrl(p.url)||'#'; a.textContent='মূল প্রোডাক্ট পেজ'; a.target='_blank'; a.rel='noopener noreferrer';link.appendChild(a);result.appendChild(link);}
     result.style.display='block';
@@ -728,11 +790,6 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
   function restoreButtons(){
     lastButtons.forEach(b=>{b.disabled=false; if(b.dataset.oldText!==undefined){b.textContent=b.dataset.oldText;delete b.dataset.oldText;}});
     form.removeAttribute('aria-busy');
-  }
-  function currentCeiling(){
-    if(reported < 15) return 20;
-    if(reported < 30) return 34;
-    return 94;
   }
   async function poll(jobId){
     if(ended) return;
@@ -744,10 +801,12 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
       stage=d.stage||stage;
       stageEl.textContent=stage;
       headingEl.textContent='ভিডিও তৈরি হচ্ছে';
-      const ceiling=currentCeiling();
-      setProgress(Math.min(ceiling,Math.max(reported,displayed+0.85)));
+      renderSteps(d.steps);
+      // Honest progress: show exactly what the server reported.
+      setProgress(reported);
       if(d.status==='done'){
         ended=true; if(timer) clearInterval(timer);
+        renderSteps(d.steps);
         setProgress(100); stageEl.textContent='সব কাজ সম্পন্ন হয়েছে।'; smallEl.textContent='100% — সম্পন্ন';
         renderResult(d);
         setTimeout(()=>{hideProgress();restoreButtons();},650);
@@ -756,7 +815,9 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
       if(d.status==='error'){
         ended=true; if(timer) clearInterval(timer);
         stageEl.textContent='কাজটি সম্পন্ন হয়নি।'; smallEl.textContent='আবার চেষ্টা করতে পারেন';
-        hideProgress(); restoreButtons(); renderError(d.error||'অজানা সমস্যা হয়েছে।'); return;
+        renderSteps(d.steps);
+        hideProgress(); restoreButtons();
+        renderError(d.error||'অজানা সমস্যা হয়েছে।', d.current_step); return;
       }
       setTimeout(()=>poll(jobId),650);
     }catch(err){
@@ -774,7 +835,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     result.style.display='none'; result.replaceChildren();
     displayed=1;reported=1;stage='';ended=false;startedAt=Date.now();
     headingEl.textContent='ভিডিও তৈরি হচ্ছে';
-    stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
+    stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);renderSteps(null);showProgress();
     try{
       const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,voice_provider:document.getElementById('tts-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:['HOOK','PRODUCT','DETAILS','PRICE','CTA'].map(label=>({label:label,text:(document.getElementById('manual-scene-'+label).value||'').trim()})),motion_scenes:(window.collectMotionScenes?window.collectMotionScenes():[]),variation:window.collectVariation?window.collectVariation():{mode:'auto'},...(window.collectSupplierClip?window.collectSupplierClip():{}),...(window.collectAiExtraPhotos?window.collectAiExtraPhotos():{})}),cache:'no-store'});
       const data=await response.json();

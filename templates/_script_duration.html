@@ -1,0 +1,96 @@
+{# SCRIPT_DURATION_ESTIMATE_V1: live estimated video length while
+   typing the 5 scene scripts. Same maths as _script_duration_estimate
+   in app.py (~2.2 Bangla words/second + punctuation pauses), labelled
+   আনুমানিক — the real length is locked to the actual voice.
+   Set duration_prefix before including: "manual-scene-" (generate)
+   or "scene_" (batch). #}
+<div id="script-duration" class="script-duration" aria-live="polite">
+  <div class="sd-head"><strong>আনুমানিক ভিডিওর সময়</strong>
+    <span id="sd-total" class="sd-total">স্ক্রিপ্ট লিখলেই সময় দেখাবে</span></div>
+  <div id="sd-scenes" class="sd-scenes"></div>
+  <div id="sd-warnings" class="sd-warnings"></div>
+  <p class="sd-note">হিসাবটা আনুমানিক (সেকেন্ডে প্রায় ২.২ শব্দ ধরে) — আসল ভিডিওর সময় ভয়েস অনুযায়ী হবে।</p>
+</div>
+<style>
+.script-duration{margin:14px 0 4px;padding:14px 16px;border:1px solid rgba(103,232,249,.25);border-radius:14px;background:rgba(9,13,34,.65)}
+.sd-head{display:flex;gap:12px;flex-wrap:wrap;align-items:baseline;justify-content:space-between}
+.sd-total{font-size:19px;font-weight:800;color:#67e8f9}
+.sd-scenes{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.sd-chip{padding:6px 11px;border-radius:99px;border:1px solid rgba(129,140,248,.35);background:rgba(17,23,52,.6);font-size:13px;color:#c7d2fe}
+.sd-chip b{color:#fff}
+.sd-chip.sd-warn{border-color:rgba(251,191,36,.55);color:#fde68a}
+.sd-warnings{margin-top:10px;color:#fbbf24;font-size:13.5px;line-height:1.6}
+.sd-warnings:empty{display:none}
+.sd-note{margin:10px 0 0;color:#9aa7cf;font-size:12.5px}
+</style>
+<script>
+(function(){
+  var PREFIX = {{ (duration_prefix or "manual-scene-") | tojson }};
+  var LABELS = ["HOOK","PRODUCT","DETAILS","PRICE","CTA"];
+  var WPS = 2.2;
+  var totalEl = document.getElementById("sd-total");
+  var scenesEl = document.getElementById("sd-scenes");
+  var warnEl = document.getElementById("sd-warnings");
+  if(!totalEl || !scenesEl) return;
+  function bn(n){
+    return String(n).replace(/[0-9]/g, function(d){ return "০১২৩৪৫৬৭৮৯"[d]; });
+  }
+  function fmt(sec){
+    if(sec < 60) return bn(sec.toFixed(0)) + " সেকেন্ড";
+    var m = Math.floor(sec/60), r = Math.round(sec - m*60);
+    return bn(m) + " মিনিট" + (r ? " " + bn(r) + " সেকেন্ড" : "");
+  }
+  function sceneSeconds(text){
+    var words = String(text||"").trim().split(/\s+/).filter(Boolean);
+    if(!words.length) return 0;
+    var pauses = 0;
+    ["।",".","!","?"].forEach(function(m){ pauses += (String(text).split(m).length-1)*0.35; });
+    [",",";",":","—"].forEach(function(m){ pauses += (String(text).split(m).length-1)*0.15; });
+    return words.length/WPS + pauses;
+  }
+  function update(){
+    var secs = LABELS.map(function(label){
+      var el = document.getElementById(PREFIX + label);
+      return sceneSeconds(el ? el.value : "");
+    });
+    var total = secs.reduce(function(a,b){ return a+b; }, 0);
+    var filled = secs.filter(function(s){ return s > 0; });
+    var avg = filled.length ? filled.reduce(function(a,b){return a+b;},0)/filled.length : 0;
+    var warnings = [];
+    scenesEl.replaceChildren();
+    LABELS.forEach(function(label, i){
+      var chip = document.createElement("span");
+      chip.className = "sd-chip";
+      var warn = filled.length >= 3 && secs[i] > 0 &&
+        (secs[i] > avg*2 || secs[i] < avg*0.4);
+      if(warn) chip.classList.add("sd-warn");
+      var b = document.createElement("b"); b.textContent = label;
+      chip.appendChild(b);
+      chip.appendChild(document.createTextNode(
+        secs[i] > 0 ? " ≈ " + bn(secs[i].toFixed(0)) + " সেকেন্ড" : " — খালি"));
+      scenesEl.appendChild(chip);
+      if(warn && secs[i] > avg*2) warnings.push(
+        label + " দৃশ্যটা বাকিগুলোর তুলনায় অনেক লম্বা — একটু ছোট করলে ভিডিওর ছন্দ ভালো হবে।");
+      if(warn && secs[i] < avg*0.4) warnings.push(
+        label + " দৃশ্যটা খুব ছোট — আরেকটু লিখলে দৃশ্যগুলোর সময় কাছাকাছি হবে।");
+    });
+    if(total > 60) warnings.push(
+      "মোট ভিডিও প্রায় ১ মিনিটের বেশি হবে — Reels-এর জন্য একটু ছোট স্ক্রিপ্ট ভালো।");
+    else if(total > 0 && total < 10) warnings.push(
+      "ভিডিওটা খুব ছোট হবে (১০ সেকেন্ডের কম) — আরেকটু স্ক্রিপ্ট যোগ করুন।");
+    totalEl.textContent = total > 0
+      ? "মোট ≈ " + fmt(total)
+      : "স্ক্রিপ্ট লিখলেই সময় দেখাবে";
+    warnEl.replaceChildren();
+    warnings.forEach(function(w){
+      var p = document.createElement("div"); p.textContent = "⚠ " + w;
+      warnEl.appendChild(p);
+    });
+  }
+  LABELS.forEach(function(label){
+    var el = document.getElementById(PREFIX + label);
+    if(el) el.addEventListener("input", update);
+  });
+  update();
+})();
+</script>

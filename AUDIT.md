@@ -2920,3 +2920,61 @@ card clean, no title text anywhere.
   "AI দিয়ে ৩টা বাড়তি ছবি বানান", check the product still
   looks like itself, keep/remove, then render and confirm
   kept photos rotate with the gallery.
+
+## 45. Render progress steps + script duration estimate + inline preview/post (2026-12-18, donal: "ALL ADD KORO")
+
+Three professional-UX improvements, rendering itself unchanged:
+
+- **Render progress steps (RENDER_PROGRESS_STEPS_V1):** the
+  generate overlay now shows the five real pipeline stages —
+  প্রোডাক্টের তথ্য আনা → ভয়েস তৈরি → ছবি সাজানো → ভিডিও
+  বানানো → শেষ — with done (✓) / current (pulsing) / pending
+  states. Steps are derived server-side (`_render_steps`) from
+  the job's actual progress value, which is set at real pipeline
+  points (fetch 5-30, voice 35, AI photos 46-58, a new real
+  "ছবি সাজানো হচ্ছে…" point at 55 before the visual plan
+  renders, visuals 60-88, finalise 97, done 100). The old
+  client-side percentage creep (displayed+0.85 towards a
+  ceiling) is REMOVED — the bar shows exactly what the server
+  reported, never a faked percentage. On error the reached
+  stage is marked failed (✕) and the result box names it
+  ("যে ধাপে আটকেছে: …") with the Bangla error. `/api/ad-progress`
+  returns `steps` + `current_step`; job summaries and the
+  batch jobs table show the current step label live (batch
+  polling updates it, no reload).
+- **Script duration estimate (SCRIPT_DURATION_ESTIMATE_V1):**
+  generate + batch pages show "আনুমানিক ভিডিওর সময়" under
+  the 5 script boxes, updating as donal types: per-scene chips
+  + total, Bangla numerals. Maths shared with
+  `_script_duration_estimate` in app.py: ~2.2 Bangla
+  words/second + 0.35s per sentence ender (।.!?) + 0.15s per
+  comma/semicolon/colon/dash. Labelled আনুমানিক — the real
+  length stays locked to the actual voice. Warnings: a scene
+  >2× or <0.4× the average of filled scenes, total >60s
+  (long for Reels), total <10s (too short).
+- **Inline preview + one-click post (INLINE_PREVIEW_POST_V1):**
+  the finished video already played inline; it now has three
+  actions under the player: MP4 ডাউনলোড, সোশ্যাল মিডিয়ায়
+  পোস্ট করুন (opens `/admin/social/post?video=<name>&job_id=<id>`
+  with this exact video preselected — `post_url` from the
+  progress API; preselect verified by test against the real
+  post page), and আবার বানান (নতুন ভিন্নতা) which clears the
+  variation seed and re-renders from the script editor. The
+  plain-form result and finished batch rows get the same
+  download/post/again links.
+- **Tests:** new `tests/test_progress_duration.py` (12 tests):
+  step ranges/states/error-failed/done, duration maths +
+  warnings, progress API steps + post_url + real post-page
+  preselect, generate/batch page UI, no fake-creep code.
+  Full suite: **250 unittest tests PASS** (238 baseline + 12
+  new), `py_compile` clean.
+- **Demo:** `frame-samples/progress/demo_duration.png`
+  (typing → মোট ≈ ২২ সেকেন্ড with per-scene chips),
+  `demo_progress.png` (55%, ছবি সাজানো current, first two
+  steps ✓), `demo_result.png` (inline player + three action
+  buttons). Job state for the progress/result shots was
+  simulated via Playwright route mock; the UI code, duration
+  maths and the demo MP4 player are real. Visually verified.
+- NOT live-verified on donal's PC: `git pull` + restart,
+  type a script and watch the estimate, render one real
+  video and watch the steps, then post it from the new button.

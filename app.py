@@ -4798,6 +4798,12 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             flush=True,
         )
 
+    # RENDER_PROGRESS_STEPS_V1: real pipeline point — gallery/AI photos
+    # are chosen and arranged into the visual plan here.
+    try:
+        _ad_video_progress_current(55, "ছবি সাজানো হচ্ছে…")
+    except Exception:
+        pass
     total_visuals = len(visual_plan)
     if ai_images:
         scene_for_visual = [
@@ -5378,11 +5384,114 @@ _AD_VIDEO_JOBS_LOCK = threading.Lock()
 _AD_VIDEO_PROGRESS_LOCAL = threading.local()
 _JOB_HISTORY_FILE = BASE / ".video_jobs.json"
 
+
+# RENDER_PROGRESS_STEPS_V1: the five real pipeline stages donal sees
+# while a video renders. Derived from the job's actual progress value
+# (set at real pipeline points in _ad_video_worker / make_video), never
+# invented client-side: fetch <32, voice 32-44, photos 45-59,
+# render 60-99, done at status=done. An error marks the stage the job
+# had actually reached as failed.
+_RENDER_STEPS = (
+    ("fetch", "প্রোডাক্টের তথ্য আনা"),
+    ("voice", "ভয়েস তৈরি"),
+    ("photos", "ছবি সাজানো"),
+    ("render", "ভিডিও বানানো"),
+    ("done", "শেষ"),
+)
+
+def _render_step_index(progress, status=""):
+    if str(status or "") == "done":
+        return len(_RENDER_STEPS) - 1
+    try:
+        value = int(progress or 0)
+    except (TypeError, ValueError):
+        value = 0
+    if value < 32:
+        return 0
+    if value < 45:
+        return 1
+    if value < 60:
+        return 2
+    return 3
+
+def _render_steps(progress, status=""):
+    """Step list with done/current/pending/failed state for the UI."""
+    status = str(status or "")
+    current = _render_step_index(progress, status)
+    steps = []
+    for index, (key, label) in enumerate(_RENDER_STEPS):
+        if status == "done":
+            state = "done"
+        elif status == "error" and index == current:
+            state = "failed"
+        elif index < current:
+            state = "done"
+        elif index == current:
+            state = "current"
+        else:
+            state = "pending"
+        steps.append({"key": key, "label": label, "state": state})
+    return steps
+
+def _render_current_step_label(progress, status=""):
+    if str(status or "") == "done":
+        return _RENDER_STEPS[-1][1]
+    return _RENDER_STEPS[_render_step_index(progress, status)][1]
+
+# SCRIPT_DURATION_ESTIMATE_V1: honest estimate of narration length
+# from the typed script. Bangla TTS speaks roughly 2.2 words/second;
+# sentence enders add a breath pause, commas a shorter one. The real
+# video length is locked to the actual voice, so this is labelled
+# আনুমানিক (estimate) in the UI. The generate/batch pages run the
+# same maths in JS as donal types.
+_SCRIPT_WORDS_PER_SECOND = 2.2
+
+def _script_scene_seconds(text):
+    words = [w for w in re.split(r"\s+", str(text or "").strip()) if w]
+    if not words:
+        return 0.0
+    pauses = sum(str(text).count(mark) for mark in ("।", ".", "!", "?")) * 0.35
+    pauses += sum(str(text).count(mark) for mark in (",", ";", ":", "—")) * 0.15
+    return len(words) / _SCRIPT_WORDS_PER_SECOND + pauses
+
+def _script_duration_estimate(texts):
+    """Per-scene + total estimated seconds and balance warnings."""
+    labels = ("HOOK", "PRODUCT", "DETAILS", "PRICE", "CTA")
+    scenes = []
+    for index, text in enumerate(texts or []):
+        scenes.append({
+            "label": labels[index] if index < len(labels) else str(index + 1),
+            "seconds": round(_script_scene_seconds(text), 1),
+            "words": len([w for w in re.split(r"\s+", str(text or "").strip()) if w]),
+        })
+    total = round(sum(scene["seconds"] for scene in scenes), 1)
+    warnings = []
+    filled = [scene for scene in scenes if scene["seconds"] > 0]
+    if len(filled) >= 3:
+        average = sum(scene["seconds"] for scene in filled) / len(filled)
+        for scene in filled:
+            if scene["seconds"] > average * 2:
+                warnings.append(
+                    scene["label"] + " দৃশ্যটা বাকিগুলোর তুলনায় অনেক লম্বা — "
+                    "একটু ছোট করলে ভিডিওর ছন্দ ভালো হবে।")
+            elif scene["seconds"] < average * 0.4:
+                warnings.append(
+                    scene["label"] + " দৃশ্যটা খুব ছোট — আরেকটু লিখলে "
+                    "দৃশ্যগুলোর সময় কাছাকাছি হবে।")
+    if total > 60:
+        warnings.append("মোট ভিডিও প্রায় ১ মিনিটের বেশি হবে — Reels-এর জন্য একটু ছোট স্ক্রিপ্ট ভালো।")
+    elif 0 < total < 10:
+        warnings.append("ভিডিওটা খুব ছোট হবে (১০ সেকেন্ডের কম) — আরেকটু স্ক্রিপ্ট যোগ করুন।")
+    return {"scenes": scenes, "total_seconds": total, "warnings": warnings,
+            "words_per_second": _SCRIPT_WORDS_PER_SECOND}
+
 def _job_summary(job_id, job):
     product = job.get("product") or {}
     return {
         "id": str(job_id), "status": str(job.get("status", "")),
         "progress": int(job.get("progress", 0) or 0), "stage": str(job.get("stage", ""))[:180],
+        "steps": _render_steps(job.get("progress", 0), job.get("status", "")),
+        "current_step": _render_current_step_label(job.get("progress", 0), job.get("status", "")),
         "error": str(job.get("error", ""))[:700], "created_at": float(job.get("created_at", time.time())),
         "updated_at": float(job.get("updated_at", time.time())),
         "voice_provider": str(job.get("voice_provider", "—")), "video": Path(str(job.get("video", ""))).name if job.get("video") else None,
@@ -5725,11 +5834,23 @@ def _ad_video_progress_api(job_id):
         if job is None:
             return _ad_video_json({"error": "Job পাওয়া যায়নি বা মেয়াদ শেষ"}, 404)
         result = {k: job.get(k) for k in ("status", "progress", "stage", "error", "product", "scenes", "video", "voice_provider", "variation") if k in job}
+        result["steps"] = _render_steps(job.get("progress", 0), job.get("status", ""))
+        result["current_step"] = _render_current_step_label(
+            job.get("progress", 0), job.get("status", ""))
     if result.get("video"):
         try:
             result["video_url"] = url_for("output_file", filename=Path(str(result["video"])).name)
         except Exception:
             result["video_url"] = "/output/" + Path(str(result["video"])).name
+        # INLINE_PREVIEW_POST_V1: one-click post — the post page opens
+        # with this exact video preselected (?video= + ?job_id=).
+        try:
+            result["post_url"] = url_for(
+                "_admin_social_post_page",
+                video=Path(str(result["video"])).name, job_id=job_id)
+        except Exception:
+            result["post_url"] = ("/admin/social/post?video="
+                                  + Path(str(result["video"])).name)
     return _ad_video_json(result)
 
 
@@ -6247,6 +6368,8 @@ def _admin_control_data():
                 "status": str(job.get("status", "")),
                 "progress": int(job.get("progress", 0) or 0),
                 "stage": str(job.get("stage", ""))[:160],
+                "current_step": _render_current_step_label(
+                    job.get("progress", 0), job.get("status", "")),
                 "voice_provider": str(job.get("voice_provider", "—")),
                 "variation": job.get("variation") if isinstance(job.get("variation"), dict) else {},
                 "error": _admin_clean_log(str(job.get("error", "")))[:350],
