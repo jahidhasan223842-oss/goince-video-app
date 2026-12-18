@@ -2677,3 +2677,73 @@ seed 3, silent stand-in narration + reel audio as BGM) and said
   on the generate page turns them off/on. Demo had no voiceover
   (Edge TTS unreachable from the build VM), so real-voice sync
   is the one thing only his PC can prove.
+
+## §41 — Supplier demo-clip option (2026-12-18, user-approved)
+
+Donal approved the remaining-feature list item "supplier demo
+clip" ("koro"), asked that it stay an OPTION ("eta optiona
+rekho"), reviewed the demo, and closed with "aro check kore
+tumi kor ami pore real video dekhe video add kore nibo"
+(check more and do it yourself; later I'll watch a real video
+and add clips myself) — approval to finalize. Demo frames were
+re-checked at 2 s / 6.5 s / 8.5 s / 14 s before pushing: clip
+scene full-width with logo + subtitle, photo scenes and end
+card clean, no title text anywhere.
+
+- **Optional upload.** "সাপ্লায়ারের ডেমো ক্লিপ (ঐচ্ছিক)" box on
+  both the generate and batch pages (batch: one clip shared by
+  the whole batch) with file upload, instant preview, file
+  name + duration, and a "ক্লিপ সরান" remove button. No clip
+  uploaded = exactly the previous output (plan unchanged,
+  covered by test).
+- **Validation and limits.** MP4/MOV/WebM only, 200 MB cap;
+  ffprobe must confirm a real video stream — renamed
+  non-videos are refused and deleted. Bangla error messages.
+  Upload/remove routes are CSRF-checked. Clips are stored
+  under `supplier_clips/` in the app folder, gitignored —
+  user media never enters git.
+- **Placement.** Select: HOOK / PRODUCT / DETAILS (default —
+  real use shown while the details are spoken) / PRICE / CTA /
+  "ছবির সাথে ঘুরবে" (rotate in the gallery sequence like a
+  photo, one photo-interval slot at a seed-chosen position;
+  the CTA photo still holds its scene). Scene placement
+  replaces that scene's photos for the whole scene duration;
+  other scenes keep the shuffle/cycling/interval/motion rules
+  (§39). Total duration stays locked to the narration.
+- **Rendering.** The clip is contain-fit full-width into the
+  same photo zone as photos, blurred fill made from the clip
+  itself, gold G stamped top-left at the same size/inset,
+  word-by-word subtitles (§40) burned over it, professional
+  xfade in/out. Motion preset is forced static for the clip
+  (it already moves); neighbouring photos are adjusted so
+  motion does not repeat across it. **Clip audio is muted** —
+  narration + BGM play over it.
+- **Trim/loop rule.** Clip longer than its slot: the CENTRE
+  segment plays (skips supplier intros/outros with logos).
+  Clip shorter than its slot: it loops to fill the slot.
+- **Demo honesty.** The demo stand-in clip was donal's old
+  reel cropped to its photo area — itself a photo slideshow
+  with crossfades, so it briefly darkens mid-crossfade around
+  7.5 s; that is the source clip, not the feature. A real
+  supplier clip of hands using the product moves smoothly.
+  The reel's baked-in G was removed from the stand-in; real
+  supplier clips will not have one. Demo had no voiceover
+  (silent stand-in narration + reel audio as BGM, as before).
+- **Verification.** Full suite in the repo copy: **220
+  unittest tests PASS** (201 baseline + 19 new in
+  `tests/test_supplier_clip.py`: upload validation
+  good/bad/oversize/renamed, scene assignment incl. CTA and
+  missing-scene fallback, rotate slot math, trim/loop math,
+  muted-audio args + rendered visual, no-clip unchanged, UI
+  controls on both pages), `py_compile` clean, smoke test
+  PASS. Diff confined to `app.py`, `templates/index.html`,
+  `templates/admin_batch.html`, `.gitignore` (supplier_clips/),
+  new `tests/test_supplier_clip.py` —
+  social/scheduling/loop-live/BGM/voice/gallery/transitions/
+  logo/subtitles untouched; no secret files opened or copied.
+- NOT live-verified: donal must on his PC `git pull` +
+  restart, then render one real video with a real supplier
+  clip uploaded and confirm — clip plays in the chosen scene
+  full-width with logo + subtitles, clip audio muted under
+  his Bangla voice, trim/loop behaves, and removing the clip
+  returns to photo-only output.

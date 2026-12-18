@@ -45,3 +45,6 @@ venv/
 # Admin-uploaded logo override / removal marker (default assets/logo.png is tracked)
 assets/logo_custom.png
 assets/logo_disabled
+
+# Supplier demo clips uploaded by the admin (user data)
+supplier_clips/

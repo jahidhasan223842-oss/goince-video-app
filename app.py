@@ -3561,6 +3561,296 @@ def _gallery_visual_plan(images, scene_durations, photo_interval=3.0,
     return plan
 
 
+# SUPPLIER_CLIP_V1: a supplier's real demo clip (hands using the
+# product) inside the ad. The clip is muted (narration + BGM play over
+# it), fitted into the same full-width photo zone as gallery photos
+# with a blurred fill made from the clip itself, the gold G logo on
+# its top-left and the word-by-word subtitles over it. It either
+# replaces one whole scene (default DETAILS — real use shown while
+# the details are spoken) or rotates in the gallery sequence like one
+# photo slot. Trim rule: a longer clip plays its CENTRE segment (skips
+# supplier intros/outros); a shorter clip loops. Total duration stays
+# locked to the narration either way.
+SUPPLIER_CLIP_PLACEMENTS = ("hook", "product", "details", "price",
+                            "cta", "rotate")
+SUPPLIER_CLIP_DEFAULT_PLACEMENT = "details"
+SUPPLIER_CLIP_ALLOWED_EXTS = {".mp4", ".mov", ".webm"}
+SUPPLIER_CLIP_MAX_BYTES = 200 * 1024 * 1024
+
+
+def _supplier_clip_placement(value):
+    """Normalise a placement choice; unknown values use the default."""
+    placement = str(value or "").strip().lower()
+    if placement not in SUPPLIER_CLIP_PLACEMENTS:
+        return SUPPLIER_CLIP_DEFAULT_PLACEMENT
+    return placement
+
+
+def _supplier_clip_dir():
+    return Path(__file__).resolve().parent / "supplier_clips"
+
+
+def _supplier_clip_path(clip_id):
+    """Stored clip path for an id from the upload endpoint, or None.
+
+    Only a bare 32-hex id naming a file directly inside
+    supplier_clips/ — never a caller-supplied path."""
+    clip_id = str(clip_id or "").strip().lower()
+    if not re.fullmatch(r"[a-f0-9]{32}", clip_id):
+        return None
+    clip_dir = _supplier_clip_dir()
+    for ext in SUPPLIER_CLIP_ALLOWED_EXTS:
+        candidate = clip_dir / (clip_id + ext)
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _supplier_clip_probe(path):
+    """ffprobe a clip. Returns {duration,width,height} or None when the
+    file is not really a playable video."""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=codec_type,width,height",
+             "-show_entries", "format=duration",
+             "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            return None
+        data = json.loads(result.stdout or "{}")
+        streams = data.get("streams") or []
+        if not streams or streams[0].get("codec_type") != "video":
+            return None
+        width = int(streams[0].get("width") or 0)
+        height = int(streams[0].get("height") or 0)
+        duration = float((data.get("format") or {}).get("duration") or 0)
+        if width <= 0 or height <= 0 or duration <= 0:
+            return None
+        return {"duration": duration, "width": width, "height": height}
+    except Exception:
+        return None
+
+
+def _supplier_clip_save_upload(upload):
+    """Validate + store an uploaded supplier clip.
+
+    Returns (info, error): info={id,name,duration,width,height,path}.
+    Extension and size are checked, then ffprobe must confirm the file
+    really is a video — a renamed non-video is refused and deleted."""
+    if not upload or not upload.filename:
+        return None, "সাপ্লায়ার ক্লিপের ফাইল বাছুন।"
+    from werkzeug.utils import secure_filename
+    name = secure_filename(str(upload.filename or ""))
+    ext = Path(name).suffix.lower()
+    if not name or ext not in SUPPLIER_CLIP_ALLOWED_EXTS:
+        return None, "শুধু MP4, MOV বা WebM ভিডিও ক্লিপ দেওয়া যাবে।"
+    clip_dir = _supplier_clip_dir()
+    try:
+        clip_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None, "ক্লিপ সংরক্ষণ করা যায়নি।"
+    clip_id = uuid.uuid4().hex
+    target = clip_dir / (clip_id + ext)
+    size = 0
+    try:
+        with open(target, "wb") as out:
+            while True:
+                chunk = upload.stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > SUPPLIER_CLIP_MAX_BYTES:
+                    out.close()
+                    target.unlink(missing_ok=True)
+                    return None, "ক্লিপ ২০০ MB-এর বেশি হতে পারবে না (ছোট ক্লিপ দিন)।"
+                out.write(chunk)
+        os.chmod(target, 0o644)
+    except OSError:
+        target.unlink(missing_ok=True)
+        return None, "ক্লিপ সংরক্ষণ করা যায়নি।"
+    info = _supplier_clip_probe(target)
+    if info is None:
+        target.unlink(missing_ok=True)
+        return None, "ফাইলটি আসল ভিডিও নয় — MP4, MOV বা WebM ক্লিপ দিন।"
+    info.update({"id": clip_id, "name": name, "path": str(target)})
+    return info, None
+
+
+def _supplier_clip_delete(clip_id):
+    """Remove a stored clip. Returns True when a file was removed."""
+    path = _supplier_clip_path(clip_id)
+    if path is None:
+        return False
+    try:
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _supplier_clip_trim_window(clip_duration, needed):
+    """(start_seconds, loops) for fitting a clip into its slot.
+
+    Longer clip: play the centre segment. Shorter clip: loop it from
+    the start until the slot is full."""
+    clip_duration = max(0.0, float(clip_duration or 0.0))
+    needed = max(0.0, float(needed or 0.0))
+    if clip_duration <= 0 or needed <= 0:
+        return 0.0, 1
+    if clip_duration >= needed:
+        return (clip_duration - needed) / 2.0, 1
+    import math
+    return 0.0, max(1, math.ceil(needed / clip_duration))
+
+
+def _supplier_clip_insert_plan(visual_plan, scene_for_visual,
+                               visual_durations, scenes, clip_path,
+                               placement, photo_interval=3.0, seed=None):
+    """Insert the supplier clip into a visual plan.
+
+    visual_plan is [(kind, asset)], scene_for_visual/visual_durations
+    are parallel lists. Returns the three lists updated; durations
+    still sum to the narration length. A scene placement replaces
+    every visual of that scene with the clip for the whole scene.
+    "rotate" inserts the clip once among the non-CTA visuals at a
+    seeded position, lasting one photo-interval slot taken
+    proportionally from the other non-CTA visuals (the CTA photo
+    still holds its whole scene)."""
+    plan = list(visual_plan or [])
+    scene_of = list(scene_for_visual or [])
+    durations = [float(d or 0.0) for d in (visual_durations or [])]
+    if not plan or not clip_path or len(plan) != len(scene_of) \
+            or len(plan) != len(durations):
+        return plan, scene_of, durations
+    labels = [str(label or "").strip().upper() for label, _c in (scenes or [])]
+    placement = _supplier_clip_placement(placement)
+    if placement == "rotate":
+        last_scene = max(scene_of) if scene_of else 0
+        cycling = [i for i, s in enumerate(scene_of) if s < last_scene] \
+            or list(range(len(plan)))
+        cycling_total = sum(durations[i] for i in cycling)
+        clip_duration = min(_clamp_photo_interval(photo_interval),
+                            cycling_total * 0.5)
+        if clip_duration <= 0 or cycling_total <= clip_duration:
+            return plan, scene_of, durations
+        scale = (cycling_total - clip_duration) / cycling_total
+        for i in cycling:
+            durations[i] *= scale
+        rng = random.Random((int(seed or 1) ^ 0xC11F))
+        slot = rng.randrange(len(cycling) + 1)
+        if slot < len(cycling):
+            insert_at = cycling[slot]
+            clip_scene = scene_of[insert_at]
+        else:
+            insert_at = cycling[-1] + 1
+            clip_scene = scene_of[cycling[-1]]
+        plan.insert(insert_at, ("clip", clip_path))
+        scene_of.insert(insert_at, clip_scene)
+        durations.insert(insert_at, clip_duration)
+        return plan, scene_of, durations
+    target_label = placement.upper()
+    if target_label not in labels:
+        # Batch can drop blank scenes; fall back to DETAILS, else first.
+        target_label = "DETAILS" if "DETAILS" in labels else (
+            labels[0] if labels else "")
+    if target_label not in labels:
+        return plan, scene_of, durations
+    target_scene = labels.index(target_label)
+    replaced = [i for i, s in enumerate(scene_of) if s == target_scene]
+    if not replaced:
+        return plan, scene_of, durations
+    clip_duration = sum(durations[i] for i in replaced)
+    insert_at = replaced[0]
+    keep = [i for i in range(len(plan)) if i not in set(replaced)]
+    plan = [plan[i] for i in keep]
+    scene_of = [scene_of[i] for i in keep]
+    durations = [durations[i] for i in keep]
+    plan.insert(insert_at, ("clip", clip_path))
+    scene_of.insert(insert_at, target_scene)
+    durations.insert(insert_at, clip_duration)
+    return plan, scene_of, durations
+
+
+def _supplier_clip_ffmpeg_args(clip_path, overlay_path, out_path,
+                               duration, target_w, target_h, zone_y,
+                               zone_h, fps, start):
+    """FFmpeg args rendering the clip into the photo zone: blurred
+    fill from the clip itself, sharp clip contain-fit full-width in
+    the zone, logo overlay on top, audio muted (-an, no audio map)."""
+    blur_sigma = max(12, round(target_w * 0.038))
+    graph = (
+        "[0:v]split=2[bgin][fgin];"
+        f"[bgin]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+        f"crop={target_w}:{target_h},gblur=sigma={blur_sigma},"
+        "eq=brightness=-0.18:saturation=0.88,setsar=1[bg];"
+        f"[fgin]scale={target_w}:{zone_h}:force_original_aspect_ratio=decrease,"
+        "eq=contrast=1.03:saturation=1.05,setsar=1[fg];"
+        f"[bg][fg]overlay=(W-w)/2:{zone_y}[comp];"
+        f"[1:v]scale={target_w}:{target_h},setsar=1,format=rgba,"
+        "fade=t=in:st=0:d=0.28:alpha=1[logo];"
+        "[comp][logo]overlay=x=0:y=0:format=auto,"
+        f"fps={fps},format=yuv420p[v]"
+    )
+    return [
+        "ffmpeg", "-y",
+        "-stream_loop", "-1", "-ss", f"{max(0.0, float(start)):.3f}",
+        "-i", str(clip_path),
+        "-loop", "1", "-framerate", str(fps), "-i", str(overlay_path),
+        "-filter_complex", graph, "-map", "[v]",
+        "-t", f"{float(duration):.3f}", "-an",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+        "-pix_fmt", "yuv420p", "-r", str(fps), str(out_path),
+    ]
+
+
+def _render_supplier_clip_visual(clip_path, clip_info, out_path, work,
+                                 visual_index, canvas, target_w, target_h,
+                                 duration, fps, fill_variant="blur"):
+    """Render one supplier-clip visual to out_path (muted, framed)."""
+    W, H = int(canvas[0]), int(canvas[1])
+    layout = _frame_layout_reel(W, H, fill_variant=fill_variant)
+    _px1, _py1, _px2, _py2 = layout["photo"]
+    zone_y = round(_py1 * target_h / max(1, H))
+    zone_h = max(2, round((_py2 - _py1) * target_h / max(1, H)))
+    # Logo overlay at target resolution, on the clip's own top-left
+    # corner (contain-fit rect), same size/inset as photo scenes.
+    from PIL import Image, ImageFilter
+    overlay = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
+    logo = _load_logo_image()
+    if logo is not None:
+        clip_w = max(1, int(clip_info.get("width") or target_w))
+        clip_h = max(1, int(clip_info.get("height") or zone_h))
+        scale = min(target_w / clip_w, zone_h / clip_h)
+        fg_w, fg_h = round(clip_w * scale), round(clip_h * scale)
+        fg_x = (target_w - fg_w) // 2
+        fg_y = zone_y + (zone_h - fg_h) // 2
+        logo_size = max(44, round(min(W, H) * 0.104 * target_w / max(1, W)))
+        logo = logo.resize((logo_size, logo_size), Image.Resampling.LANCZOS)
+        inset = max(14, round(0.022 * target_w))
+        logo_x, logo_y = fg_x + inset, fg_y + inset
+        shadow = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
+        silhouette = Image.new("RGBA", logo.size, (0, 0, 0, 150))
+        silhouette.putalpha(logo.getchannel("A").point(
+            lambda a: round(a * 0.55)))
+        shadow.paste(silhouette, (logo_x + 3, logo_y + 4), silhouette)
+        shadow = shadow.filter(
+            ImageFilter.GaussianBlur(radius=max(3, target_w // 240)))
+        overlay.alpha_composite(shadow)
+        overlay.alpha_composite(logo, (logo_x, logo_y))
+    overlay_path = work / f"clip_{visual_index:03d}_overlay.png"
+    overlay.save(overlay_path, format="PNG")
+    start, _loops = _supplier_clip_trim_window(
+        clip_info.get("duration"), duration)
+    args = _supplier_clip_ffmpeg_args(
+        clip_path, overlay_path, out_path, duration, target_w, target_h,
+        zone_y, zone_h, fps, start)
+    result = subprocess.run(args, capture_output=True, text=True, timeout=300)
+    if result.returncode:
+        raise RuntimeError(
+            "সাপ্লায়ার ক্লিপের দৃশ্য তৈরি করা যায়নি: " + result.stderr[-900:])
+
+
 def _professional_transition_plan(scene_labels, motions, seed=1, mode="auto",
                                   requested=None):
     """PROFESSIONAL_TRANSITIONS_V1: per-join transition plan.
@@ -3841,7 +4131,7 @@ def _variation_display(plan):
     return " • ".join(p for p in parts if p)
 
 
-def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None):
+def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None, supplier_clip=None, supplier_clip_placement="details"):
     """Render a phone-first animated ad with synced Bangla narration and optional licensed BGM."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("FFmpeg ইনস্টল নেই। MP4 তৈরির জন্য FFmpeg ইনস্টল করুন।")
@@ -4197,6 +4487,34 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         scene_for_visual = [scene for _image, scene, _dur in _gallery_plan]
         visual_durations = [dur for _image, _scene, dur in _gallery_plan]
 
+    # SUPPLIER_CLIP_V1: insert the supplier's real demo clip (muted;
+    # narration + BGM play over it). No clip = exactly today's output.
+    _supplier_clip_path = None
+    _supplier_clip_info = None
+    if supplier_clip:
+        _raw_clip = supplier_clip.get("path") if isinstance(
+            supplier_clip, dict) else supplier_clip
+        _supplier_clip_path = Path(str(_raw_clip))
+        _supplier_clip_info = _supplier_clip_probe(_supplier_clip_path)
+        if _supplier_clip_info is None:
+            raise RuntimeError(
+                "সাপ্লায়ার ক্লিপটি পড়া যায়নি — MP4, MOV বা WebM "
+                "ভিডিও ক্লিপ আবার দিন।")
+        visual_plan, scene_for_visual, visual_durations = \
+            _supplier_clip_insert_plan(
+                visual_plan, scene_for_visual, visual_durations, scenes,
+                str(_supplier_clip_path), supplier_clip_placement,
+                photo_interval=_variation_plan.get("photo_interval", 3.0),
+                seed=_variation_plan.get("seed"))
+        total_visuals = len(visual_plan)
+        print(
+            f"[SUPPLIER-CLIP] placement="
+            f"{_supplier_clip_placement(supplier_clip_placement)} "
+            f"clip={_supplier_clip_info['duration']:.1f}s "
+            f"visuals={total_visuals}",
+            flush=True,
+        )
+
     # PROFESSIONAL_TRANSITIONS_V1: every join is a short xfade (fade /
     # slide / zoom / dip-to-black). Each clip except the last renders
     # its join duration longer, so the joined video still ends exactly
@@ -4224,6 +4542,19 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
                  if m != _prev and m != _scene_presets[_scene_i]),
                 "zoom_in_slow")
             _visual_motions.append(_choice)
+    # SUPPLIER_CLIP_V1: motion presets do not apply to the clip (it
+    # already moves); the photo after it must not repeat the motion
+    # of the photo before it.
+    for _ci, (_kind, _asset) in enumerate(visual_plan):
+        if _kind != "clip":
+            continue
+        _visual_motions[_ci] = "static"
+        if 0 < _ci < len(visual_plan) - 1 and \
+                _visual_motions[_ci + 1] == _visual_motions[_ci - 1]:
+            _visual_motions[_ci + 1] = next(
+                (m for m in _motion_rotation
+                 if m != _visual_motions[_ci - 1]),
+                "zoom_in_slow")
     _transition_plan = _professional_transition_plan(
         _visual_labels, _visual_motions,
         seed=_variation_plan.get("seed", 1),
@@ -4257,6 +4588,18 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             )
         except Exception:
             pass
+
+        # SUPPLIER_CLIP_V1: the clip renders as real moving video in
+        # the photo zone (muted, blurred self-fill, logo on top);
+        # subtitles are burned over it later like every scene.
+        if visual_kind == "clip":
+            clip = work / f"visual_{visual_index:03d}.mp4"
+            _render_supplier_clip_visual(
+                visual_asset, _supplier_clip_info, clip, work,
+                visual_index, (W, H), target_w, target_h, duration, fps,
+                fill_variant=_variation_plan.get("frame_fill", "blur"))
+            clips.append(clip)
+            continue
 
         scene_preset = _visual_motions[visual_index]
         _motion_off = _scene_motion_off[scene_index]
@@ -4597,6 +4940,25 @@ def admin_generate():
                 "subtitles_enabled": request.form.get("subtitles_enabled") == "on",
                 "photo_interval": request.form.get("photo_interval"),
             })
+            # SUPPLIER_CLIP_V1: plain-form path — an already-uploaded
+            # clip id, or a file sent with this form (no-JS fallback).
+            _form_clip = None
+            _form_clip_id = clean(
+                request.form.get("supplier_clip_id") or "")
+            if _form_clip_id:
+                _clip_path = _supplier_clip_path(_form_clip_id)
+                if _clip_path is None:
+                    flash("সাপ্লায়ার ক্লিপটি পাওয়া যায়নি — আবার আপলোড করুন।")
+                    return redirect(url_for("admin_generate"), code=303)
+                _form_clip = str(_clip_path)
+            elif request.files.get("supplier_clip_file") and \
+                    request.files["supplier_clip_file"].filename:
+                _clip_info, _clip_error = _supplier_clip_save_upload(
+                    request.files["supplier_clip_file"])
+                if _clip_error:
+                    flash(_clip_error)
+                    return redirect(url_for("admin_generate"), code=303)
+                _form_clip = _clip_info["path"]
             video = make_video(
                 product, scenes,
                 voice_provider=_form_voice_provider,
@@ -4604,6 +4966,9 @@ def admin_generate():
                 video_size=_form_video_size,
                 edge_voice=_form_edge_voice,
                 variation=_form_variation,
+                supplier_clip=_form_clip,
+                supplier_clip_placement=_supplier_clip_placement(
+                    request.form.get("supplier_clip_placement")),
             )
             _form_variation_plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
             # GEMINI_SELECTION_AUDIT_V1: record the voice that actually
@@ -4651,6 +5016,7 @@ def admin_generate():
         "index.html", product=product, scenes=scenes, video=video, variation=variation,
         voice_provider_label=_VOICE_PROVIDER_LABELS.get(str(voice_provider or ""), ""),
         voice_default_provider=_voice_default_selection(settings.get("default_voice_provider", "auto")),
+        csrf=_admin_csrf(),
     )
 
 @app.route("/output/<path:filename>")
@@ -4718,7 +5084,7 @@ def _ad_video_progress_current(progress, stage):
     if job_id:
         _ad_video_job_update(job_id, progress=max(1, min(96, int(progress))), stage=str(stage)[:180])
 
-def _ad_video_worker(job_id, url, voice_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None):
+def _ad_video_worker(job_id, url, voice_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None, supplier_clip=None, supplier_clip_placement='details'):
     _AD_VIDEO_PROGRESS_LOCAL.job_id = job_id
     _AD_VIDEO_PROGRESS_LOCAL.voice_provider = None
     try:
@@ -4738,7 +5104,7 @@ def _ad_video_worker(job_id, url, voice_provider='auto', edited_scenes=None, sel
                 raise RuntimeError("নিজের লেখা স্ক্রিপ্ট পাওয়া যায়নি।")
             scenes = edited_scenes
             _ad_video_job_update(job_id, progress=30, stage="বিজ্ঞাপনের দৃশ্য প্রস্তুত হচ্ছে…")
-            video = make_video(product, scenes, voice_provider=voice_provider, visual_prompt=visual_prompt, motion_scenes=motion_scenes, visual_directions=visual_directions, video_size=video_size, edge_voice=edge_voice, variation=variation)
+            video = make_video(product, scenes, voice_provider=voice_provider, visual_prompt=visual_prompt, motion_scenes=motion_scenes, visual_directions=visual_directions, video_size=video_size, edge_voice=edge_voice, variation=variation, supplier_clip=supplier_clip, supplier_clip_placement=supplier_clip_placement)
             provider = getattr(_AD_VIDEO_PROGRESS_LOCAL, "voice_provider", None)
             _ad_video_job_update(job_id, voice_provider=provider)
             # VARIATION_V1: record the applied variation so the job page
@@ -4851,6 +5217,19 @@ def _ad_video_generate_api():
         edited_scenes = _validate_script_scenes(json.dumps({"scenes": edited_scenes}, ensure_ascii=False), require_all=True)
     except Exception as exc:
         return _ad_video_json({"error": "নিজের স্ক্রিপ্ট যাচাই করা যায়নি: " + str(exc)[:250]}, 400)
+    # SUPPLIER_CLIP_V1: optional uploaded demo clip (id from the
+    # /api/supplier-clip upload) + where it plays.
+    supplier_clip = None
+    _clip_id = str(payload.get("supplier_clip_id") or "").strip()
+    if _clip_id:
+        _clip_path = _supplier_clip_path(_clip_id)
+        if _clip_path is None:
+            return _ad_video_json(
+                {"error": "সাপ্লায়ার ক্লিপটি পাওয়া যায়নি — আবার আপলোড করুন।"},
+                400)
+        supplier_clip = str(_clip_path)
+    supplier_clip_placement = _supplier_clip_placement(
+        payload.get("supplier_clip_placement"))
     job_id = uuid.uuid4().hex
     now = time.time()
     with _AD_VIDEO_JOBS_LOCK:
@@ -4867,11 +5246,47 @@ def _ad_video_generate_api():
         args=(job_id, url, voice_provider,
               edited_scenes, selected_image_index,
               visual_directions.get("global", ""), motion_scenes),
-        kwargs={"visual_directions": visual_directions, "video_size": video_size, "edge_voice": edge_voice, "variation": variation},
+        kwargs={"visual_directions": visual_directions, "video_size": video_size, "edge_voice": edge_voice, "variation": variation, "supplier_clip": supplier_clip, "supplier_clip_placement": supplier_clip_placement},
         daemon=True,
     )
     worker.start()
     return _ad_video_json({"job_id": job_id}, 202)
+
+# SUPPLIER_CLIP_V1: upload / preview / remove for the supplier demo
+# clip. The admin wall gates these routes; uploads and removal also
+# require the CSRF token from the generate/batch form.
+@app.route("/api/supplier-clip", methods=["POST"])
+def _supplier_clip_upload_api():
+    if not _admin_csrf_ok():
+        return _ad_video_json({"error": "সেশন মেয়াদ শেষ — পেজ রিলোড করুন।"}, 400)
+    info, error = _supplier_clip_save_upload(
+        request.files.get("supplier_clip_file"))
+    if error:
+        return _ad_video_json({"error": error}, 400)
+    return _ad_video_json({
+        "id": info["id"], "name": info["name"],
+        "duration": round(info["duration"], 1),
+        "width": info["width"], "height": info["height"],
+        "preview_url": url_for("_supplier_clip_preview",
+                               clip_id=info["id"]),
+    })
+
+
+@app.route("/api/supplier-clip/<clip_id>/remove", methods=["POST"])
+def _supplier_clip_remove_api(clip_id):
+    if not _admin_csrf_ok():
+        return _ad_video_json({"error": "সেশন মেয়াদ শেষ — পেজ রিলোড করুন।"}, 400)
+    _supplier_clip_delete(clip_id)
+    return _ad_video_json({"ok": True})
+
+
+@app.route("/supplier-clip/<clip_id>", methods=["GET"])
+def _supplier_clip_preview(clip_id):
+    path = _supplier_clip_path(clip_id)
+    if path is None:
+        abort(404)
+    return send_from_directory(path.parent, path.name, max_age=0)
+
 
 @app.route("/api/ad-progress/<job_id>", methods=["GET"])
 def _ad_video_progress_api(job_id):
@@ -5008,10 +5423,11 @@ if not _secret_value:
 app.secret_key = _admin_os.environ.get("APP_SECRET") or _secret_value
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-# BGM_ADMIN_V1: raised from 2 MB so a music file up to the 50 MB BGM cap
-# can reach the /admin/bgm route (Flask 413s before the view otherwise).
-# Every other upload keeps its own smaller cap (thumbnail 2 MB, etc.).
-app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
+# BGM_ADMIN_V1 / SUPPLIER_CLIP_V1: raised so a music file up to the
+# 50 MB BGM cap and a supplier clip up to its 200 MB cap can reach
+# their routes (Flask 413s before the view otherwise). Every other
+# upload keeps its own smaller cap (thumbnail 2 MB, etc.).
+app.config["MAX_CONTENT_LENGTH"] = 210 * 1024 * 1024
 
 def _admin_csrf():
     token = session.get("_admin_csrf")
@@ -9204,7 +9620,7 @@ def _admin_usage_status_json():
 # BATCH_VISUAL_PROMPT_V1: visual instructions are kept separate from spoken scenes.
 # ADMIN_BATCH_SCENE_MOTION_V1
 def _admin_batch_worker(specs):
-    for _job_pos, (job_id, url, voice, edited_scenes, visual_prompt, motion_scenes, visual_directions, video_size, edge_voice, variation) in enumerate(specs):
+    for _job_pos, (job_id, url, voice, edited_scenes, visual_prompt, motion_scenes, visual_directions, video_size, edge_voice, variation, supplier_clip, supplier_clip_placement) in enumerate(specs):
         _ad_video_job_update(job_id, status="running", progress=1, stage="Queue থেকে কাজ শুরু হয়েছে…")
         # VARIATION_V1: each job in the batch gets its own seed (base + position),
         # so the videos in one batch all look different from each other.
@@ -9224,6 +9640,8 @@ def _admin_batch_worker(specs):
             video_size=video_size,
             edge_voice=edge_voice,
             variation=_job_variation,
+            supplier_clip=supplier_clip,
+            supplier_clip_placement=supplier_clip_placement,
         )
 
 @app.route("/admin/batch", methods=["GET", "POST"])
@@ -9274,6 +9692,28 @@ def _admin_batch_page():
                 preset = "default"
             motion_scenes.append({"preset": preset, "custom": ""})
 
+        # SUPPLIER_CLIP_V1: one uploaded clip shared by the whole batch
+        # (same product demo in every video), or none.
+        _batch_clip = None
+        _batch_clip_error = ""
+        _batch_clip_id = clean(request.form.get("supplier_clip_id") or "")
+        if _batch_clip_id:
+            _clip_path = _supplier_clip_path(_batch_clip_id)
+            if _clip_path is None:
+                _batch_clip_error = "সাপ্লায়ার ক্লিপটি পাওয়া যায়নি — আবার আপলোড করুন।"
+            else:
+                _batch_clip = str(_clip_path)
+        elif request.files.get("supplier_clip_file") and \
+                request.files["supplier_clip_file"].filename:
+            _clip_info, _clip_error = _supplier_clip_save_upload(
+                request.files["supplier_clip_file"])
+            if _clip_error:
+                _batch_clip_error = _clip_error
+            else:
+                _batch_clip = _clip_info["path"]
+        _batch_clip_placement = _supplier_clip_placement(
+            request.form.get("supplier_clip_placement"))
+
         labels = ["HOOK", "PRODUCT", "DETAILS", "PRICE", "CTA"]
         raw_scenes = [
             {"label": label, "text": (request.form.get("scene_" + label) or "").strip()}
@@ -9286,6 +9726,8 @@ def _admin_batch_page():
             message = "নিজের স্ক্রিপ্ট ঠিক করুন: " + str(exc)[:220]
         if edited_scenes is None:
             pass
+        elif _batch_clip_error:
+            message = _batch_clip_error
         elif not urls or len(urls) > 10:
             message = "একবারে ১–১০টি product URL দিন।"
         else:
@@ -9303,12 +9745,13 @@ def _admin_batch_page():
                     job_id, url, voice, edited_scenes,
                     visual_prompt, motion_scenes, visual_directions,
                     video_size, edge_voice, _batch_variation,
+                    _batch_clip, _batch_clip_placement,
                 ))
             if error:
                 message="Batch শুরু হয়নি: "+error[:240]
             else:
                 with _AD_VIDEO_JOBS_LOCK:
-                    for job_id,url,voice_choice,edited_scenes,visual_prompt,motion_scenes,visual_directions,video_size,edge_voice,variation in specs:
+                    for job_id,url,voice_choice,edited_scenes,visual_prompt,motion_scenes,visual_directions,video_size,edge_voice,variation,_clip,_clip_placement in specs:
                         _AD_VIDEO_JOBS[job_id]={"status":"queued","progress":0,"stage":"Batch queue-তে অপেক্ষা করছে…",
                             "created_at":now,"updated_at":now,"voice_provider":voice_choice,
                             "product":{"url":url}}
