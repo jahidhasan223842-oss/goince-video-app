@@ -1,15 +1,19 @@
 {% extends "admin_base.html" %}
-{% block title %}Media Library{% endblock %}
-{% block heading %}Media Library{% endblock %}
-{% block subtitle %}ভিডিও, ছবি, অডিও, narration ও সংরক্ষিত Script এক জায়গায়{% endblock %}
+{% block title %}লাইব্রেরি{% endblock %}
+{% block heading %}লাইব্রেরি{% endblock %}
+{% block subtitle %}তৈরি ভিডিও, ছবি, অডিও আর সংরক্ষিত স্ক্রিপ্ট এক জায়গায়{% endblock %}
 {% block content %}
 <style>
 .library-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin-bottom:16px}
 .library-stat{background:var(--inner);border:1px solid var(--line);padding:15px;border-radius:12px}
 .library-stat strong{display:block;font-size:23px;margin-top:5px}
 .library-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.library-tools input,.library-tools select{margin:0}
+.select-all{display:inline-flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-weight:600}
+.select-all input{width:18px;height:18px;margin:0}
 .library-tools input,.library-tools select{background:var(--inner);color:var(--text);border:1px solid var(--line);padding:10px;border-radius:8px;min-height:40px}
-.library-tools input{flex:1;min-width:190px}
+.library-tools input{flex:2 1 220px;min-width:190px}
+.library-tools select{flex:1 1 170px;width:auto}
 .library-table{width:100%;border-collapse:collapse}
 .library-table th,.library-table td{padding:11px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 .library-preview{width:180px;max-width:100%;max-height:110px;object-fit:contain;background:#05081a;border-radius:8px}
@@ -22,27 +26,27 @@
 {% if message %}<div class="card">{{ message }}</div>{% endif %}
 
 <div class="library-stats">
-  <div class="library-stat"><span class="library-muted">Total files</span><strong>{{ totals.files }}</strong></div>
-  <div class="library-stat"><span class="library-muted">Videos</span><strong>{{ totals.videos }}</strong></div>
-  <div class="library-stat"><span class="library-muted">Saved scripts</span><strong>{{ totals.scripts }}</strong></div>
-  <div class="library-stat"><span class="library-muted">Library storage</span><strong>{{ totals.size_mb }} MB</strong></div>
+  <div class="library-stat"><span class="library-muted">মোট ফাইল</span><strong>{{ totals.files }}</strong></div>
+  <div class="library-stat"><span class="library-muted">ভিডিও</span><strong>{{ totals.videos }}</strong></div>
+  <div class="library-stat"><span class="library-muted">সংরক্ষিত স্ক্রিপ্ট</span><strong>{{ totals.scripts }}</strong></div>
+  <div class="library-stat"><span class="library-muted">মোট সাইজ</span><strong>{{ totals.size_mb }} MB</strong></div>
 </div>
 
 <div class="card">
   <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
-    <h2>All media files</h2>
+    <h2>সব ফাইল</h2>
   </div>
-  <p class="library-muted">নিচের তালিকায় শুধু তোমার output folder এবং Script Library-র ফাইল আছে। বাইরের ওয়েবসাইটের ছবি এখানে থাকে না।</p>
+  <p class="library-muted">এখানে শুধু আপনার তৈরি ফাইল আর সংরক্ষিত স্ক্রিপ্ট আছে।</p>
 
   <div class="library-tools">
     <input id="librarySearch" type="search" placeholder="ফাইলের নাম দিয়ে খুঁজুন…">
     <select id="libraryType">
       <option value="">সব ধরনের ফাইল</option>
-      <option value="video">Video</option>
-      <option value="audio">Audio</option>
-      <option value="image">Image</option>
-      <option value="text">Text / Narration</option>
-      <option value="script">Saved Script</option>
+      <option value="video">ভিডিও</option>
+      <option value="audio">অডিও</option>
+      <option value="image">ছবি</option>
+      <option value="text">লেখা / ভয়েসের লেখা</option>
+      <option value="script">সংরক্ষিত স্ক্রিপ্ট</option>
     </select>
     <select id="librarySort">
       <option value="new">নতুন আগে</option>
@@ -53,18 +57,18 @@
   </div>
 
   <form method="post" action="/admin/library/bulk-delete" id="libraryBulkForm"
-        onsubmit="return confirm('নির্বাচিত ফাইলগুলো স্থায়ীভাবে Delete করবে?')">
+        onsubmit="return confirm('বাছা ফাইলগুলো স্থায়ীভাবে মুছে ফেলবেন?')">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
-    <div class="library-tools">
-      <label><input type="checkbox" id="selectAll"> সব নির্বাচন</label>
-      <button class="danger" type="submit">নির্বাচিত ফাইল Delete</button>
-      <span class="library-muted" id="selectedCount">0টি নির্বাচিত</span>
-    </div>
+    {% if files %}<div class="library-tools">
+      <label class="select-all"><input type="checkbox" id="selectAll"> সব বাছুন</label>
+      <button class="danger" type="submit" id="bulkDeleteBtn" disabled>বাছা ফাইল মুছুন</button>
+      <span class="library-muted" id="selectedCount">০টি বাছা হয়েছে</span>
+    </div>{% endif %}
 
     {% if files %}
     <div style="overflow-x:auto">
       <table class="library-table" id="libraryTable">
-        <thead><tr><th></th><th>File</th><th>Preview</th><th>Size</th><th>Updated</th></tr></thead>
+        <thead><tr><th></th><th>ফাইল</th><th>প্রিভিউ</th><th>সাইজ</th><th>তারিখ</th></tr></thead>
         <tbody>
         {% for f in files %}
           <tr data-kind="{{ f.kind }}" data-name="{{ f.name|lower }}" data-size="{{ f.size }}" data-date="{{ f.updated }}">
@@ -74,29 +78,29 @@
               <span class="library-muted">{{ f.label }}</span>
               {% if f.kind == 'script' %}
                 <details style="margin-top:8px">
-                  <summary style="cursor:pointer">Script পড়ুন / Reuse করুন</summary>
+                  <summary style="cursor:pointer">স্ক্রিপ্ট পড়ুন / আবার ব্যবহার করুন</summary>
                   <pre class="script-preview">{{ f.content }}</pre>
-                  <button type="button" class="btn secondary copy-script" data-copy="{{ f.content|e }}">Copy Script</button>
-                  <a class="btn secondary" href="{{ f.url }}">Download</a>
+                  <button type="button" class="btn secondary copy-script" data-copy="{{ f.content|e }}">স্ক্রিপ্ট কপি করুন</button>
+                  <a class="btn secondary" href="{{ f.url }}">ডাউনলোড</a>
                 </details>
               {% endif %}
               {% if f.kind == 'text' %}
-                <a class="library-muted" href="{{ f.url }}" download>Download text</a>
+                <a class="library-muted" href="{{ f.url }}" download>লেখা ডাউনলোড</a>
               {% endif %}
             </td>
             <td>
               {% if f.kind == 'video' %}
                 <video class="library-preview-video" controls preload="metadata" src="{{ f.url }}"></video>
-                <br><a href="{{ f.url }}" download>Download video</a>
+                <br><a href="{{ f.url }}" download>ভিডিও ডাউনলোড</a>
               {% elif f.kind == 'audio' %}
                 <audio controls preload="none" style="max-width:190px" src="{{ f.url }}"></audio>
-                <br><a href="{{ f.url }}" download>Download audio</a>
+                <br><a href="{{ f.url }}" download>অডিও ডাউনলোড</a>
               {% elif f.kind == 'image' %}
                 <a href="{{ f.url }}" target="_blank" rel="noopener"><img class="library-preview" src="{{ f.url }}" loading="lazy" alt="{{ f.name }}"></a>
               {% elif f.kind == 'script' %}
-                <span class="library-muted">Saved text script</span>
+                <span class="library-muted">সংরক্ষিত স্ক্রিপ্ট</span>
               {% else %}
-                <span class="library-muted">Text file</span>
+                <span class="library-muted">লেখার ফাইল</span>
               {% endif %}
             </td>
             <td>{{ f.size_mb }} MB</td>
@@ -107,7 +111,7 @@
       </table>
     </div>
     {% else %}
-      <p class="library-muted">এখনো কোনো Library file পাওয়া যায়নি।</p>
+      <div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8A2 2 0 0 1 21 9.5V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><p>এখনো কোনো ফাইল নেই। ভিডিও বানালে এখানে জমা হবে।</p><a class="btn primary" href="/admin/generate">ভিডিও বানান</a></div>
     {% endif %}
   </form>
 </div>
@@ -137,11 +141,14 @@
     }).forEach(row=>body.appendChild(row));
     updateCount();
   }
+  const bulkBtn=document.getElementById('bulkDeleteBtn');
   function updateCount(){
     const n=table.querySelectorAll('.file-check:checked').length;
-    count.textContent=n+'টি নির্বাচিত';
+    count.textContent=n+'টি বাছা হয়েছে';
+    if(bulkBtn)bulkBtn.disabled=n===0;
   }
   [search,type,sort].forEach(el=>el.addEventListener('input',update));
+  updateCount();
   table.addEventListener('change',e=>{if(e.target.classList.contains('file-check'))updateCount();});
   all.addEventListener('change',()=>{
     table.querySelectorAll('tbody tr:not([hidden]) .file-check').forEach(c=>c.checked=all.checked);
@@ -150,7 +157,7 @@
   document.querySelectorAll('.copy-script').forEach(btn=>btn.addEventListener('click',()=>{
     const text=btn.dataset.copy||'';
     if(navigator.clipboard&&navigator.clipboard.writeText){
-      navigator.clipboard.writeText(text).then(()=>{btn.textContent='Copied!';}).catch(()=>{});
+      navigator.clipboard.writeText(text).then(()=>{btn.textContent='কপি হয়েছে!';}).catch(()=>{});
     }
   }));
 })();

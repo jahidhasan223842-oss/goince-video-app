@@ -1,7 +1,7 @@
 {% extends "admin_base.html" %}
 {% block title %}সোশ্যাল মিডিয়া{% endblock %}
 {% block heading %}সোশ্যাল মিডিয়া যোগ করুন{% endblock %}
-{% block subtitle %}ভিডিও পোস্ট করার আগে আপনার Page / চ্যানেল / অ্যাকাউন্ট এখানে যুক্ত করুন — প্রতিটি প্ল্যাটফর্মে আপনার নিজের developer app লাগবে{% endblock %}
+{% block subtitle %}ভিডিও পোস্ট করার আগে আপনার Page / চ্যানেল / অ্যাকাউন্ট এখানে যুক্ত করুন{% endblock %}
 {% block content %}
 {# SOCIAL_DESIGN_V1: professional platform cards — brand colour only as a
    small dot / top accent; every form, field, id, guide and help text is
@@ -9,7 +9,9 @@
 <style>
 .card:target{outline:2px solid var(--blue);outline-offset:3px}
 .sp-topbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:4px 0 6px}
-.sp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:14px;align-items:start;margin-top:12px}
+.sp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:14px;align-items:stretch;margin-top:12px}
+.sp-card{display:flex;flex-direction:column}
+.sp-card .sp-spacer{flex:1}
 .sp-card{border-top:3px solid var(--brand,var(--blue));margin:0}
 .sp-card-head{display:flex;align-items:center;gap:10px;margin-bottom:6px}
 .sp-card-head h2{margin:0;flex:1;min-width:0}
@@ -31,20 +33,19 @@
 .sp-card{box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .sp-acct{box-shadow:0 4px 14px rgba(0,0,0,.28)}
 .sp-manual{box-shadow:0 4px 14px rgba(0,0,0,.25)}
-.sp-gold-btn{background:linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899);border:0;color:#fff;font-weight:800;box-shadow:0 14px 34px rgba(168,85,247,.5)}
 .sp-avatar-wrap{position:relative;width:40px;height:40px;flex-shrink:0}
 .sp-avatar-fallback{position:absolute;inset:0;display:grid;place-items:center;border-radius:50%;background:var(--brand,var(--blue));color:#fff;font-weight:800;font-size:18px}
 .sp-avatar-wrap img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
 @media(max-width:760px){.sp-grid{grid-template-columns:1fr}}
 </style>
-{% if message %}<div class="card">{{ message }}{% if readd %}<br><br><a class="btn" href="#{{ readd.anchor }}">🔗 আবার যুক্ত করুন</a>{% endif %}</div>{% endif %}
-<div class="sp-topbar"><a class="btn sp-gold-btn" href="/admin/social/post">📣 ভিডিও পোস্ট করুন →</a><a class="btn" href="/admin/social/scheduled">🕒 সূচিকৃত পোস্ট{% if scheduled_count %} ({{ scheduled_count }}টি অপেক্ষায়){% endif %}</a></div>
-<p class="muted">Token ও Client Secret শুধু এই সার্ভারের <code>.social_accounts.json</code> ফাইলে থাকে (chmod 600, repo-তে যায় না)। এখানে কখনো পুরো token দেখানো হয় না — শুধু শেষ ৪ অক্ষর।</p>
+{% if message %}<div class="card">{{ message }}{% if readd %}<br><br><a class="btn primary" href="#{{ readd.anchor }}">আবার যুক্ত করুন</a>{% endif %}</div>{% endif %}
+<div class="sp-topbar"><a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a><a class="btn secondary" href="/admin/social/scheduled">শিডিউল করা পোস্ট{% if scheduled_count %} ({{ scheduled_count }}টি অপেক্ষায়){% endif %}</a></div>
+<p class="muted">আপনার token আর secret শুধু এই কম্পিউটারেই থাকে — এখানে কখনো পুরোটা দেখানো হয় না।</p>
 <div class="sp-grid">
 {% for p in platforms %}
 {% set brand = {'facebook': '#1877F2', 'instagram': '#E1306C', 'tiktok': '#FE2C55', 'youtube': '#FF0000', 'telegram': '#229ED9'}[p.key] %}
 <div class="card sp-card" id="platform-{{ p.key }}" style="--brand:{{ brand }}">
-<div class="sp-card-head"><span class="sp-dot"></span><h2>{{ p.label }}</h2>{% if p.accounts %}<span class="sp-status on">● Connected ({{ p.accounts|length }}টি)</span>{% else %}<span class="sp-status">যুক্ত হয়নি</span>{% endif %}</div>
+<div class="sp-card-head"><span class="plat-badge" style="--brand:{{ brand }}">{{ {'facebook':'f','instagram':'◎','tiktok':'♪','youtube':'▶','telegram':'✈'}[p.key] }}</span><h2>{{ p.label }}</h2>{% if p.accounts %}<span class="badge on">যুক্ত আছে ({{ p.accounts|length }}টি)</span>{% else %}<span class="badge off">যুক্ত হয়নি</span>{% endif %}</div>
 {% if p.accounts %}
 <div class="sp-accts">
 {% for a in p.accounts %}
@@ -52,14 +53,13 @@
 {# SOCIAL_FIXES_V1: the Page's real logo (stored picture URL) — or its
    initial letter when no picture is stored. Never a blank box. #}
 <span class="sp-avatar-wrap"><span class="sp-avatar-fallback">{{ a.label[:1] }}</span>{% if a.picture_url %}<img src="{{ a.picture_url }}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'">{% endif %}</span>
-<div class="sp-acct-info"><b>{{ a.label }}</b> <span class="muted">— {{ a.auth_label }}</span>{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার Connect করুন</span>{% endif %}{% if a.added_text or a.expires_text %}<br><span class="muted">{% if a.added_text %}যুক্ত: {{ a.added_text }}{% endif %}{% if a.added_text and a.expires_text %} • {% endif %}{% if a.expires_text %}Token-এর মেয়াদ: {{ a.expires_text }} পর্যন্ত{% endif %}</span>{% endif %}</div>
-<div class="sp-acct-token">{{ a.masked_token }}</div>
-<div class="sp-acct-actions"><form method="post" action="/admin/social"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="secondary">Test</button></form>
-<form method="post" action="/admin/social" data-confirm="{{ '"' + a.label + '" মুছে ফেলবেন? সংযোগ ছিন্ন হবে — এই অ্যাকাউন্টে আর ভিডিও পোস্ট হবে না। ' + p.readd_hint }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="danger">Remove</button></form></div>
+<div class="sp-acct-info"><b>{{ a.label }}</b> <span class="muted">— {{ a.auth_label }}</span>{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার যুক্ত করুন</span>{% endif %}{% if a.added_text or a.expires_text %}<br><span class="muted">{% if a.added_text %}যুক্ত: {{ a.added_text }}{% endif %}{% if a.added_text and a.expires_text %} • {% endif %}{% if a.expires_text %}Token-এর মেয়াদ: {{ a.expires_text }} পর্যন্ত{% endif %}</span>{% endif %}</div>
+<div class="sp-acct-actions"><form method="post" action="/admin/social"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="secondary">টেস্ট</button></form>
+<form method="post" action="/admin/social" data-confirm="{{ '"' + a.label + '" মুছে ফেলবেন? সংযোগ ছিন্ন হবে — এই অ্যাকাউন্টে আর ভিডিও পোস্ট হবে না। ' + p.readd_hint }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="danger">মুছুন</button></form></div>
 </div>
 {% endfor %}
 </div>
-<p class="muted">Remove চাপলে {{ p.label }}-এর সংযোগ ছিন্ন হবে — {{ p.readd_hint }}</p>
+<p class="muted">“মুছুন” চাপলে {{ p.label }}-এর সংযোগ ছিন্ন হবে — {{ p.readd_hint }}</p>
 {% else %}
 <p class="muted">এখনো যুক্ত হয়নি।</p>
 {% endif %}
@@ -70,24 +70,24 @@
 ২. App-এ <b>Facebook Login</b> ও <b>Pages API</b> যোগ করুন; Permissions: <code>pages_show_list, pages_manage_posts, pages_read_engagement</code>।<br>
 ৩. App Settings → Basic থেকে <b>App ID</b> (Client ID) ও <b>App Secret</b> নিচে বসান।<br>
 ৪. Facebook Login → Settings → Valid OAuth Redirect URIs-তে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
-৫. Connect চাপুন → Facebook-এ লগইন করে Page বাছুন। সব Page-ই যুক্ত হবে; যেটা লাগবে না সেটা Remove করুন। ভিডিও সীমা: একবারে ১ GB পর্যন্ত (এর বেশি হলে resumable upload লাগে — এখনো নেই)।<br>
-⚠️ কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক — এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/…</code> URL-টি Meta-তে বসানো যায় না, তাই Connect-এর callback ব্যর্থ হবে। নিচের <b>Token দিয়ে যুক্ত করুন</b> — সেটাই এই অ্যাপের কাজের পথ।</p>
+৫. “যুক্ত করুন” চাপুন → Facebook-এ লগইন করে Page বাছুন। সব Page-ই যুক্ত হবে; যেটা লাগবে না সেটা মুছে ফেলুন। ভিডিও সীমা: একবারে ১ GB পর্যন্ত (এর বেশি হলে resumable upload লাগে — এখনো নেই)।<br>
+⚠️ কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক — এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/…</code> URL-টি Meta-তে বসানো যায় না, তাই যুক্ত করার ধাপটি ব্যর্থ হবে। নিচের <b>Token দিয়ে যুক্ত করুন</b> — সেটাই এই অ্যাপের কাজের পথ।</p>
 {% elif p.key == 'instagram' %}
 <p>১. Facebook Page-এর সঙ্গে আপনার <b>Instagram Business/Creator অ্যাকাউন্ট</b> যুক্ত করুন (Page Settings → Linked accounts → Instagram)। ব্যক্তিগত (Personal) অ্যাকাউন্টে API দিয়ে পোস্ট হয় না।<br>
 ২. Facebook-এর মতোই একই <b>Meta app</b> ব্যবহার করুন — আলাদা app লাগে না। Meta app-এ Permissions: <code>instagram_basic, instagram_content_publish</code>।<br>
 ৩. নিচে Client ID/Secret না থাকলে Facebook-এর ঘরে বসানো মানই ব্যবহার হবে। Redirect URI:<br><code>{{ p.redirect_uri }}</code><br>
-৪. Connect চাপুন → Page বাছুন → সেই Page-এর সঙ্গে যুক্ত Instagram অ্যাকাউন্ট যুক্ত হবে। Reels চায়: খাড়া 9:16, ৩ সেকেন্ড–১৫ মিনিট, ৩০০ MB পর্যন্ত। ভিডিও ফাইল সরাসরি আপলোড হয় — public URL লাগে না।</p>
+৪. “যুক্ত করুন” চাপুন → Page বাছুন → সেই Page-এর সঙ্গে যুক্ত Instagram অ্যাকাউন্ট যুক্ত হবে। Reels চায়: খাড়া 9:16, ৩ সেকেন্ড–১৫ মিনিট, ৩০০ MB পর্যন্ত। ভিডিও ফাইল সরাসরি আপলোড হয় — public URL লাগে না।</p>
 {% elif p.key == 'tiktok' %}
 <p>১. <b>TikTok for Developers</b> (developers.tiktok.com) → Manage apps → Create app।<br>
 ২. App-এ <b>Content Posting API</b> যোগ করুন এবং <b>Direct Post</b> চালু করুন; Scopes: <code>user.info.basic, video.upload, video.publish</code>।<br>
 ৩. Redirect URI হিসেবে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
-৪. নিচে Client Key (Client ID) ও Client Secret বসিয়ে Connect চাপুন।<br>
+৪. নিচে Client Key (Client ID) ও Client Secret বসিয়ে “যুক্ত করুন” চাপুন।<br>
 ⚠️ TikTok app + scope-গুলোর <b>অনুমোদন (approval)</b> লাগে — অনুমোদন না পেলে পোস্ট শুধু private (নিজে দেখতে পারবেন) হবে।</p>
 {% elif p.key == 'youtube' %}
 <p>১. <b>Google Cloud Console</b> (console.cloud.google.com) → নতুন Project → <b>YouTube Data API v3</b> Enable করুন।<br>
 ২. APIs &amp; Services → OAuth consent screen → External → App-এর নাম/ইমেইল দিন; Scope: <code>youtube.upload</code>। Consent screen <b>Production</b>-এ রাখুন — Testing-এ থাকলে token ৭ দিনে মরে যায়।<br>
 ৩. Credentials → Create Credentials → OAuth client ID → <b>Web application</b> → Authorized redirect URI-তে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
-৪. নিচে Client ID/Secret বসিয়ে Connect চাপুন → আপনার channel বাছুন। খাড়া ৯:১৬ ও ৬০ সেকেন্ডের কম হলে Shorts হিসেবে যাবে।</p>
+৪. নিচে Client ID/Secret বসিয়ে “যুক্ত করুন” চাপুন → আপনার channel বাছুন। খাড়া ৯:১৬ ও ৬০ সেকেন্ডের কম হলে Shorts হিসেবে যাবে।</p>
 {% endif %}
 </div></details>
 <form method="post" action="/admin/social">
@@ -98,18 +98,18 @@
 <input type="text" name="client_id" placeholder="Client ID লিখুন (খালি রাখলে আগেরটাই থাকবে না — নতুন করে দিতে হবে)" autocomplete="off">
 <label>Client Secret</label>
 <input type="password" name="client_secret" placeholder="Client Secret লিখুন" autocomplete="off">
-<div class="actions"><button type="submit">Save Client ID / Secret</button></div>
+<div class="actions"><button type="submit">সংরক্ষণ করুন</button></div>
 </form>
 <div class="actions" style="margin-top:8px">
-{% if p.client_configured %}<a class="btn" href="/admin/social/connect/{{ p.key }}">🔗 Connect {{ p.label }}</a>{% endif %}
-<form method="post" action="/admin/social" style="display:inline" data-confirm="{{ '"' + p.label + '"-এর Client ID/Secret মুছে ফেলবেন? যুক্ত করা অ্যাকাউন্ট থাকবে, শুধু Client মুছবে — আবার Connect করতে হলে Client ID/Secret আবার বসাতে হবে।' }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_client"><input type="hidden" name="platform" value="{{ p.key }}"><button type="submit" class="danger secondary">Client মুছুন</button></form></div>
+{% if p.client_configured %}<a class="btn primary" href="/admin/social/connect/{{ p.key }}">{{ p.label }} যুক্ত করুন</a>{% endif %}
+<form method="post" action="/admin/social" style="display:inline" data-confirm="{{ '"' + p.label + '"-এর Client ID/Secret মুছে ফেলবেন? যুক্ত করা অ্যাকাউন্ট থাকবে, শুধু Client মুছবে — আবার যুক্ত করতে হলে Client ID/Secret আবার বসাতে হবে।' }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_client"><input type="hidden" name="platform" value="{{ p.key }}"><button type="submit" class="danger secondary" {% if not p.client_configured %}disabled{% endif %}>Client মুছুন</button></form></div>
 {% if p.key == 'facebook' %}
 {# FACEBOOK_TOKEN_PASTE_V1: token paste is the working path — Meta's
    Facebook Login for Business enforces HTTPS for redirect URIs, so
    the local http callback URL cannot be registered. #}
 <div class="card sp-token" id="fb-token-paste">
 <h3>অথবা Token দিয়ে যুক্ত করুন — এটাই কাজের পথ</h3>
-<p>OAuth-এর <b>Connect</b> বোতাম রাখা আছে, কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক বলে এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/admin/social/callback/facebook</code> URL-টি Meta-তে বসানো যায় না — তাই Connect চাপলে callback ব্যর্থ হবে। Token দিয়ে যুক্ত করাই এই অ্যাপের কাজের পথ।</p>
+<p>OAuth-এর <b>“যুক্ত করুন”</b> বোতাম রাখা আছে, কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক বলে এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/admin/social/callback/facebook</code> URL-টি Meta-তে বসানো যায় না — তাই ওই বোতাম চাপলে ধাপটি ব্যর্থ হবে। Token দিয়ে যুক্ত করাই এই অ্যাপের কাজের পথ।</p>
 <p>১. <b>Graph API Explorer</b> (developers.facebook.com/tools/explorer) খুলুন → উপরে <b>Meta App: “Goince Video Post”</b> বাছুন → <b>User Token</b> → <b>Add a Permission</b> → <code>pages_show_list, pages_read_engagement, pages_manage_posts</code> টিক দিন → <b>Generate Access Token</b> → Facebook-এ অনুমতি দিন → token-টি কপি করুন।<br>
 ২. Token-টি নিচে বসিয়ে <b>Token যাচাই করুন</b> চাপুন → আপনার Page-গুলো দেখাবে → যেগুলো যুক্ত করতে চান টিক দিয়ে <b>Page যুক্ত করুন</b> চাপুন। Page-এর token সরাসরি বসালেও চলবে — তখন Page-টি সরাসরি যুক্ত হবে।</p>
 <p class="muted">⚠️ এই token শুধু আপনার নিজের Page-এর জন্য — কাউকে দেবেন না, কোথাও পোস্ট করবেন না। উপরে Client ID/Secret বসানো থাকলে যাচাইয়ের সময় token-টি দীর্ঘমেয়াদী (~৬০ দিনের) token-এ বদলে নেওয়া হবে; না বসানো থাকলে Explorer-এর token কয়েক ঘণ্টার মধ্যে মেয়াদোত্তীর্ণ হবে।</p>
@@ -118,7 +118,7 @@
 <input type="hidden" name="action" value="paste_facebook_token">
 <label>Facebook access token</label>
 <input type="password" name="fb_token" placeholder="EAA..." autocomplete="off">
-<div class="actions"><button type="submit">Token যাচাই করুন</button></div>
+<div class="actions"><button type="submit" class="primary">Token যাচাই করুন</button></div>
 </form>
 {% if fb_paste_pages %}
 <form method="post" action="/admin/social" style="margin-top:10px">
@@ -128,7 +128,7 @@
 {% for pg in fb_paste_pages %}
 <label><input type="checkbox" name="page_ids" value="{{ pg.id }}" checked> {{ pg.name }} ({{ pg.id }})</label><br>
 {% endfor %}
-<div class="actions"><button type="submit">Page যুক্ত করুন</button></div>
+<div class="actions"><button type="submit" class="primary">Page যুক্ত করুন</button></div>
 </form>
 {% endif %}
 </div>
@@ -146,7 +146,7 @@
 <input type="password" name="bot_token" placeholder="123456:ABC-DEF..." autocomplete="off">
 <label>Channel / Group (@username বা chat ID)</label>
 <input type="text" name="chat_id" placeholder="@goince">
-<div class="actions"><button type="submit">Telegram যুক্ত করুন</button></div>
+<div class="actions"><button type="submit" class="primary">Telegram যুক্ত করুন</button></div>
 </form>
 {% endif %}
 </div>

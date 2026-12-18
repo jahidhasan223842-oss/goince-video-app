@@ -1,14 +1,14 @@
 {% extends "admin_base.html" %}
-{% block title %}Security{% endblock %}{% block heading %}Security{% endblock %}
-{% block subtitle %}Admin password, session ও access control{% endblock %}
+{% block title %}নিরাপত্তা{% endblock %}{% block heading %}নিরাপত্তা{% endblock %}
+{% block subtitle %}অ্যাডমিন পাসওয়ার্ড আর লগইন{% endblock %}
 {% block content %}
-<div class="card"><h2>Change Admin Password</h2><p class="muted">নতুন password কমপক্ষে ১২ অক্ষরের রাখো।</p>
+<div class="card"><h2>পাসওয়ার্ড বদলান</h2><p class="muted">নতুন পাসওয়ার্ড কমপক্ষে ১২ অক্ষরের রাখুন।</p>
 <form method="post" action="/admin/control" autocomplete="off">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="change_password"><input type="hidden" name="return_to" value="/admin/security">
-<label>Current password</label><input type="password" name="current_password" required autocomplete="current-password">
-<label>New password</label><input type="password" name="new_password" minlength="12" required autocomplete="new-password">
-<label>Confirm new password</label><input type="password" name="confirm_password" minlength="12" required autocomplete="new-password">
-<button type="submit">Change Password</button></form></div>
-<div class="card"><h2>Session</h2><p class="muted">অন্য কেউ ব্যবহার করার আগে Admin Panel থেকে logout করে নাও।</p>
-<form method="post" action="/admin/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary" type="submit">Logout</button></form></div>
+<label for="current_password">বর্তমান পাসওয়ার্ড</label><input type="password" id="current_password" name="current_password" required autocomplete="current-password">
+<label for="new_password">নতুন পাসওয়ার্ড</label><input type="password" id="new_password" name="new_password" minlength="12" required autocomplete="new-password">
+<label for="confirm_password">নতুন পাসওয়ার্ড আবার দিন</label><input type="password" id="confirm_password" name="confirm_password" minlength="12" required autocomplete="new-password">
+<button type="submit" class="primary">পাসওয়ার্ড বদলান</button></form></div>
+<div class="card"><h2>লগআউট</h2><p class="muted">অন্য কেউ এই কম্পিউটার ব্যবহার করার আগে লগআউট করে নিন।</p>
+<form method="post" action="/admin/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary" type="submit">লগআউট করুন</button></form></div>
 {% endblock %}

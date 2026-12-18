@@ -1,0 +1,64 @@
+{# ADMIN_UI_FIX_V1: shared sidebar shell (admin_base + generate page).
+   One inline-SVG icon set, Bangla labels, grouped menu, logout visible. #}
+{% macro icon(name) %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{% if name == 'grid' %}<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+{% elif name == 'clapper' %}<path d="M3 9.5h18V19a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><path d="m3.6 5.2 16.9-2.1a1.5 1.5 0 0 1 1.7 1.3l.3 2.6-18.2 2.3z"/><path d="m7.5 4.6 2.4 3.4M12.5 4l2.4 3.4M17.5 3.4l2.4 3.4"/>
+{% elif name == 'layers' %}<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>
+{% elif name == 'list' %}<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>
+{% elif name == 'folder' %}<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8A2 2 0 0 1 21 9.5V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+{% elif name == 'share' %}<circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="5.5" r="2.6"/><circle cx="18" cy="18.5" r="2.6"/><path d="m8.3 10.8 7.4-4M8.3 13.2l7.4 4"/>
+{% elif name == 'send' %}<path d="m21 3-9.4 9.4"/><path d="M21 3 14 21l-2.6-8.4L3 10z"/>
+{% elif name == 'calendar' %}<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>
+{% elif name == 'repeat' %}<path d="m17 2.5 3.5 3.5L17 9.5"/><path d="M3.5 12.5v-1A4.5 4.5 0 0 1 8 7h12.5"/><path d="m7 21.5-3.5-3.5L7 14.5"/><path d="M20.5 11.5v1A4.5 4.5 0 0 1 16 17H3.5"/>
+{% elif name == 'music' %}<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>
+{% elif name == 'image' %}<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/>
+{% elif name == 'key' %}<circle cx="8" cy="15.5" r="4.5"/><path d="m11.2 12.3 8.3-8.3M16.5 7l3 3M13.8 9.7l2.2 2.2"/>
+{% elif name == 'check' %}<circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.6 2.6 5-5.4"/>
+{% elif name == 'mic' %}<rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>
+{% elif name == 'sliders' %}<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>
+{% elif name == 'chart' %}<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>
+{% elif name == 'archive' %}<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13.5h4"/>
+{% elif name == 'shield' %}<path d="M12 3 5 5.8v5.4c0 4.6 3 7.7 7 9.3 4-1.6 7-4.7 7-9.3V5.8z"/><path d="m9 11.6 2.2 2.2 3.8-4"/>
+{% elif name == 'logout' %}<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="m10 8-4 4 4 4M6 12h11"/>
+{% elif name == 'menu' %}<path d="M4 7h16M4 12h16M4 17h16"/>
+{% elif name == 'upload' %}<path d="M12 16V4.5M7 9.5 12 4.5l5 5"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/>
+{% elif name == 'inbox' %}<path d="M3 13.5 5.5 5h13L21 13.5V19a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><path d="M3 13.5h6l1.2 2h3.6l1.2-2h6"/>
+{% endif %}</svg>{% endmacro %}
+<div class="topbar">
+<button type="button" class="hamburger secondary" id="navToggle" aria-label="মেনু খুলুন">{{ icon('menu') }}</button>
+<span class="topbar-brand">AI Video Studio</span>
+</div>
+<div class="scrim" id="navScrim"></div>
+<aside class="sidebar" id="adminSidebar">
+<div class="brand">AI Video Studio<small>ভিডিও বানানো ও পোস্টের প্যানেল</small></div>
+<div class="navlabel">কাজ</div>
+<nav>
+<a href="/admin/control" class="{% if request.path == '/admin/control' %}active{% endif %}">{{ icon('grid') }}ড্যাশবোর্ড</a>
+<a href="/admin/generate" class="{% if request.path == '/admin/generate' %}active{% endif %}">{{ icon('clapper') }}ভিডিও বানান</a>
+<a href="/admin/batch" class="{% if request.path == '/admin/batch' %}active{% endif %}">{{ icon('layers') }}ব্যাচ ভিডিও</a>
+<a href="/admin/jobs" class="{% if request.path == '/admin/jobs' %}active{% endif %}">{{ icon('list') }}কাজ ও লগ</a>
+<a href="/admin/library" class="{% if request.path == '/admin/library' %}active{% endif %}">{{ icon('folder') }}লাইব্রেরি</a>
+</nav>
+<div class="navlabel">সোশ্যাল</div>
+<nav>
+<a href="/admin/social" class="{% if request.path == '/admin/social' %}active{% endif %}">{{ icon('share') }}সোশ্যাল মিডিয়া</a>
+<a href="/admin/social/post" class="{% if request.path == '/admin/social/post' %}active{% endif %}">{{ icon('send') }}ভিডিও পোস্ট</a>
+<a href="/admin/social/scheduled" class="{% if request.path == '/admin/social/scheduled' %}active{% endif %}">{{ icon('calendar') }}শিডিউল করা পোস্ট</a>
+<a href="/admin/social/live" class="{% if request.path == '/admin/social/live' %}active{% endif %}">{{ icon('repeat') }}লুপ লাইভ</a>
+</nav>
+<div class="navlabel">সেটিংস</div>
+<nav>
+<a href="/admin/bgm" class="{% if request.path == '/admin/bgm' %}active{% endif %}">{{ icon('music') }}BGM / মিউজিক</a>
+<a href="/admin/logo" class="{% if request.path == '/admin/logo' %}active{% endif %}">{{ icon('image') }}লোগো</a>
+<a href="/admin" class="{% if request.path == '/admin' %}active{% endif %}">{{ icon('key') }}API সেটিংস</a>
+<a href="/admin/api-test" class="{% if request.path == '/admin/api-test' %}active{% endif %}">{{ icon('check') }}API টেস্ট</a>
+<a href="/admin/voice-settings" class="{% if request.path == '/admin/voice-settings' %}active{% endif %}">{{ icon('mic') }}ভয়েস সেটিংস</a>
+<a href="/admin/video-settings" class="{% if request.path == '/admin/video-settings' %}active{% endif %}">{{ icon('sliders') }}ভিডিও সেটিংস</a>
+<a href="/admin/usage" class="{% if request.path == '/admin/usage' %}active{% endif %}">{{ icon('chart') }}API ব্যবহার</a>
+<a href="/admin/backup" class="{% if request.path == '/admin/backup' %}active{% endif %}">{{ icon('archive') }}ব্যাকআপ</a>
+<a href="/admin/security" class="{% if request.path == '/admin/security' %}active{% endif %}">{{ icon('shield') }}নিরাপত্তা</a>
+</nav>
+<div class="sidebar-foot">
+<form method="post" action="/admin/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+<button type="submit" class="secondary logout-btn">{{ icon('logout') }}লগআউট</button></form>
+</div>
+</aside>

@@ -76,7 +76,7 @@ class LogoAdminTests(unittest.TestCase):
                 page = self.client.get("/admin/logo")
                 self.assertEqual(page.status_code, 200)
                 text = page.get_data(as_text=True)
-                self.assertIn("লোগো / Logo", text)
+                self.assertIn("এখনকার লোগো", text)
                 self.assertIn("/admin/logo/image", text)
                 self.assertIn("/admin/logo", text)  # sidebar link
                 img = self.client.get("/admin/logo/image")

@@ -1,120 +1,16 @@
 <!doctype html>
 <html lang="bn"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{% block title %}Admin{% endblock %} · AI Video Studio</title>
-<style>
-/* MIDNIGHT_NEON_V1: donal-chosen admin theme (style 1 of 4 demos) —
-   deep navy, cyan→violet→magenta gradients, glass cards. Design only. */
-:root{color-scheme:dark;--bg:#070b1e;--side:rgba(10,14,36,.92);--card:rgba(17,23,52,.82);
---inner:rgba(9,13,34,.75);--line:rgba(103,232,249,.16);--text:#eef2ff;--muted:#9aa7cf;
---blue:#67e8f9;--green:#4ade80;--violet:#8b5cf6;--magenta:#ec4899;
---grad:linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899);
---shadow:0 18px 42px rgba(0,0,0,.45)}
-*{box-sizing:border-box}
-body{margin:0;color:var(--text);font:15px/1.55 "Noto Sans Bengali",system-ui,sans-serif;min-height:100vh;
-background:radial-gradient(720px 460px at 88% -6%,rgba(236,72,153,.20),transparent 62%),
-radial-gradient(820px 520px at 8% 108%,rgba(6,182,212,.18),transparent 62%),
-radial-gradient(620px 420px at 55% 40%,rgba(139,92,246,.14),transparent 65%),var(--bg);
-background-attachment:fixed}
-body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
-background:linear-gradient(rgba(103,232,249,.045) 1px,transparent 1px),
-linear-gradient(90deg,rgba(103,232,249,.045) 1px,transparent 1px);background-size:44px 44px}
-a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
-.shell{min-height:100vh;display:grid;grid-template-columns:262px minmax(0,1fr);position:relative;z-index:1}
-/* SIDEBAR_STICKY_V1: menu stays visible while the page scrolls (desktop). */
-.sidebar{background:var(--side);border-right:1px solid var(--line);padding:26px 18px 20px;
-position:sticky;top:0;align-self:start;height:100vh;overflow-y:auto;backdrop-filter:blur(12px)}
-.brand{padding:2px 8px 22px;font-weight:800;font-size:19px;line-height:1.15;letter-spacing:.2px;
-border-bottom:1px solid var(--line);margin-bottom:18px;
-background:linear-gradient(90deg,#67e8f9,#a78bfa,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
-.brand small{display:block;color:var(--muted);-webkit-text-fill-color:var(--muted);font-size:12px;font-weight:400;margin-top:5px}
-.navlabel{padding:14px 12px 7px;color:#64719c;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.6px}
-nav{display:grid;gap:3px}
-nav a{padding:10px 12px;border-radius:12px;color:#aebadd;display:flex;gap:11px;align-items:center;font-weight:600;font-size:14.5px}
-nav a.active{background:var(--grad);color:#fff;font-weight:700;box-shadow:0 8px 24px rgba(139,92,246,.45)}
-nav a:hover{background:rgba(139,92,246,.16);color:#fff;text-decoration:none}
-nav a.active:hover{background:var(--grad)}
-.main{min-width:0;padding:30px clamp(14px,3vw,36px) 55px;position:relative}
-.top{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;margin-bottom:24px}
-h1{font-size:29px;font-weight:800;line-height:1.2;margin:0;letter-spacing:.2px;
-background:linear-gradient(90deg,#67e8f9,#a78bfa,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
-h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:0 0 10px}
-p{margin:7px 0 13px}.muted{color:var(--muted);font-size:13px}
-.actions{display:flex;gap:8px;flex-wrap:wrap}
-.btn,button{display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:12px;
-padding:10px 16px;background:var(--grad);color:#fff;font:inherit;font-weight:700;cursor:pointer;
-box-shadow:0 10px 26px rgba(168,85,247,.38)}
-.btn:hover,button:hover{filter:brightness(1.1)}
-.btn.secondary,button.secondary{background:rgba(34,211,238,.13);color:#67e8f9;border:1px solid var(--line);box-shadow:none}
-button.danger{background:linear-gradient(90deg,#e11d48,#ec4899);border:0;color:#fff}
-button.danger.secondary{background:rgba(225,29,72,.14);color:#fda4af;border:1px solid rgba(225,29,72,.4);box-shadow:none}
-.card{background:var(--card);border:1px solid var(--line);padding:22px 24px;margin:13px 0;
-border-radius:18px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
-.section{background:var(--card);border:1px solid var(--line);border-radius:18px;margin:12px 0;
-overflow:hidden;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
-.section summary{list-style:none;cursor:pointer;padding:15px;display:flex;align-items:center;gap:10px}
-.section summary::-webkit-details-marker{display:none}
-.section summary:after{content:"+";margin-left:auto;color:var(--blue);font-size:22px}
-.section[open] summary:after{content:"−"}.section summary:hover{background:rgba(139,92,246,.12)}
-.content{padding:4px 15px 18px;border-top:1px solid var(--line)}
-.num{display:grid;place-items:center;width:31px;height:31px;border-radius:9px;flex-shrink:0;font-weight:800;
-background:linear-gradient(135deg,#06b6d4,#8b5cf6);color:#fff}
-.sdesc{display:block;color:var(--muted);font-size:12px}
-label{display:block;font-weight:650;font-size:14px;margin:11px 0 5px}
-input,select,textarea{width:100%;padding:12px 15px;border:1px solid rgba(129,140,248,.30);border-radius:12px;
-background:rgba(8,12,32,.85);color:var(--text);font:inherit;margin-bottom:10px;outline:none}
-input[type=file]{font-size:13px}
-input[type=checkbox],input[type=radio]{width:auto;accent-color:#8b5cf6}
-input:focus,select:focus,textarea:focus{border-color:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.22)}
-::placeholder{color:#64719c}
-.formfield{padding:10px 0;border-bottom:1px solid var(--line)}.formfield:last-child{border-bottom:0}
-.status{color:var(--green);font-size:12px;font-weight:700}.status.off{color:#fbbf24}
-.notice{background:rgba(34,197,94,.14);border:1px solid rgba(74,222,128,.4);color:#bbf7d0;
-padding:12px;border-radius:12px;white-space:pre-wrap;margin:14px 0}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:11px}
-.stat{background:var(--inner);border:1px solid var(--line);padding:13px;border-radius:14px}
-hr{border:0;border-top:1px solid var(--line);margin:20px 0}
-table{width:100%;border-collapse:collapse}
-td,th{text-align:left;padding:9px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
-th{color:#c4b5fd;font-size:13px}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;background:var(--inner);
-padding:12px;border-radius:12px;border:1px solid var(--line)}
-code{background:rgba(139,92,246,.18);color:#c4b5fd;padding:1px 6px;border-radius:6px}
-footer{color:#64719c;font-size:12px;margin-top:28px}
-::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:rgba(139,92,246,.45);border-radius:99px}
-::-webkit-scrollbar-track{background:rgba(9,13,34,.6)}
-@media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar{border-right:0;border-bottom:1px solid var(--line);
-padding:12px;position:static;height:auto;overflow:visible}.brand{padding:5px 8px 12px}
-nav{display:flex;overflow-x:auto;gap:5px;padding-bottom:4px}nav a{white-space:nowrap;padding:8px 10px;font-size:13px}
-.navlabel{display:none}.main{padding:18px 12px 40px}h1{font-size:23px}.card{padding:16px}}
-</style></head><body>
+<title>{% block title %}অ্যাডমিন{% endblock %} · AI Video Studio</title>
+{% include "_admin_ui_style.html" %}
+</head><body>
 <div class="shell">
-<aside class="sidebar">
-<div class="brand">AI VIDEO STUDIO<small>Admin workspace</small></div>
-<div class="navlabel">Workspace</div>
-<nav>
-<a href="/admin/generate" class="{% if request.path == '/admin/generate' %}active{% endif %}">🎬 ভিডিও বানান</a>
-<a href="/admin/control" class="{% if request.path == '/admin/control' %}active{% endif %}">▦ Dashboard</a>
-<a href="/admin" class="{% if request.path == '/admin' %}active{% endif %}">⌘ API Management</a>
-<a href="/admin/voice-settings" class="{% if request.path == '/admin/voice-settings' %}active{% endif %}">♫ Voice Settings</a>
-<a href="/admin/bgm" class="{% if request.path == '/admin/bgm' %}active{% endif %}">🎵 BGM / মিউজিক</a>
-<a href="/admin/logo" class="{% if request.path == '/admin/logo' %}active{% endif %}">🖼 লোগো / Logo</a>
-<a href="/admin/usage" class="{% if request.path == '/admin/usage' %}active{% endif %}">▤ API Usage</a>
-<a href="/admin/library" class="{% if request.path == '/admin/library' %}active{% endif %}">▣ Video Library</a>
-<a href="/admin/batch" class="{% if request.path == '/admin/batch' %}active{% endif %}">⇶ Batch Generator</a>
-<a href="/admin/api-test" class="{% if request.path == '/admin/api-test' %}active{% endif %}">✓ API Test</a>
-<a href="/admin/jobs" class="{% if request.path == '/admin/jobs' %}active{% endif %}">☷ Jobs &amp; Logs</a>
-<a href="/admin/social" class="{% if request.path.startswith('/admin/social') %}active{% endif %}">📣 সোশ্যাল মিডিয়া</a>
-<a href="/admin/social/live" class="{% if request.path == '/admin/social/live' %}active{% endif %}">🔴 লুপ লাইভ</a>
-<a href="/admin/video-settings" class="{% if request.path == '/admin/video-settings' %}active{% endif %}">▣ Video Profile</a>
-<a href="/admin/backup" class="{% if request.path == '/admin/backup' %}active{% endif %}">↻ Backup &amp; Restore</a>
-<a href="/admin/security" class="{% if request.path == '/admin/security' %}active{% endif %}">♙ Security</a>
-</nav>
-<hr><div class="actions"><a class="btn secondary" href="/admin/generate">🎬 ভিডিও বানান</a></div>
-</aside>
+{% include "_admin_sidebar.html" %}
 <main class="main">
-<div class="top"><div><h1>{% block heading %}Admin{% endblock %}</h1><div class="muted">{% block subtitle %}Manage your AI video workflow{% endblock %}</div></div></div>
+<div class="top"><div><h1>{% block heading %}অ্যাডমিন{% endblock %}</h1><div class="muted">{% block subtitle %}{% endblock %}</div></div></div>
 {% if message %}<div class="notice">{{ message }}</div>{% endif %}
 {% block content %}{% endblock %}
-<footer>AI Product Video Studio · Admin</footer>
-</main></div></body></html>
+<footer>AI Video Studio</footer>
+</main></div>
+{% include "_admin_ui_script.html" %}
+</body></html>

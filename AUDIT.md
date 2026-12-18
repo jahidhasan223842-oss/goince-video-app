@@ -2789,3 +2789,61 @@ card clean, no title text anywhere.
 - NOT live-verified: donal must on his PC `git pull` +
   restart, then open the admin panel and confirm the new
   look on his own screen.
+
+## §43 — Admin panel professional UI fix pass (2026-12-18)
+
+- Donal approved the full fix list ("সবগুলো ঠিক করে দাও")
+  after the Midnight Neon theme (§42) still left the panel
+  looking unprofessional in places. **Design/display only —
+  no behaviour change:** same routes, form fields, ids,
+  settings keys and logic; `app.py` changes are display-only
+  (Bangla model/key/quota labels and dashboard counts).
+- **Consistent Bangla labels** across every admin page
+  (model names, key/quota wording, status text), replacing
+  mixed English/developer wording; developer and stale text
+  removed.
+- **Sidebar rebuilt** as shared includes
+  (`templates/_admin_sidebar.html`,
+  `templates/_admin_ui_style.html`,
+  `templates/_admin_ui_script.html`): SVG icons (no emoji),
+  grouped কাজ / সোশ্যাল / সেটিংস, and a visible লগআউট item.
+- **Styled upload boxes** (drag/drop-style file pickers
+  instead of bare native inputs), clear **button hierarchy**
+  (one primary gradient action per card, quiet secondary
+  buttons), and **quiet delete/remove** actions (no loud red
+  blocks).
+- **Mobile:** hamburger menu for the sidebar, responsive
+  layout with no horizontal overflow.
+- **Per-page fixes:** generate page now uses the sidebar
+  shell with a sticky generate button; dashboard shows real
+  stats/counts; compact API-management rows; equal-height
+  social account cards; social-post preview placeholder;
+  loop-live double-highlight fix + accordion sections;
+  library row alignment; Bangla usage cards; friendlier
+  voice/video controls; centred login card; batch page
+  duplicate title removed.
+- Templates touched: `admin_base`, `admin_control`,
+  `admin_panel`, `admin_voice`, `admin_video_settings`,
+  `admin_backup`, `admin_security`, `admin_api_test`,
+  `admin_login`, `admin_bgm`, `admin_logo`, `admin_jobs`,
+  `admin_library`, `admin_usage`, `admin_social`,
+  `admin_social_post`, `admin_social_scheduled`,
+  `admin_social_live`, `admin_batch`, `index` (all `.html`),
+  plus the three new `_admin_*` includes above.
+- **Tests updated** (old labels/classes only, no assertion
+  weakened): `tests/test_gemini_selection.py`,
+  `tests/test_motion_effects.py`, `tests/test_bgm_admin.py`,
+  `tests/test_logo_admin.py`, `tests/test_social_media.py`.
+  Full suite in the repo copy: **220 unittest tests PASS**,
+  `py_compile` clean. Visually verified in scratch
+  (generate page + mobile view: grouped Bangla sidebar, SVG
+  icons, upload box, toggles, 4 motion cards, mobile
+  hamburger, no overflow).
+- Honest notes: social-post platform tabs use short labels
+  (YT/IG/TT/FB/TG) to fit; setup-guide proper nouns
+  (provider/platform names) remain in English where they are
+  names, not UI wording.
+- NOT live-verified: donal must on his PC `git pull` +
+  restart, then open the admin panel (desktop + phone) and
+  confirm the professional look, sidebar groups, upload
+  boxes and mobile menu on his own screen.

@@ -1,7 +1,7 @@
 {% extends "admin_base.html" %}
-{% block title %}Jobs & Logs{% endblock %}
-{% block heading %}Jobs &amp; Logs{% endblock %}
-{% block subtitle %}সাম্প্রতিক video jobs, script, ব্যবহৃত provider ও error message{% endblock %}
+{% block title %}কাজ ও লগ{% endblock %}
+{% block heading %}কাজ ও লগ{% endblock %}
+{% block subtitle %}সাম্প্রতিক ভিডিও তৈরির কাজ, স্ক্রিপ্ট আর সমস্যার বার্তা{% endblock %}
 {% block content %}
 <style>
 .job-script{background:var(--inner);border:1px solid var(--line);padding:12px;border-radius:9px;margin-top:10px}
@@ -9,36 +9,36 @@
 </style>
 {% if message %}<div class="card">{{ message }}</div>{% endif %}
 <div class="card">
-<h2>Recent jobs</h2>
-<p class="muted">Job history .video_jobs.json-এ সংরক্ষিত হয়। তৈরি হওয়া Script আলাদা করে Script Library-তে Save করতে পারবে।</p>
+<h2>সাম্প্রতিক কাজ</h2>
+<p class="muted">তৈরি হওয়া স্ক্রিপ্ট আলাদা করে লাইব্রেরিতে সংরক্ষণ করতে পারবেন।</p>
 {% if jobs %}
-<div style="overflow-x:auto"><table>
-<thead><tr><th>Time / Status</th><th>Progress</th><th>Providers</th><th>Error</th><th>পোস্ট</th></tr></thead>
+<div class="table-wrap"><table>
+<thead><tr><th>সময় / অবস্থা</th><th>অগ্রগতি</th><th>ভয়েস</th><th>সমস্যা</th><th>পোস্ট</th></tr></thead>
 <tbody>
 {% for job in jobs %}
 <tr data-job-id="{{ job.id }}">
 <td>{{ job.updated }}<br><span class="j-status">{{ job.status }}</span><br><small>{{ job.id[:8] }}</small></td>
 <td class="j-progress"><span class="j-pct">{{ job.progress }}</span>%<br><span class="j-stage">{{ job.stage }}</span></td>
-<td>Voice: {{ job.voice_provider }}{% if job.variation and job.variation.seed %}<br><small>ভিন্নতা: seed {{ job.variation.seed }}{% if job.variation.transition %} • {{ job.variation.transition }}{% endif %}{% if job.variation.bgm_name %} • BGM: {{ job.variation.bgm_name }}{% elif job.variation.bgm_enabled is defined and not job.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td>
+<td>{{ job.voice_provider }}{% if job.variation and job.variation.seed %}<br><small>ভিন্নতা: seed {{ job.variation.seed }}{% if job.variation.transition %} • {{ job.variation.transition }}{% endif %}{% if job.variation.bgm_name %} • BGM: {{ job.variation.bgm_name }}{% elif job.variation.bgm_enabled is defined and not job.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td>
 <td class="j-error">{{ job.error or '—' }}</td>
-<td>{% if job.status == 'done' and job.video %}<a class="btn secondary" href="/admin/social/post?job_id={{ job.id }}">📣 Post</a>{% else %}—{% endif %}</td>
+<td>{% if job.status == 'done' and job.video %}<a class="btn secondary" href="/admin/social/post?job_id={{ job.id }}">পোস্ট করুন</a>{% else %}—{% endif %}</td>
 </tr>
 {% if job.scenes %}
 <tr><td colspan="5">
   <strong>{{ job.product_title }}</strong>
   <details class="job-script">
-    <summary style="cursor:pointer">এই Job-এর Script দেখুন ({{ job.scenes|length }} scenes)</summary>
+    <summary style="cursor:pointer">এই কাজের স্ক্রিপ্ট দেখুন ({{ job.scenes|length }}টি দৃশ্য)</summary>
     {% for scene in job.scenes %}
       {% if scene is sequence and scene is not string and scene|length >= 2 %}
         <p><strong>{{ scene[0] }}</strong></p><p>{{ scene[1] }}</p>
       {% elif scene is mapping %}
-        <p><strong>{{ scene.label or scene.scene or 'Scene' }}</strong></p><p>{{ scene.text or scene.caption or '' }}</p>
+        <p><strong>{{ scene.label or scene.scene or 'দৃশ্য' }}</strong></p><p>{{ scene.text or scene.caption or '' }}</p>
       {% endif %}
     {% endfor %}
     <form method="post" action="/admin/library/script/save" style="margin-top:12px">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <input type="hidden" name="job_id" value="{{ job.id }}">
-      <button type="submit">Save to Script Library</button>
+      <button type="submit">লাইব্রেরিতে সংরক্ষণ করুন</button>
     </form>
   </details>
 </td></tr>
@@ -46,11 +46,11 @@
 {% endfor %}
 </tbody></table></div>
 {% else %}
-<p class="muted">বর্তমান session-এ job পাওয়া যায়নি।</p>
+<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></div><p>এখনো কোনো কাজ হয়নি। প্রথম ভিডিওটা বানিয়ে ফেলুন।</p><a class="btn primary" href="/admin/generate">ভিডিও বানান</a></div>
 {% endif %}
 </div>
 
-<div class="card"><h2>Server logs</h2><p class="muted">শেষের log lines দেখানো হয়। API secret mask করার চেষ্টা করা হয়।</p><pre>{{ log_text }}</pre></div>
+<details class="section"><summary>বিস্তারিত লগ</summary><div class="content"><p class="muted">সমস্যা হলে এখানকার শেষ লাইনগুলো দেখুন। গোপন key এখানে দেখানো হয় না।</p><pre>{{ log_text }}</pre></div></details>
 
 <script>
 (function(){

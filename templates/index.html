@@ -2,21 +2,35 @@
 <html lang="bn">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Product Video Studio</title>
+<title>ভিডিও বানান · AI Video Studio</title>
+{% include "_admin_ui_style.html" %}
 <style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;color:#eef2ff;font:16px "Noto Sans Bengali",system-ui,sans-serif;min-height:100vh;background:radial-gradient(720px 460px at 88% -6%,rgba(236,72,153,.20),transparent 62%),radial-gradient(820px 520px at 8% 108%,rgba(6,182,212,.18),transparent 62%),radial-gradient(620px 420px at 55% 40%,rgba(139,92,246,.14),transparent 65%),#070b1e;background-attachment:fixed}body::before{content:"";position:fixed;inset:0;pointer-events:none;background:linear-gradient(rgba(103,232,249,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(103,232,249,.045) 1px,transparent 1px);background-size:44px 44px}main{position:relative}
-main{max-width:920px;margin:32px auto;padding:20px}.hero,.panel{background:rgba(17,23,52,.82);border:1px solid rgba(103,232,249,.16);border-radius:18px;box-shadow:0 18px 42px rgba(0,0,0,.45);backdrop-filter:blur(10px);padding:24px;margin-bottom:18px}
-h1{margin:0 0 10px;font-size:clamp(28px,5vw,44px);background:linear-gradient(90deg,#67e8f9,#a78bfa,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}p{line-height:1.6;color:#9aa7cf}.accent{color:#22d3ee}label{display:block;margin:16px 0 8px;font-weight:700}
-input[type=url]{width:100%;padding:15px;border-radius:12px;border:1px solid rgba(129,140,248,.35);background:rgba(8,12,32,.85);color:white;font-size:16px}
-button,.button{display:inline-block;margin-top:14px;border:0;border-radius:15px;background:linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899);color:#fff;box-shadow:0 14px 34px rgba(168,85,247,.5);font-weight:800;padding:13px 18px;font-size:16px;cursor:pointer;text-decoration:none}
-.secondary{background:rgba(34,211,238,.13);color:#67e8f9;box-shadow:none;border:1px solid rgba(103,232,249,.16)}.row{display:flex;gap:12px;flex-wrap:wrap}.scene{padding:14px;border:1px solid rgba(103,232,249,.16);border-radius:12px;margin:10px 0}.muted{font-size:13px;color:#9aa7cf}.error{background:#5a2330;padding:12px;border-radius:10px;margin-bottom:12px}.productimg{max-width:180px;max-height:180px;object-fit:contain;border-radius:12px}.product-gallery{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.productthumb{width:76px;height:76px;object-fit:contain;background:rgba(8,12,32,.85);border:1px solid rgba(129,140,248,.35);border-radius:10px;padding:4px}
+/* ADMIN_UI_FIX_V1: generate page uses the shared admin shell (sidebar +
+   style includes); its own form ids/names/JS below are unchanged. */
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);backdrop-filter:blur(10px);padding:24px;margin-bottom:18px}
+.gen-box{margin:18px 0;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--inner)}
+.gen-box h3{margin:0 0 6px;font-size:17px}
+.gen-motion-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.gen-motion-card{min-width:0;padding:12px;border:1px solid rgba(103,232,249,.20);border-radius:12px;background:rgba(17,23,52,.5)}
+@media(max-width:1100px){.gen-motion-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.gen-motion-grid{grid-template-columns:1fr}.panel{padding:17px 15px}}
+.gen-sticky{position:sticky;bottom:14px;z-index:40;display:flex;gap:12px;align-items:center;flex-wrap:wrap;
+background:rgba(10,14,36,.92);border:1px solid var(--line);border-radius:16px;padding:13px 16px;
+box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18px}
+.gen-sticky .primary{font-size:16.5px;padding:13px 30px}
+.row{display:flex;gap:12px;flex-wrap:wrap}.scene{padding:14px;border:1px solid var(--line);border-radius:12px;margin:10px 0}
+.error{background:rgba(225,29,72,.16);border:1px solid rgba(253,164,175,.4);color:#fecdd3;padding:12px 14px;border-radius:12px;margin-bottom:12px}
+.productimg{max-width:180px;max-height:180px;object-fit:contain;border-radius:12px}
+.product-gallery{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.productthumb{width:76px;height:76px;object-fit:contain;background:rgba(8,12,32,.85);border:1px solid rgba(129,140,248,.35);border-radius:10px;padding:4px}
+.accent{color:#22d3ee}
 /* MOTION_PREVIEW_V1: live zoom/pan preview — CSS scale/translate that
    mirrors what FFmpeg zoompan does to the still photo (zoom in/out, pan,
    zoom+pan, or nothing for Static). Loops so the movement is visible. */
-select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#eef2ff;border:1px solid rgba(129,140,248,.35);border-radius:12px;padding:12px 15px;font:inherit;outline:none}select:focus,input:focus,textarea:focus{border-color:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.22)}input[type=checkbox],input[type=radio]{accent-color:#8b5cf6}::placeholder{color:#64719c}a{color:#67e8f9}.motion-preview{position:relative;height:110px;border-radius:8px;overflow:hidden;background:linear-gradient(135deg,#1b2350,rgba(8,12,32,.85));border:1px solid rgba(103,232,249,.20);margin:8px 0 4px}
+.motion-preview{position:relative;height:110px;border-radius:10px;overflow:hidden;background:radial-gradient(220px 140px at 82% 0%,rgba(236,72,153,.32),transparent 60%),radial-gradient(220px 140px at 8% 100%,rgba(6,182,212,.32),transparent 60%),linear-gradient(150deg,#232c63,#0a0f2c);border:1px solid rgba(103,232,249,.25);margin:8px 0 4px}
 .motion-preview .mp-frame{position:absolute;inset:0;background-size:cover;background-position:center;display:flex;align-items:center;justify-content:center;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-direction:alternate}
 .motion-preview .mp-frame.has-photo .mp-ph{display:none}
-.motion-preview .mp-ph{color:#c4b5fd;font-size:12px;background:rgba(5,12,24,.55);padding:4px 8px;border-radius:6px}
+.motion-preview .mp-ph{color:#e9e4ff;font-size:12.5px;font-weight:650;background:rgba(5,12,24,.55);padding:5px 11px;border-radius:20px;border:1px solid rgba(196,181,253,.4)}
 @keyframes mp-zoom-in{from{transform:scale(1)}to{transform:scale(1.18)}}
 @keyframes mp-zoom-in-fast{from{transform:scale(1)}to{transform:scale(1.3)}}
 @keyframes mp-zoom-in-slow{from{transform:scale(1)}to{transform:scale(1.08)}}
@@ -34,30 +48,31 @@ select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#e
 @keyframes mp-zout-pan{from{transform:scale(1.25) translateX(3%)}to{transform:scale(1.08) translateX(-3%)}}
 @keyframes mp-drift{from{transform:scale(1) translateY(0)}to{transform:scale(1.12) translateY(3%)}}
 </style></head>
-<body><main>
-<section class="hero"><div class="accent">LOCAL WEB APP · ALMALINUX</div><h1>AI Product Video Studio</h1>
-<p>প্রোডাক্ট URL দিন। অ্যাপটি পণ্যের তথ্য থেকে 9:16 বিজ্ঞাপনধর্মী ভিডিও, বাংলা-ইংরেজি ভয়েসওভার, অ্যানিমেশন, সাবটাইটেল এবং অর্ডার করার লেখা তৈরি করবে।</p></section>
+<body>
+<div class="shell">
+{% include "_admin_sidebar.html" %}
+<main class="main">
+<div class="top"><div><h1>ভিডিও বানান</h1><div class="muted">প্রোডাক্টের লিংক আর নিজের স্ক্রিপ্ট দিন — বাংলা ভয়েস, মোশন আর সাবটাইটেলসহ বিজ্ঞাপনের ভিডিও তৈরি হবে।</div></div></div>
 {% with messages = get_flashed_messages() %}{% if messages %}{% for msg in messages %}<div class="error">{{msg}}</div>{% endfor %}{% endif %}{% endwith %}
-<p style="text-align:right;margin:8px 0"><a href="/admin">Admin Panel</a></p>
-<section class="panel"><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}"><label for="url">Product URL</label><input id="url" type="url" name="url" placeholder="https://example.com/product" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+<section class="panel"><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}"><label for="url" style="margin-top:0">প্রোডাক্ট লিংক</label><input id="url" type="url" name="url" placeholder="https://example.com/product" autocomplete="off" autocapitalize="none" spellcheck="false" required>
 <!-- VIDEO_SIZE_PRESETS_V1: ভিডিও কোথায় পোস্ট করবেন, সেটা বেছে নিলেই সাইজ ঠিক হয়ে যাবে -->
-<div style="margin:18px 0;padding:16px;border:1px solid rgba(103,232,249,.20);border-radius:12px;background:rgba(9,13,34,.75)">
+<div class="gen-box">
   <h3 style="margin:0 0 6px">ভিডিও সাইজ ও ভয়েস</h3>
   <p class="muted" style="margin:0 0 12px">কোথায় পোস্ট করবেন, সেটা বেছে নিন — ভিডিওর সাইজ নিজে থেকে ঠিক হয়ে যাবে।</p>
   <label for="video-size">ভিডিও সাইজ — কোথায় পোস্ট করবেন?</label>
   <select id="video-size" name="video_size" style="display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px">
-    <option value="reels" selected>Reels / Shorts — 9:16 খাড়া (1080×1920) — Facebook Reels, TikTok</option>
-    <option value="feed_square">Facebook Feed — 1:1 বর্গ (1080×1080)</option>
-    <option value="feed_vertical">Facebook Feed — 4:5 খাড়া (864×1080)</option>
-    <option value="website">Website — 16:9 আড়াআড়ি (1280×720) — goince.com প্রোডাক্ট পেজ</option>
+    <option value="reels" selected>Reels — 9:16 খাড়া</option>
+    <option value="feed_square">Facebook — 1:1 বর্গ</option>
+    <option value="feed_vertical">Facebook — 4:5 খাড়া</option>
+    <option value="website">ওয়েবসাইট — 16:9 আড়াআড়ি</option>
   </select>
   <!-- SINGLE_VOICE_SELECTOR_V1: one voice selector — provider + Edge
        gender together. No separate Edge-voice dropdown anymore. -->
   <label for="tts-provider" style="margin-top:14px">ভয়েস — কেমন শোনাবে?</label>
   <select id="tts-provider" name="voice_provider" style="display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px">
     <optgroup label="স্বয়ংক্রিয় (Auto)">
-      <option value="auto" {% if voice_default_provider == "auto" %}selected{% endif %}>Auto — Gemini (key থাকলে) আগে, তারপর ফ্রি Edge (মেয়ে)</option>
-      <option value="auto_male" {% if voice_default_provider == "auto_male" %}selected{% endif %}>Auto — Gemini আগে, তারপর ফ্রি Edge (ছেলে)</option>
+      <option value="auto" {% if voice_default_provider == "auto" %}selected{% endif %}>স্বয়ংক্রিয় (মেয়ে ভয়েস)</option>
+      <option value="auto_male" {% if voice_default_provider == "auto_male" %}selected{% endif %}>স্বয়ংক্রিয় (ছেলে ভয়েস)</option>
     </optgroup>
     <optgroup label="ফ্রি — Edge TTS (কোনো API key লাগে না)">
       <option value="edge_female" {% if voice_default_provider == "edge_female" %}selected{% endif %}>মেয়ে — নবনীতা (bn-BD)</option>
@@ -78,7 +93,7 @@ select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#e
 </div>
 
 
-<div id="manual-script-fields" style="margin:18px 0">
+<div id="manual-script-fields" class="gen-box">
   <h3>নিজের বিজ্ঞাপনের স্ক্রিপ্ট লিখুন</h3>
   <p class="muted">প্রতিটি ঘরে নিজের লেখা দিন। ভিডিও তৈরির সময় AI স্বয়ংক্রিয়ভাবে স্ক্রিপ্ট তৈরি করবে না।</p>
   
@@ -97,24 +112,24 @@ select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#e
 <div id="tts-provider-choice" style="margin:14px 0">
 
   <!-- SCENE_MOTION_UI_V1 --><!-- MOTION_LABELS_HONEST_V1 -->
-  <div style="margin:18px 0;padding:16px;border:1px solid rgba(103,232,249,.20);border-radius:12px;background:rgba(9,13,34,.75);color:#f5f8fc">
-    <h3 style="margin:0 0 6px">Scene Motion Direction</h3>
-    <p style="margin:0 0 14px;color:#9aa7cf">প্রথম চারটি Scene-এর জন্য আলাদা movement বেছে নিন — প্রতিটি preset স্থির ছবির জুম / প্যান বদলায় (ছবি নড়ে না, শুধু জুম ও প্যান হয়)।</p>
-    <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px">
+  <div class="gen-box">
+    <h3>দৃশ্যের মোশন</h3>
+    <p class="muted" style="margin:0 0 14px">প্রথম চারটি দৃশ্যের জন্য আলাদা মোশন বাছুন — ছবির জুম / প্যান বদলাবে (ছবি নিজে নড়ে না)।</p>
+    <div class="gen-motion-grid">
       {# MOTION_EFFECTS_ALL_V1: every zoom/pan effect FFmpeg zoompan can do
          on a still photo — honest labels only, no hand/rotation/orbit. #}
       {% set motion_groups = [
-        ("বন্ধ", [("off","মোশন বন্ধ (Off)")]),
-        ("জুম ইন", [("default","Gentle Zoom In"),("zoom_in_slow","Slow Zoom In"),("zoom_in_fast","Fast Zoom In"),("camera_push","Camera Push-in"),("hand_interaction","Slow Zoom In (Low)"),("sewing_demo","Zoom In + Drift")]),
-        ("জুম আউট", [("product_rotate","Zoom Out"),("zoom_out_slow","Slow Zoom Out"),("zoom_out_fast","Fast Zoom Out")]),
-        ("প্যান", [("pan_left","Pan Left"),("pan_right","Pan Right"),("pan_up","Pan Up"),("pan_down","Pan Down"),("orbit_360","Diagonal Pan"),("diag_up_right","Diagonal Pan (Up-Right)"),("diag_down_left","Diagonal Pan (Down-Left)")]),
-        ("জুম + প্যান", [("zoom_in_pan_left","Zoom In + Pan Left"),("zoom_in_pan_right","Zoom In + Pan Right"),("zoom_out_pan","Zoom Out + Pan")]),
-        ("স্থির", [("static","Static (No Motion)")])
+        ("বন্ধ", [("off","মোশন বন্ধ")]),
+        ("জুম ইন", [("default","আলতো জুম ইন"),("zoom_in_slow","ধীরে জুম ইন"),("zoom_in_fast","দ্রুত জুম ইন"),("camera_push","ক্যামেরা এগিয়ে যাওয়া"),("hand_interaction","ধীরে জুম ইন (কম)"),("sewing_demo","জুম ইন + ভেসে যাওয়া")]),
+        ("জুম আউট", [("product_rotate","জুম আউট"),("zoom_out_slow","ধীরে জুম আউট"),("zoom_out_fast","দ্রুত জুম আউট")]),
+        ("প্যান", [("pan_left","বামে প্যান"),("pan_right","ডানে প্যান"),("pan_up","উপরে প্যান"),("pan_down","নিচে প্যান"),("orbit_360","কোণাকুণি প্যান"),("diag_up_right","কোণাকুণি প্যান (উপরে-ডানে)"),("diag_down_left","কোণাকুণি প্যান (নিচে-বামে)")]),
+        ("জুম + প্যান", [("zoom_in_pan_left","জুম ইন + বামে প্যান"),("zoom_in_pan_right","জুম ইন + ডানে প্যান"),("zoom_out_pan","জুম আউট + প্যান")]),
+        ("স্থির", [("static","স্থির (মোশন নেই)")])
       ] %}
       {% for n in range(1, 5) %}
-      <div style="flex:1 1 230px;min-width:0;padding:12px;border:1px solid rgba(103,232,249,.20);border-radius:10px">
-        <strong>Scene {{n}} Motion</strong>
-        <label for="motion-preset-{{n}}" style="display:block;margin-top:9px">Motion preset</label>
+      <div class="gen-motion-card">
+        <strong>দৃশ্য {{n}}-এর মোশন</strong>
+        <label for="motion-preset-{{n}}" style="display:block;margin-top:9px">মোশন বাছুন</label>
         <select id="motion-preset-{{n}}" name="motion-preset-{{n}}" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
           {% for gname, gopts in motion_groups %}
           <optgroup label="{{ gname }}">
@@ -125,15 +140,15 @@ select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#e
           {% endfor %}
         </select>
         <!-- MOTION_PREVIEW_V1: live zoom/pan preview of the selected preset -->
-        <div class="motion-preview" id="motion-preview-{{n}}" aria-label="Scene {{n}} motion preview">
-          <div class="mp-frame" id="motion-preview-frame-{{n}}"><span class="mp-ph">📦 নমুনা ফ্রেম</span></div>
+        <div class="motion-preview" id="motion-preview-{{n}}" aria-label="দৃশ্য {{n}}-এর মোশন প্রিভিউ">
+          <div class="mp-frame" id="motion-preview-frame-{{n}}"><span class="mp-ph">নমুনা ফ্রেম</span></div>
         </div>
-        <small style="color:#9aa7cf">প্রিভিউ — ভিডিওতে এই movement-ই হবে (ছবি থাকলে প্রোডাক্ট ছবিসহ)।</small>
+        <small style="color:#9aa7cf">প্রিভিউ — ভিডিওতে এই মোশনই হবে (ছবি থাকলে প্রোডাক্ট ছবিসহ)।</small>
       </div>
       {% endfor %}
     </div>
-    <button type="button" id="apply-motion-all" class="secondary">Scene 1-এর Motion সব Scene-এ প্রয়োগ করুন</button>
-    <small style="display:block;margin-top:8px;color:#9aa7cf">Preset ভিডিওর জুম ও প্যান সরাসরি নিয়ন্ত্রণ করে। Variation Auto থাকলে ভিডিওতে মোশন আলাদা হতে পারে — তবে 'মোশন বন্ধ (Off)' বেছে নিলে ওই Scene স্থিরই থাকবে, Variation-ও বদলাতে পারবে না।</small>
+    <button type="button" id="apply-motion-all" class="secondary">দৃশ্য ১-এর মোশন সব দৃশ্যে বসান</button>
+    <small style="display:block;margin-top:8px;color:#9aa7cf">ভিন্নতা স্বয়ংক্রিয় থাকলে ভিডিওতে মোশন আলাদা হতে পারে — তবে 'মোশন বন্ধ' বেছে নিলে ওই দৃশ্য স্থিরই থাকবে।</small>
   </div>
   <script>
   window.collectMotionScenes = function(){
@@ -223,23 +238,23 @@ select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#e
   </script>
 
   <!-- VARIATION_V1 -->
-  <div style="margin:18px 0;padding:16px;border:1px solid rgba(103,232,249,.20);border-radius:12px;background:rgba(9,13,34,.75);color:#f5f8fc">
-    <h3 style="margin:0 0 6px">ভিন্নতা (Variation) — প্রতিবার আলাদা ভিডিও</h3>
-    <p style="margin:0 0 12px;color:#9aa7cf">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, ট্রানজিশন নিজে থেকে বদলে যাবে। Seed একই রাখলে একই ভিন্নতা আবার পাবেন।</p>
+  <div class="gen-box">
+    <h3>ভিন্নতা — প্রতিবার আলাদা ভিডিও</h3>
+    <p style="margin:0 0 12px;color:#9aa7cf">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, ট্রানজিশন নিজে থেকে বদলে যাবে। ভিন্নতার নম্বর একই রাখলে একই ভিন্নতা আবার পাবেন।</p>
     <label for="variation-mode" style="display:block;margin-top:9px">ভিন্নতা</label>
     <select id="variation-mode" name="variation_mode" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
-      <option value="auto" selected>Auto — প্রতিবার নতুন ভিন্নতা</option>
-      <option value="off">Off — নিজের Motion সেটিংসই ব্যবহার হবে</option>
+      <option value="auto" selected>স্বয়ংক্রিয় — প্রতিবার নতুন ভিন্নতা</option>
+      <option value="off">বন্ধ — নিজের মোশন সেটিংসই ব্যবহার হবে</option>
     </select>
-    <label for="variation-seed" style="display:block;margin-top:9px">Seed (ঐচ্ছিক — একই ভিন্নতা আবার চাইলে)</label>
+    <label for="variation-seed" style="display:block;margin-top:9px">ভিন্নতার নম্বর (ঐচ্ছিক — একই ভিন্নতা আবার চাইলে)</label>
     <div class="row" style="align-items:center">
-      <input id="variation-seed" name="variation_seed" type="number" min="1" max="999999999" placeholder="খালি রাখলে নতুন seed" style="flex:1;min-width:180px;padding:11px;border-radius:8px;border:1px solid rgba(129,140,248,.35);background:rgba(8,12,32,.85);color:white">
+      <input id="variation-seed" name="variation_seed" type="number" min="1" max="999999999" placeholder="খালি রাখলে নতুন নম্বর" style="flex:1;min-width:180px;padding:11px;border-radius:8px;border:1px solid rgba(129,140,248,.35);background:rgba(8,12,32,.85);color:white">
       <button type="button" id="variation-reroll" class="secondary">নতুন ভিন্নতা</button>
     </div>
-    <label style="display:block;margin-top:12px;font-weight:400"><input type="checkbox" id="vary-voice" name="vary_voice" style="width:auto"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
-    <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="vary-bgm" name="vary_bgm" style="width:auto"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
-    <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" checked style="width:auto"> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
-    <label style="display:block;margin-top:6px;font-weight:400"><input type="checkbox" id="subtitles-enabled" name="subtitles_enabled" checked style="width:auto"> সাবটাইটেল চালু রাখুন (ভয়েসের সাথে সাথে লেখা ভেসে উঠবে)</label>
+    <label class="switch-row"><input type="checkbox" id="vary-voice" name="vary_voice"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
+    <label class="switch-row"><input type="checkbox" id="vary-bgm" name="vary_bgm"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
+    <label class="switch-row"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" checked> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
+    <label class="switch-row"><input type="checkbox" id="subtitles-enabled" name="subtitles_enabled" checked> সাবটাইটেল চালু রাখুন (ভয়েসের সাথে সাথে লেখা ভেসে উঠবে)</label>
     <label for="photo-interval" style="display:block;margin-top:12px">প্রতি ছবি কত সেকেন্ড (ছবি বদলানোর সময়)</label>
     <input id="photo-interval" name="photo_interval" type="number" min="1" max="10" step="0.5" value="3" style="display:block;width:100%;padding:9px;margin:5px 0 4px;border-radius:7px">
     <p class="muted" style="margin:0">ডিফল্ট ৩ সেকেন্ড। কমালে বেশি ছবি দেখাবে, বাড়ালে কম ছবি বেশিক্ষণ থাকবে। শেষের (CTA) ছবিটা পুরো শেষ দৃশ্য ধরে থাকবে।</p>
@@ -297,11 +312,15 @@ select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#e
 </div>
 
   <!-- SUPPLIER_CLIP_V1 -->
-  <div style="margin:18px 0;padding:16px;border:1px solid rgba(103,232,249,.20);border-radius:12px;background:rgba(9,13,34,.75);color:#f5f8fc">
-    <h3 style="margin:0 0 6px">সাপ্লায়ারের ডেমো ক্লিপ (ঐচ্ছিক)</h3>
+  <div class="gen-box">
+    <h3>সাপ্লায়ারের ডেমো ক্লিপ (ঐচ্ছিক)</h3>
     <p style="margin:0 0 12px;color:#9aa7cf">সাপ্লায়ারের আসল ভিডিও ক্লিপ (হাতে ধরে কাজ দেখানো) যোগ করুন — ছবির বদলে আসল কাজ দেখাবে। ক্লিপের নিজের শব্দ বন্ধ থাকবে, আপনার ভয়েস আর BGM বাজবে। MP4, MOV বা WebM, সর্বোচ্চ ২০০ MB। ক্লিপ না দিলে ভিডিও আগের মতোই হবে।</p>
-    <label for="supplier-clip-file" style="display:block;margin-top:9px">ডেমো ক্লিপ বাছুন</label>
-    <input id="supplier-clip-file" name="supplier_clip_file" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" style="display:block;width:100%;padding:9px;margin:5px 0 10px">
+    <label class="upload-box" data-upload>
+      <input id="supplier-clip-file" name="supplier_clip_file" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm">
+      <span class="upload-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4.5M7 9.5 12 4.5l5 5"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/></svg></span>
+      <span class="upload-main"><span class="upload-title">ডেমো ক্লিপ বাছুন বা এখানে টেনে ছাড়ুন</span>
+      <span class="upload-name" data-upload-name>কোনো ফাইল বাছা হয়নি</span></span>
+    </label>
     <input type="hidden" id="supplier-clip-id" name="supplier_clip_id" value="">
     <div id="supplier-clip-preview-wrap" hidden>
       <video id="supplier-clip-preview" controls muted playsinline style="width:min(100%,270px);border-radius:12px;background:#000"></video>
@@ -311,12 +330,12 @@ select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#e
     <p id="supplier-clip-status" class="muted" style="margin:8px 0 0"></p>
     <label for="supplier-clip-placement" style="display:block;margin-top:12px">ক্লিপ কোথায় চলবে?</label>
     <select id="supplier-clip-placement" name="supplier_clip_placement" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
-      <option value="details" selected>DETAILS দৃশ্যে — সুবিধা বলার সময় আসল কাজ দেখাবে</option>
-      <option value="hook">HOOK দৃশ্যে — শুরুতেই আসল কাজ</option>
-      <option value="product">PRODUCT দৃশ্যে — পরিচয়ের সময়</option>
-      <option value="price">PRICE দৃশ্যে — দাম বলার সময়</option>
-      <option value="cta">CTA দৃশ্যে — শেষে অর্ডারের আহ্বানের সময়</option>
-      <option value="rotate">ছবির সাথে ঘুরবে — ছবির মাঝে একবার আসবে</option>
+      <option value="details" selected>DETAILS দৃশ্যে (সুবিধার সময়)</option>
+      <option value="hook">HOOK দৃশ্যে (শুরুতেই)</option>
+      <option value="product">PRODUCT দৃশ্যে (পরিচয়ে)</option>
+      <option value="price">PRICE দৃশ্যে (দামের সময়)</option>
+      <option value="cta">CTA দৃশ্যে (শেষে)</option>
+      <option value="rotate">ছবির সাথে ঘুরবে</option>
     </select>
     <p class="muted" style="margin:0">ক্লিপ লম্বা হলে মাঝের অংশ চলবে, ছোট হলে ঘুরে ঘুরে চলবে — ভিডিওর মোট সময় ভয়েস অনুযায়ীই থাকবে।</p>
   </div>
@@ -385,19 +404,19 @@ select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#e
     });
   })();
   </script>
-<div class="row"><button name="make_video" value="yes" type="submit">স্ক্রিপ্ট + MP4 ভিডিও তৈরি</button></div>
+<div class="gen-sticky"><button name="make_video" value="yes" type="submit" class="primary">ভিডিও তৈরি করুন</button><span class="muted">প্রোডাক্ট লিংক আর ৫টি স্ক্রিপ্টের ঘর পূরণ করে চাপুন।</span></div>
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p></form></section>
 {% if product %}<section class="panel"><h2>প্রোডাক্ট তথ্য</h2>
 {% if product.image %}<img class="productimg" src="{{product.preview_image or product.image}}" alt="Product image" onerror="this.style.display='none'">{% endif %}
 {% if product.preview_images and product.preview_images|length > 1 %}<div class="product-gallery" aria-label="প্রোডাক্টের অন্যান্য ছবি">{% for gallery_image in product.preview_images %}<img class="productthumb" src="{{gallery_image}}" alt="Product image {{loop.index}}" loading="lazy" onerror="this.style.display='none'">{% endfor %}</div>{% endif %}
 <h3>{{product.title}}</h3><p>{{product.description or 'ওয়েবসাইট থেকে বিবরণ পাওয়া যায়নি।'}}</p><p><b>দাম:</b> {{product.price or 'দাম পাওয়া যায়নি'}}</p><p class="muted">{{product.url}}</p>
-<h2>Marketing script / Scene plan</h2>
+<h2>স্ক্রিপ্ট / দৃশ্যের পরিকল্পনা</h2>
 {% for label,caption in scenes %}<div class="scene"><div class="accent"><b>{{label}}</b></div>{{caption}}</div>{% endfor %}
-{% if video %}<h2>ভিডিও তৈরি হয়েছে</h2><video controls style="width:min(100%,360px);border-radius:14px" src="{{url_for('output_file',filename=video)}}"></video><br><a class="button" href="{{url_for('output_file',filename=video)}}">MP4 ডাউনলোড</a>{% if voice_provider_label %}<p class="muted">ভয়েস তৈরি করেছে: {{ voice_provider_label }}</p>{% endif %}{% endif %}
+{% if video %}<h2>ভিডিও তৈরি হয়েছে</h2><video controls style="width:min(100%,360px);border-radius:14px" src="{{url_for('output_file',filename=video)}}"></video><br><a class="btn primary" href="{{url_for('output_file',filename=video)}}">MP4 ডাউনলোড</a>{% if voice_provider_label %}<p class="muted">ভয়েস তৈরি করেছে: {{ voice_provider_label }}</p>{% endif %}{% endif %}
 {% if variation %}<p class="muted">ভিন্নতা: seed {{ variation.seed }}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}{% if variation.bgm_name %} • BGM: {{ variation.bgm_name }}{% elif variation.bgm_enabled is defined and not variation.bgm_enabled %} • BGM বন্ধ{% endif %}</p>{% endif %}
 </section>{% endif %}
-<section class="panel"><h3>আরও বাস্তব বিজ্ঞাপনের জন্য</h3><p>নিজের লাইসেন্সপ্রাপ্ত ব্যাকগ্রাউন্ড মিউজিক <code>assets/background.mp3</code> নামে রাখলে ভিডিওতে কম ভলিউমে মিশবে। বাস্তব AI presenter, পণ্য হাতে নিয়ে অভিনয়, এবং lip-sync-এর জন্য আলাদা AI video service বা নিজের ভিডিও ফুটেজ প্রয়োজন।</p></section>
-</main>
+</main></div>
+{% include "_admin_ui_script.html" %}
 <!-- ASYNC_AD_PROGRESS_UI_V1 -->
 <style>
 #async-progress-overlay{display:none;position:fixed;inset:0;z-index:2147483000;background:rgba(3,8,18,.80);backdrop-filter:blur(7px);align-items:center;justify-content:center;padding:18px}
@@ -408,7 +427,7 @@ select,input[type=number],input[type=file]{background:rgba(8,12,32,.85);color:#e
 #async-progress-fill{height:100%;width:1%;border-radius:99px;background:linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899);transition:width .35s ease}
 #async-progress-meta{display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:14px;color:#eef2ff;font-variant-numeric:tabular-nums;flex-wrap:wrap}
 #async-progress-percent{font-size:28px;font-weight:800;color:#67e8f9}
-#async-result{display:none;margin:24px auto;width:min(940px,calc(100% - 28px));padding:22px;border-radius:20px;border:1px solid rgba(103,232,249,.25);background:rgba(17,23,52,.9);color:#f5f8fc;box-sizing:border-box;overflow-wrap:anywhere;word-break:normal}
+#async-result{display:none;margin:24px auto;width:min(1100px,calc(100% - 28px));position:relative;z-index:1;padding:22px;border-radius:20px;border:1px solid rgba(103,232,249,.25);background:rgba(17,23,52,.9);color:#f5f8fc;box-sizing:border-box;overflow-wrap:anywhere;word-break:normal}
 #async-result *{box-sizing:border-box;max-width:100%}
 #async-result h2,#async-result h3,#async-result p,#async-result li{overflow-wrap:anywhere;word-break:normal;line-height:1.55}
 #async-result .async-product-images{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}

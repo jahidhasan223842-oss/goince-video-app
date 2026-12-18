@@ -1,89 +1,122 @@
 {% extends "admin_base.html" %}
-{% block title %}API Usage{% endblock %}{% block heading %}API Usage &amp; Quotas{% endblock %}
-{% block subtitle %}Per-provider official quota snapshots, last-response rate limits, local safety caps and alerts{% endblock %}
+{% block title %}API ব্যবহার{% endblock %}{% block heading %}API ব্যবহার{% endblock %}
+{% block subtitle %}কোন key কতটা ব্যবহৃত হয়েছে, আর কখন আবার নতুন করে শুরু হবে{% endblock %}
 {% block content %}
+<style>
+.usage-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:12px;margin:12px 0}
+.usage-card{background:var(--inner);border:1px solid var(--line);border-radius:14px;padding:16px}
+.usage-card h3{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.usage-line{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}
+.usage-line:last-child{border-bottom:0}
+.usage-line .muted{font-size:13px}
+.meter{height:8px;border-radius:99px;background:rgba(129,140,248,.25);overflow:hidden;margin:4px 0 8px}
+.meter i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#06b6d4,#8b5cf6)}
+.caps-table input{margin:0;min-width:96px}
+</style>
+
 <div class="grid">
-<div class="stat"><span class="muted">Lifetime API calls</span><h2>{{ usage.calls }}</h2></div>
-<div class="stat"><span class="muted">Successful</span><h2>{{ usage.success }}</h2></div>
-<div class="stat"><span class="muted">Failed</span><h2>{{ usage.failed }}</h2></div>
-<div class="stat"><span class="muted">Characters observed</span><h2>{{ usage.characters }}</h2></div>
-<div class="stat"><span class="muted">Voice characters</span><h2>{{ usage.voice_chars }}</h2></div>
+<div class="stat"><span class="stat-label">মোট অনুরোধ</span><span class="stat-num">{{ usage.calls }}</span></div>
+<div class="stat"><span class="stat-label">সফল</span><span class="stat-num">{{ usage.success }}</span></div>
+<div class="stat"><span class="stat-label">ব্যর্থ</span><span class="stat-num">{{ usage.failed }}</span></div>
+<div class="stat"><span class="stat-label">মোট অক্ষর</span><span class="stat-num">{{ usage.characters }}</span></div>
 </div>
-<div class="card"><h2>Quota alerts{% if quota_alerts %} ({{ quota_alerts|length }}){% endif %}</h2>
+
 {% if quota_alerts %}
-<p>Configured alert threshold: <strong>{{ alert_threshold }}%</strong>. Critical items mean a provider-reported limit or a locally configured app cap has been reached; a generic HTTP 429 may only be a short-window rate limit.</p>
-<div style="overflow-x:auto"><table><thead><tr><th>API</th><th>Alert</th><th>Meaning</th><th>Reset / retry</th></tr></thead><tbody>
+<div class="card"><h2>সতর্কবার্তা ({{ quota_alerts|length }}টি)</h2>
 {% for row in quota_alerts %}
-<tr><td><strong>{{ row.label }}</strong></td>
-<td>{% if row.alert_level == 'critical' %}<strong style="color:#fca5a5">{{ 'Limit শেষ' if row.provider_status == 'quota_exhausted' else ('App cap শেষ' if row.provider_status == 'app_cap_exhausted' else 'Critical') }}</strong>{% else %}<strong style="color:#fbbf24">Warning</strong>{% endif %}</td>
-<td>{{ row.alert_message }}</td>
-<td>{% if row.provider_reset_at %}<span data-countdown="{{ row.provider_reset_at }}">calculating…</span><br><span class="muted">{{ row.provider_reset_source or 'Provider reset/retry' }}</span>{% else %}সময় provider জানায়নি{% endif %}</td></tr>
+<div class="warnbox"><b>{{ row.label }}</b> —
+{% if row.provider_status == 'quota_exhausted' %}এই key-র সীমা শেষ হয়ে গেছে।{% elif row.provider_status == 'app_cap_exhausted' %}আপনার বসানো সীমা শেষ হয়ে গেছে।{% elif row.provider_status == 'rate_limited' %}কিছুক্ষণের জন্য থামানো হয়েছে — একটু পরে আবার চেষ্টা করুন।{% else %}সীমার কাছাকাছি পৌঁছে গেছে।{% endif %}
+{% if row.provider_reset_at %} <span data-reset="{{ row.provider_reset_at }}"></span>{% endif %}</div>
 {% endfor %}
-</tbody></table></div>
-{% else %}<p class="muted">বর্তমানে কোনো configured threshold alert নেই। API-র official limit data না থাকলে warning trigger নাও হতে পারে।</p>{% endif %}
-<form method="post" style="margin-top:14px"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_quota_alerts"><label for="alert_threshold_percent">Warning at usage percentage</label> <input id="alert_threshold_percent" type="number" min="50" max="99" name="alert_threshold_percent" value="{{ alert_threshold }}" required style="max-width:120px"><button type="submit">Save alert threshold</button></form>
 </div>
-<div class="card"><h2>Provider-wise API quota monitor</h2>
-<p class="muted">প্রতিটি provider আলাদা দেখানো হয়েছে। “Provider-reported” মানে provider নিজে API response বা usage endpoint-এ যে তথ্য দিয়েছে। “App local cap” তোমার app-এর নিজস্ব safety cap—এটি provider-এর official quota নয়। Gemini-এর request/day/token limits account, project ও model অনুযায়ী হয়; সাধারণ API request দিয়ে exact remaining quota সবসময় পাওয়া যায় না।</p>
-<p class="muted">Provider links: <a href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener">Gemini</a></p>
-<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="refresh_provider_quotas"><button type="submit">Refresh official provider usage</button></form>
-<p class="muted">Refresh call itself does not generate audio. Gemini rate-limit values are filled from normal responses and 429 events, not from a separate generation request. Reset/remaining data may be unavailable.</p>
-<div style="overflow-x:auto;margin-top:12px"><table><thead><tr><th>API</th><th>Status</th><th>Provider-reported quota / last rate headers</th><th>Provider reset / retry</th><th>Last observation</th></tr></thead><tbody>
-{% for row in quota_rows %}{% set snap = row.snapshot %}
-<tr>
-<td><strong>{{ row.label }}</strong><br><span class="muted">{{ row.id }}</span></td>
-<td>{% if row.provider_status == 'quota_exhausted' %}<strong style="color:#fca5a5">LIMIT শেষ</strong>{% elif row.provider_status == 'rate_limited' %}<strong style="color:#fbbf24">HTTP 429 / rate limit</strong>{% elif row.provider_status == 'app_cap_exhausted' %}<strong style="color:#fca5a5">App cap শেষ</strong>{% elif row.alert_level == 'warning' %}<strong style="color:#fbbf24">Near limit / warning</strong>{% elif row.provider_status == 'ok' %}<strong style="color:#4ade80">Provider data available</strong>{% elif row.provider_status == 'retry_window_expired' %}Reset/retry window passed; waiting for next confirmed check{% elif row.provider_status == 'reachable' %}API reachable; exact quota unknown{% elif row.provider_status == 'not_configured' %}API key/credentials not configured{% elif row.provider_status == 'local' %}Local/no API key{% elif row.provider_status == 'error' %}Quota refresh error{% else %}Exact quota unavailable{% endif %}<br><span class="muted">{{ row.alert_message }}</span></td>
-<td>
-{% if snap.status == 'ok' and (snap.get('character_limit') is not none or snap.get('limit_chars') is not none) %}
-<strong>{{ snap.get('character_count', snap.get('used_chars', '—')) }} / {{ snap.get('character_limit', snap.get('limit_chars', '—')) }} characters</strong>
-{% set used = snap.get('character_count', snap.get('used_chars')) %}{% set lim = snap.get('character_limit', snap.get('limit_chars')) %}
-{% if used is not none and lim and lim|float > 0 %}<br>Remaining: {{ [0, lim|float-used|float]|max|round(0)|int }} characters ({{ (100*(used|float/lim|float))|round(1) }}% used){% endif %}
-{% elif snap.get('metrics') %}
-{% for metric in snap.get('metrics', []) %}<div><strong>{{ metric.label }}:</strong> limit {{ metric.get('limit') if metric.get('limit') is not none else metric.get('raw_limit', '—') }} · remaining {{ metric.get('remaining') if metric.get('remaining') is not none else metric.get('raw_remaining', '—') }}{% if metric.get('used_percent') is not none %} ({{ metric.used_percent }}% used){% endif %}{% if metric.get('reset_at') %} · reset <span data-countdown="{{ metric.reset_at }}">calculating…</span>{% endif %}</div>{% endfor %}
-<span class="muted">Last-response limit headers; not a billing history.</span>
-{% elif snap.status in ('quota_exhausted', 'rate_limited') and row.provider_status == 'retry_window_expired' %}
-<strong>Previous HTTP 429 / quota event</strong><br>Reset/retry window passed; the next real API request will confirm whether the quota is available again.
-{% elif snap.status in ('quota_exhausted', 'rate_limited') %}
-<strong>{{ 'Provider quota/credit limit শেষ' if snap.status == 'quota_exhausted' else 'Provider HTTP 429' }}</strong><br>{{ snap.note or snap.error or 'Provider returned a rate-limit response.' }}
-{% elif snap.status == 'error' %}Error: {{ snap.error or 'Unknown provider error' }}
-{% else %}{{ snap.note or snap.status or 'Refresh has not been run yet.' }}{% if snap.get('url') %}<br><a href="{{ snap.get('url') }}" target="_blank" rel="noopener">Provider quota docs / console</a>{% endif %}{% endif %}
-{% if row.rate_headers %}<details><summary>Raw provider rate-limit headers</summary><pre>{{ row.rate_headers|tojson(indent=2) }}</pre><span class="muted">Observed: {{ row.rate_observed_at }}</span></details>{% endif %}
-</td>
-<td>{% if row.provider_reset_at %}<span data-countdown="{{ row.provider_reset_at }}">calculating…</span><br><span class="muted">{{ row.provider_reset_source or snap.get('reset_kind') or 'Provider reset/retry time' }}</span>{% elif snap.get('reset_at') %}<span data-countdown="{{ snap.reset_at }}">calculating…</span>{% else %}Not provided{% endif %}</td>
-<td>{% if snap.get('fetched_at') %}{{ snap.get('fetched_at_label', snap.get('fetched_at', '—')) }}{% elif row.rate_observed_at %}{{ row.rate_observed_at }}{% else %}—{% endif %}</td>
-</tr>
+{% endif %}
+
+<div class="card"><h2>প্রতিটি key-র ব্যবহার</h2>
+<p class="muted">Gemini ঠিক কতটা বাকি আছে তা সবসময় জানায় না — তাই এখানে এই অ্যাপের নিজের হিসাব দেখানো হচ্ছে: আজ আর এই মাসে কতটা ব্যবহৃত হয়েছে।</p>
+<div class="usage-grid">
+{% for row in quota_rows %}
+<div class="usage-card">
+<h3>{{ row.label }}
+{% if row.snapshot and row.snapshot.status == 'not_configured' %}<span class="badge off">key বসানো হয়নি</span>
+{% elif row.provider_status == 'quota_exhausted' %}<span class="badge bad">সীমা শেষ</span>
+{% elif row.provider_status == 'app_cap_exhausted' %}<span class="badge bad">আপনার সীমা শেষ</span>
+{% elif row.provider_status == 'rate_limited' %}<span class="badge off">কিছুক্ষণ থামানো</span>
+{% elif row.alert_level == 'warning' %}<span class="badge off">সীমার কাছাকাছি</span>
+{% elif row.provider_status == 'not_configured' %}<span class="badge off">key বসানো হয়নি</span>
+{% elif row.provider_status == 'local' %}<span class="badge on">ফ্রি</span>
+{% elif row.provider_status == 'error' %}<span class="badge bad">সমস্যা হয়েছে</span>
+{% elif row.provider_status in ('unknown','manual') %}<span class="badge">তথ্য নেই</span>
+{% else %}<span class="badge on">চলছে</span>{% endif %}
+</h3>
+<div class="usage-line"><span class="muted">আজ ব্যবহৃত</span><span><b>{{ row.daily_chars }}</b> অক্ষর · {{ row.daily_requests }} অনুরোধ</span></div>
+{% if row.daily_char_limit %}<div class="meter"><i style="width:{{ [100, (100 * row.daily_chars / row.daily_char_limit) if row.daily_char_limit else 0]|min }}%"></i></div>
+<div class="usage-line"><span class="muted">আজকের সীমা</span><span>{{ row.daily_char_limit }} অক্ষর</span></div>{% endif %}
+<div class="usage-line"><span class="muted">এই মাসে ব্যবহৃত</span><span><b>{{ row.monthly_chars }}</b> অক্ষর · {{ row.monthly_requests }} অনুরোধ</span></div>
+{% if row.monthly_char_limit %}<div class="usage-line"><span class="muted">মাসের সীমা</span><span>{{ row.monthly_char_limit }} অক্ষর</span></div>{% endif %}
+<div class="usage-line"><span class="muted">আজকের হিসাব রিসেট</span><span data-reset="{{ row.daily_reset_at }}">রাত ১২টায়</span></div>
+{% if row.cooldown_until %}<div class="usage-line"><span class="muted">আবার চেষ্টা করা যাবে</span><span data-reset="{{ row.cooldown_until }}"></span></div>{% endif %}
+</div>
 {% endfor %}
-</tbody></table></div>
 </div>
-<div class="card"><h2>Daily &amp; monthly app safety caps</h2>
-<p class="muted">এগুলো app-এর নিজস্ব cap। 0 দিলে cap থাকবে না। Auto mode-এ cap/cooldown পাওয়া provider skip করে পরের configured provider চেষ্টা করা হয়; manually selected provider-এ fallback হয় না।</p>
+<div class="actions">
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="refresh_provider_quotas"><button type="submit" class="secondary">তথ্য হালনাগাদ করুন</button></form>
+</div>
+</div>
+
+<details class="section"><summary>নিজের সীমা বসান <span class="sdesc">দিনে/মাসে সর্বোচ্চ কতটা ব্যবহার হবে — ০ দিলে সীমা থাকবে না</span></summary>
+<div class="content">
+<p class="muted">এগুলো আপনার নিজের বসানো সীমা। একটার সীমা শেষ হলে স্বয়ংক্রিয় মোডে পরের key চেষ্টা করা হবে।</p>
 <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_quotas">
-<div style="overflow-x:auto"><table><thead><tr><th>Provider / type</th><th>Used today<br>chars / calls</th><th>Daily char cap</th><th>Daily request cap</th><th>Used this month<br>chars / calls</th><th>Monthly char cap</th><th>Monthly request cap</th><th>Reset timers</th></tr></thead><tbody>
+<div class="table-wrap"><table class="caps-table"><thead><tr><th>key</th><th>আজ ব্যবহৃত<br>অক্ষর / অনুরোধ</th><th>দিনের অক্ষর-সীমা</th><th>দিনের অনুরোধ-সীমা</th><th>মাসে ব্যবহৃত<br>অক্ষর / অনুরোধ</th><th>মাসের অক্ষর-সীমা</th><th>মাসের অনুরোধ-সীমা</th></tr></thead><tbody>
 {% for row in quota_rows %}{% set rid = row.id.replace(':','_') %}
-<tr><td><strong>{{ row.label }}</strong><br><span class="muted">{{ row.description }}</span></td>
-<td>{{ row.daily_chars }} / {{ row.daily_requests }}<br><span class="muted">daily failed: {{ row.daily_failed }}</span></td>
-<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_daily_characters" value="{{ row.daily_char_limit }}" aria-label="{{ row.label }} daily character cap"></td>
-<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_daily_requests" value="{{ row.daily_request_limit }}" aria-label="{{ row.label }} daily request cap"></td>
-<td>{{ row.monthly_chars }} / {{ row.monthly_requests }}<br><span class="muted">monthly failed: {{ row.monthly_failed }}</span></td>
-<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_monthly_characters" value="{{ row.monthly_char_limit }}" aria-label="{{ row.label }} monthly character cap"></td>
-<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_monthly_requests" value="{{ row.monthly_request_limit }}" aria-label="{{ row.label }} monthly request cap"></td>
-<td><span class="muted">Daily: <span data-countdown="{{ row.daily_reset_at }}">—</span><br>Monthly: <span data-countdown="{{ row.monthly_reset_at }}">—</span></span>
-{% if row.cooldown_until %}<br><strong>Retry/reset: <span data-countdown="{{ row.cooldown_until }}">—</span></strong><br><span class="muted">{{ row.cooldown_source }}<br>{{ row.cooldown_reason }}</span>{% endif %}
-</td></tr>
+<tr><td><strong>{{ row.label }}</strong></td>
+<td>{{ row.daily_chars }} / {{ row.daily_requests }}</td>
+<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_daily_characters" value="{{ row.daily_char_limit }}" aria-label="{{ row.label }} দিনের অক্ষর-সীমা"></td>
+<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_daily_requests" value="{{ row.daily_request_limit }}" aria-label="{{ row.label }} দিনের অনুরোধ-সীমা"></td>
+<td>{{ row.monthly_chars }} / {{ row.monthly_requests }}</td>
+<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_monthly_characters" value="{{ row.monthly_char_limit }}" aria-label="{{ row.label }} মাসের অক্ষর-সীমা"></td>
+<td><input type="number" min="0" max="1000000000000" name="limit_{{ rid }}_monthly_requests" value="{{ row.monthly_request_limit }}" aria-label="{{ row.label }} মাসের অনুরোধ-সীমা"></td>
+</tr>
 {% endfor %}</tbody></table></div>
-<p class="muted">Daily/monthly timers below refer only to app caps and use the server local timezone. Provider reset times are shown in the provider quota monitor above only when reported or explicitly estimated.</p>
-<button type="submit">Save app daily/monthly caps</button></form></div>
-<div class="card"><h2>Estimated cost</h2>{% if usage.estimated_cost is not none %}<h2>${{ '%.4f'|format(usage.estimated_cost) }} USD</h2>{% else %}<p class="muted">Cost rate এখনও সেট করা হয়নি। Voice Settings-এ per-1K-character estimate rate দাও।</p>{% endif %}
-<p class="muted">This is an estimate from configured prices, not official provider billing. Usage rows count app-observed characters and calls, not exact billable tokens.</p>
-<div class="actions"><a class="btn secondary" href="/admin/voice-settings">Voice cost rate</a></div></div>
-<div class="card"><h2>Provider breakdown</h2>
-{% if usage.rows %}<div style="overflow-x:auto"><table><thead><tr><th>Type / Provider</th><th>Calls</th><th>Success</th><th>Failed</th><th>Characters observed</th><th>Time (s)</th><th>Last activity / error</th></tr></thead><tbody>{% for row in usage.rows %}<tr><td>{{ row.kind }}<br><strong>{{ row.provider }}</strong></td><td>{{ row.calls }}</td><td>{{ row.success }}</td><td>{{ row.failed }}</td><td>{{ row.characters }}</td><td>{{ row.seconds }}</td><td>{{ row.last_time }}<br><span class="muted">{{ row.last_error }}</span></td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">এখনও কোনো API usage record নেই। নতুন voice generate করার পর এখানে data আসবে।</p>{% endif %}</div>
-<div class="card"><h2>Reset lifetime totals</h2><p class="muted">Reset করলে aggregate/lifetime totals মুছে যাবে, কিন্তু daily/monthly quota event history ও guard limits থাকবে। আগের aggregate data আগে local backup করা হবে।</p><form method="post" onsubmit="return confirm('Lifetime API usage totals reset করবে? Quota history রাখা হবে।')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="reset_usage"><button class="danger" type="submit">Reset lifetime counters</button></form></div>
+<div class="actions" style="margin-top:12px"><button type="submit">সীমা সংরক্ষণ করুন</button></div></form>
+<hr>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_quota_alerts">
+<label for="alert_threshold_percent">সীমার কত শতাংশে পৌঁছালে সতর্কবার্তা দেখাবে</label>
+<div class="actions"><input id="alert_threshold_percent" type="number" min="50" max="99" name="alert_threshold_percent" value="{{ alert_threshold }}" required style="max-width:130px;margin:0"><button type="submit" class="secondary">সংরক্ষণ করুন</button></div></form>
+</div></details>
+
+{% if usage.estimated_cost is not none %}
+<div class="card"><h2>আনুমানিক খরচ</h2><p><b>${{ '%.4f'|format(usage.estimated_cost) }} USD</b> <span class="muted">— এটি আপনার বসানো দাম অনুযায়ী হিসাব, আসল বিল নয়।</span></p></div>
+{% endif %}
+
+<details class="section"><summary>বিস্তারিত হিসাব</summary>
+<div class="content">
+{% if usage.rows %}<div class="table-wrap"><table><thead><tr><th>ভয়েস</th><th>অনুরোধ</th><th>সফল</th><th>ব্যর্থ</th><th>অক্ষর</th><th>শেষ ব্যবহার / সমস্যা</th></tr></thead><tbody>{% for row in usage.rows %}<tr><td><strong>{{ row.provider }}</strong></td><td>{{ row.calls }}</td><td>{{ row.success }}</td><td>{{ row.failed }}</td><td>{{ row.characters }}</td><td>{{ row.last_time }}<br><span class="muted">{{ row.last_error }}</span></td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">এখনো কোনো ব্যবহারের হিসাব নেই। ভিডিও বানালে এখানে দেখা যাবে।</p>{% endif %}
+<hr>
+<p class="muted">মোট হিসাব মুছে আবার শূন্য থেকে শুরু করতে চাইলে:</p>
+<form method="post" onsubmit="return confirm('মোট ব্যবহারের হিসাব মুছে ফেলবেন?')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="reset_usage"><button class="danger" type="submit">হিসাব মুছুন</button></form>
+</div></details>
+
 <script>
-function countdownText(seconds){if(seconds<=0)return 'Reset/expiry reached';let d=Math.floor(seconds/86400);seconds%=86400;let h=Math.floor(seconds/3600);seconds%=3600;let m=Math.floor(seconds/60);let s=Math.floor(seconds%60);let parts=[];if(d)parts.push(d+'d');if(h||d)parts.push(h+'h');if(m||h||d)parts.push(m+'m');parts.push(s+'s');return parts.join(' ')}
-function updateCountdowns(){const now=Date.now()/1000;document.querySelectorAll('[data-countdown]').forEach(el=>{const ts=Number(el.dataset.countdown);if(!ts){el.textContent='Not provided';return;}el.textContent=countdownText(Math.max(0,ts-now));});}
-updateCountdowns();setInterval(updateCountdowns,1000);
-// Every five minutes, refresh official usage endpoints where available; reload only if quota/alert state changed.
+/* Reset times in plain words, refreshed once a minute (no per-second timers). */
+function resetText(ts){
+  var diff=Math.round(ts-Date.now()/1000);
+  if(diff<=0)return 'এখনই';
+  var d=new Date(ts*1000);
+  var h=Math.floor(diff/3600), m=Math.round((diff%3600)/60);
+  if(h>=24){var when=d.toLocaleString('bn-BD',{day:'numeric',month:'long'});
+    return 'আর '+Math.round(h/24)+' দিনে ('+when+')';}
+  return h>0?('আর '+h+' ঘণ্টা '+m+' মিনিটে'):('আর '+m+' মিনিটে');
+}
+function updateResets(){
+  document.querySelectorAll('[data-reset]').forEach(function(el){
+    var ts=Number(el.dataset.reset);
+    if(ts)el.textContent=resetText(ts);
+  });
+}
+updateResets();setInterval(updateResets,60000);
+/* Every five minutes, check whether quota/alert state changed. */
 const quotaSignature = {{ quota_signature|tojson }};
 async function pollProviderQuotaStatus(){
   try {
@@ -91,7 +124,7 @@ async function pollProviderQuotaStatus(){
     if(!response.ok) return;
     const data = await response.json();
     if(data.ok && data.signature !== quotaSignature) window.location.reload();
-  } catch(_err) { /* transient network error; keep current dashboard */ }
+  } catch(_err) { /* transient network error; keep current page */ }
 }
 setInterval(pollProviderQuotaStatus, 300000);
 </script>

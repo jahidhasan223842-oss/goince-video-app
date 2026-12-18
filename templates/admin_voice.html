@@ -1,30 +1,60 @@
 {% extends "admin_base.html" %}
-{% block title %}Voice Settings{% endblock %}{% block heading %}Voice Settings{% endblock %}
-{% block subtitle %}Narration provider, model, voice ও fallback order{% endblock %}
+{% block title %}ভয়েস সেটিংস{% endblock %}{% block heading %}ভয়েস সেটিংস{% endblock %}
+{% block subtitle %}কোন ভয়েসে ভিডিওর কথা বলা হবে, তার সেটিংস{% endblock %}
 {% block content %}
-<div class="card"><h2>Default Voice Provider</h2>
+<div class="card"><h2>ডিফল্ট ভয়েস</h2>
 <form method="post" action="/admin/control"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_settings"><input type="hidden" name="return_to" value="/admin/voice-settings">
-<label>Voice Provider</label><select name="default_voice_provider">
-{% for value,label in [('auto','Auto fallback'),('gemini','Gemini TTS (Account 1)'),('gemini2','Gemini TTS (Account 2)'),('gemini3','Gemini TTS (Account 3)'),('gemini4','Gemini TTS (Account 4)'),('gemini5','Gemini TTS (Account 5)'),('gemini6','Gemini TTS (Account 6)'),('gemini7','Gemini TTS (Account 7)'),('gemini8','Gemini TTS (Account 8)'),('edge','Edge TTS')] %}<option value="{{ value }}" {% if settings.get('default_voice_provider','auto') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
-</select><p class="muted">Auto mode fallback order ব্যবহার করে। নির্দিষ্ট provider ব্যর্থ হলে error দেখাবে।</p>
-<h3>Voice models and options</h3>
-{% for item in model_rows %}<div class="formfield"><label for="model_{{ item.name }}">{{ item.label }}</label><input id="model_{{ item.name }}" name="model_{{ item.name }}" value="{{ item.value }}" maxlength="240"></div>{% endfor %}
-<div class="actions"><button type="submit">Save Voice Settings</button><a class="btn secondary" href="/admin/api-test">Test Voice API</a></div>
+<label for="default_voice_provider">ভয়েস বাছুন</label><select id="default_voice_provider" name="default_voice_provider">
+{% for value,label in [('auto','স্বয়ংক্রিয় — একটা ব্যর্থ হলে পরেরটা'),('gemini','Gemini — অ্যাকাউন্ট ১'),('gemini2','Gemini — অ্যাকাউন্ট ২'),('gemini3','Gemini — অ্যাকাউন্ট ৩'),('gemini4','Gemini — অ্যাকাউন্ট ৪'),('gemini5','Gemini — অ্যাকাউন্ট ৫'),('gemini6','Gemini — অ্যাকাউন্ট ৬'),('gemini7','Gemini — অ্যাকাউন্ট ৭'),('gemini8','Gemini — অ্যাকাউন্ট ৮'),('edge','Edge — ফ্রি বাংলা ভয়েস')] %}<option value="{{ value }}" {% if settings.get('default_voice_provider','auto') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+</select><p class="muted">“স্বয়ংক্রিয়” থাকলে নিচের ক্রম অনুযায়ী একটার পর একটা চেষ্টা করা হবে। নির্দিষ্ট একটা বাছলে সেটা ব্যর্থ হলে ভিডিও থেমে যাবে।</p>
+<h3>ভয়েসের বিস্তারিত সেটিংস</h3>
+{% for item in model_rows %}<div class="formfield"><label for="model_{{ item.name }}">{{ item.label }}</label>
+{% if item.name == 'AD_TTS_ORDER' %}
+<div class="chips" id="fallbackChips">{% for part in item.value.split(',') %}{% set p = part.strip() %}{% if p %}<span class="chip">{{ ['১','২','৩','৪','৫','৬','৭','৮','৯','১০'][loop.index0] }}. {% if p == 'edge' %}Edge (ফ্রি){% elif p == 'gemini' %}Gemini ১{% else %}Gemini {{ p[6:] }}{% endif %}</span>{% endif %}{% endfor %}</div>
+<input id="model_{{ item.name }}" name="model_{{ item.name }}" value="{{ item.value }}" maxlength="240">
+<p class="muted">কমা দিয়ে ক্রম লিখুন — যেমন: gemini,gemini2,edge। উপরে সেই ক্রমটাই দেখানো হচ্ছে।</p>
+{% elif item.name == 'GEMINI_TTS_MAX_WAIT' %}
+<input id="model_{{ item.name }}" name="model_{{ item.name }}" type="number" min="1" max="600" value="{{ item.value }}" maxlength="240">
+{% else %}
+<input id="model_{{ item.name }}" name="model_{{ item.name }}" value="{{ item.value }}" maxlength="240">
+{% endif %}</div>{% endfor %}
+<div class="actions"><button type="submit">সংরক্ষণ করুন</button><a class="btn secondary" href="/admin/api-test">ভয়েস টেস্ট করুন</a></div>
 </form></div>
-<div class="card"><h2>Credential setup</h2><p class="muted">Gemini API key যোগ/পরিবর্তন করতে API Management খুলুন।</p><a class="btn secondary" href="/admin">Open API Management</a></div>
+<div class="card"><h2>Gemini key বসানো</h2><p class="muted">Gemini API key যোগ বা বদলাতে API সেটিংস পেজে যান।</p><a class="btn secondary" href="/admin">API সেটিংস খুলুন</a></div>
 
-<div class="card"><h2>Voice Preview Studio</h2>
-<p class="muted">পুরো ভিডিও বানানোর আগে ছোট sample শুনে দেখো। সর্বোচ্চ ৭০০ অক্ষরের text দিন। ছোট live API request/voice quota ব্যবহার হবে।</p>
+<div class="card"><h2>ভয়েস শুনে দেখুন</h2>
+<p class="muted">পুরো ভিডিও বানানোর আগে ছোট লেখা শুনে দেখুন। সর্বোচ্চ ৭০০ অক্ষর। এতে সামান্য ভয়েসের সীমা খরচ হবে।</p>
 <form method="post" action="/admin/voice-preview">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
-<label for="preview_provider">Voice provider</label>
+<label for="preview_provider">কোন ভয়েসে শুনবেন</label>
 <select id="preview_provider" name="preview_provider">
-<option value="gemini">Gemini TTS (Account 1)</option><option value="gemini2">Gemini TTS (Account 2)</option><option value="gemini3">Gemini TTS (Account 3)</option><option value="gemini4">Gemini TTS (Account 4)</option><option value="gemini5">Gemini TTS (Account 5)</option><option value="gemini6">Gemini TTS (Account 6)</option><option value="gemini7">Gemini TTS (Account 7)</option><option value="gemini8">Gemini TTS (Account 8)</option><option value="edge">Edge TTS</option>
+<option value="gemini">Gemini — অ্যাকাউন্ট ১</option><option value="gemini2">Gemini — অ্যাকাউন্ট ২</option><option value="gemini3">Gemini — অ্যাকাউন্ট ৩</option><option value="gemini4">Gemini — অ্যাকাউন্ট ৪</option><option value="gemini5">Gemini — অ্যাকাউন্ট ৫</option><option value="gemini6">Gemini — অ্যাকাউন্ট ৬</option><option value="gemini7">Gemini — অ্যাকাউন্ট ৭</option><option value="gemini8">Gemini — অ্যাকাউন্ট ৮</option><option value="edge">Edge — ফ্রি বাংলা ভয়েস</option>
 </select>
-<label for="preview_text">Preview text</label>
-<textarea id="preview_text" name="preview_text" maxlength="700" required rows="4" style="width:100%;padding:10px;border-radius:8px;background:rgba(8,12,32,.85);color:#edf3ff;border:1px solid rgba(129,140,248,.35)">এটি একটি বাংলা ভয়েস টেস্ট।</textarea>
-<div class="actions"><button type="submit">Generate Voice Preview</button></div>
+<label for="preview_text">শোনার লেখা</label>
+<textarea id="preview_text" name="preview_text" maxlength="700" required rows="4">এটি একটি বাংলা ভয়েস টেস্ট।</textarea>
+<div class="actions"><button type="submit" class="primary">ভয়েস শুনুন</button></div>
 </form>
-{% if preview_url %}<hr><h3>Latest preview</h3><audio controls preload="none" src="{{ preview_url }}" style="width:100%"></audio>{% endif %}
+{% if preview_url %}<hr><h3>সর্বশেষ শোনা ভয়েস</h3><audio controls preload="none" src="{{ preview_url }}" style="width:100%"></audio>{% endif %}
 </div>
+<script>
+(function(){
+  var input=document.getElementById('model_AD_TTS_ORDER');
+  var box=document.getElementById('fallbackChips');
+  if(!input||!box)return;
+  function label(p){
+    if(p==='edge')return 'Edge (ফ্রি)';
+    if(p==='gemini')return 'Gemini ১';
+    if(p.indexOf('gemini')===0)return 'Gemini '+p.slice(6);
+    return p;
+  }
+  input.addEventListener('input',function(){
+    box.innerHTML='';
+    input.value.split(',').map(function(s){return s.trim();}).filter(Boolean)
+      .forEach(function(p,i){
+        var chip=document.createElement('span');chip.className='chip';
+        chip.textContent=['১','২','৩','৪','৫','৬','৭','৮','৯','১০'][i]+'. '+label(p);box.appendChild(chip);
+      });
+  });
+})();
+</script>
 {% endblock %}

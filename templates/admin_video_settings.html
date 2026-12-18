@@ -1,16 +1,33 @@
 {% extends "admin_base.html" %}
-{% block title %}Video Profile{% endblock %}{% block heading %}Video Profile{% endblock %}
-{% block subtitle %}ভিডিওর frame rate ও background music volume নিয়ন্ত্রণ{% endblock %}
+{% block title %}ভিডিও সেটিংস{% endblock %}{% block heading %}ভিডিও সেটিংস{% endblock %}
+{% block subtitle %}ভিডিওর মান আর ব্যাকগ্রাউন্ড মিউজিকের ভলিউম{% endblock %}
 {% block content %}
-<div class="card"><h2>Video Designer</h2>
+<div class="card"><h2>ভিডিওর সেটিংস</h2>
 <form method="post" action="/admin/control">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_settings"><input type="hidden" name="return_to" value="/admin/video-settings">
 {% for item in model_rows %}
+{% if item.name == 'VIDEO_FPS' %}
+<label for="model_{{ item.name }}">{{ item.label }} — প্রতি সেকেন্ডে কত ছবি</label>
+<select id="model_{{ item.name }}" name="model_{{ item.name }}">{% for val in ['24','30'] %}<option value="{{ val }}" {% if item.value == val %}selected{% endif %}>{{ val }} FPS{% if val == '30' %} — বেশি মসৃণ{% else %} — সাধারণ{% endif %}</option>{% endfor %}</select>
+{% elif item.name == 'BGM_VOLUME' %}
+<label for="model_{{ item.name }}">{{ item.label }} — <span id="bgmVolumePct"></span></label>
+<input type="range" id="model_{{ item.name }}" name="model_{{ item.name }}" min="0" max="1" step="0.01" value="{{ item.value }}">
+<p class="muted">ভয়েসের তুলনায় গান কতটা জোরে বাজবে। কম রাখলে কথা স্পষ্ট শোনা যাবে।</p>
+{% else %}
 <label for="model_{{ item.name }}">{{ item.label }}</label>
-{% if item.name == 'VIDEO_FPS' %}<select id="model_{{ item.name }}" name="model_{{ item.name }}">{% for val in ['24','30'] %}<option value="{{ val }}" {% if item.value == val %}selected{% endif %}>{{ val }} FPS</option>{% endfor %}</select>
-{% else %}<input id="model_{{ item.name }}" name="model_{{ item.name }}" value="{{ item.value }}" maxlength="240">{% endif %}
+<input id="model_{{ item.name }}" name="model_{{ item.name }}" value="{{ item.value }}" maxlength="240">
+{% endif %}
 {% endfor %}
-<div class="actions"><button type="submit">Save Video Settings</button></div>
+<div class="actions"><button type="submit" class="primary">সংরক্ষণ করুন</button></div>
 </form></div>
-<div class="card"><h2>Output storage</h2><p class="muted">Rendered MP4 files are saved in the project output directory.</p><a class="btn secondary" href="/admin/library">Open Video Library</a></div>
+<div class="card"><h2>তৈরি ভিডিওগুলো</h2><p class="muted">বানানো সব ভিডিও লাইব্রেরিতে পাবেন — সেখান থেকে ডাউনলোড বা পোস্ট করা যাবে।</p><a class="btn secondary" href="/admin/library">লাইব্রেরি খুলুন</a></div>
+<script>
+(function(){
+  var slider=document.getElementById('model_BGM_VOLUME');
+  var pct=document.getElementById('bgmVolumePct');
+  if(!slider||!pct)return;
+  function show(){pct.textContent=Math.round(parseFloat(slider.value||0)*100)+'%';}
+  slider.addEventListener('input',show);show();
+})();
+</script>
 {% endblock %}

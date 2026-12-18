@@ -1,0 +1,38 @@
+<script>
+/* ADMIN_UI_FIX_V1: mobile drawer + styled upload boxes (click/drag-drop,
+   chosen file name). The real file inputs keep their ids/names and still
+   fire "change", so every existing upload hook works unchanged. */
+(function(){
+  var toggle=document.getElementById('navToggle');
+  var scrim=document.getElementById('navScrim');
+  if(toggle)toggle.addEventListener('click',function(){document.body.classList.toggle('nav-open');});
+  if(scrim)scrim.addEventListener('click',function(){document.body.classList.remove('nav-open');});
+  document.querySelectorAll('.sidebar nav a').forEach(function(a){
+    a.addEventListener('click',function(){document.body.classList.remove('nav-open');});
+  });
+  document.querySelectorAll('[data-upload]').forEach(function(box){
+    var input=box.querySelector('input[type="file"]');
+    var nameEl=box.querySelector('[data-upload-name]');
+    if(!input)return;
+    function show(){
+      var f=input.files&&input.files[0];
+      box.classList.toggle('has-file',!!f);
+      if(nameEl)nameEl.textContent=f?('বাছা হয়েছে: '+f.name):'কোনো ফাইল বাছা হয়নি';
+    }
+    input.addEventListener('change',show);show();
+    ['dragenter','dragover'].forEach(function(ev){
+      box.addEventListener(ev,function(e){e.preventDefault();box.classList.add('drag');});
+    });
+    ['dragleave','drop'].forEach(function(ev){
+      box.addEventListener(ev,function(e){e.preventDefault();box.classList.remove('drag');});
+    });
+    box.addEventListener('drop',function(e){
+      var files=e.dataTransfer&&e.dataTransfer.files;
+      if(files&&files.length){
+        try{input.files=files;}catch(_err){}
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+    });
+  });
+})();
+</script>

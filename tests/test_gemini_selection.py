@@ -225,10 +225,10 @@ class GeminiSelectionTests(unittest.TestCase):
         # The key must NOT come back into the running process from .env...
         self.assertFalse((os.environ.get("GEMINI_TTS_API_KEY_3") or "").strip(),
                          "removed key resurrected from .env into the running process")
-        # ...and the panel must show the slot as Not set afterwards.
+        # ...and the panel must show the slot as not set (বসানো হয়নি) afterwards.
         page2 = self.client.get("/admin")
         text2 = page2.get_data(as_text=True)
-        self.assertIn("Not set", text2)
+        self.assertIn("বসানো হয়নি", text2)
         # ...and the admin must be warned that .env still holds the key.
         self.assertIn(".env", text, "remove message should warn the key also lives in .env")
 
@@ -285,8 +285,11 @@ class GeminiSelectionTests(unittest.TestCase):
         self.assertNotIn("Edge TTS আগে চেষ্টা করবে", source)
 
     def test_api_panel_warns_about_dotenv_keys(self):
+        # ADMIN_UI_FIX_V1: developer text removed — the panel warns in
+        # plain Bangla instead of naming the .env file.
         source = (ROOT / "templates" / "admin_panel.html").read_text(encoding="utf-8")
-        self.assertIn(".env", source)
+        self.assertNotIn(".env", source)
+        self.assertIn("আর ব্যবহার হবে না", source)
 
     # -- 9. plain-form result shows the voice that actually spoke --------
     def test_plain_form_result_records_actual_voice(self):

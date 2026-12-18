@@ -1,7 +1,7 @@
 {% extends "admin_base.html" %}
 {% block title %}ভিডিও পোস্ট করুন{% endblock %}
 {% block heading %}ভিডিও পোস্ট করুন{% endblock %}
-{% block subtitle %}তৈরি ভিডিও বাছুন, প্রতিটি প্ল্যাটফর্মের Title/Description/Thumbnail/Tags ঠিক করুন, প্রিভিউ দেখে পোস্ট করুন{% endblock %}
+{% block subtitle %}তৈরি ভিডিও বাছুন, প্রতিটি প্ল্যাটফর্মের লেখা ঠিক করুন, প্রিভিউ দেখে পোস্ট করুন{% endblock %}
 {% block content %}
 {# SOCIAL_DESIGN_V1: two-column composer — edit left, sticky phone-frame
    preview right; every field, id, limit, counter and script behaviour
@@ -9,21 +9,28 @@
 <style>
 .sp-layout{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:20px;align-items:start}
 .sp-side{position:sticky;top:16px}
-.sp-step{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--blue);color:var(--bg);font-size:13px;font-weight:800;margin-right:7px;vertical-align:middle}
+.sp-step{display:inline-grid;place-items:center;width:29px;height:29px;border-radius:50%;background:linear-gradient(135deg,#06b6d4,#8b5cf6);color:#fff;font-size:15px;font-weight:800;margin-right:8px;vertical-align:middle;box-shadow:0 4px 14px rgba(139,92,246,.45)}
 .sp-dot{width:11px;height:11px;border-radius:50%;background:var(--brand,var(--blue));display:inline-block;flex-shrink:0;vertical-align:middle}
 .sp-dest{margin:4px 0 6px}
 .sp-dest-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:0 0 8px;background:var(--inner);cursor:pointer;font-weight:400}
 .sp-dest-row:has(input:checked){border-color:var(--blue)}
 .sp-dest-row input{width:auto;margin:0;flex-shrink:0}
-.pv-tabs{display:flex;gap:2px;flex-wrap:wrap;margin:6px 0 12px;border-bottom:1px solid var(--line)}
-.pv-tabs button{background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;padding:8px 10px;color:var(--muted)}
+.pv-tabs{display:flex;gap:2px;flex-wrap:nowrap;overflow-x:auto;margin:6px 0 12px;border-bottom:1px solid var(--line);scrollbar-width:none}
+.pv-tabs::-webkit-scrollbar{display:none}
+.pv-tabs button{background:transparent;border:0;border-bottom:3px solid transparent;border-radius:8px 8px 0 0;padding:8px 12px;color:var(--muted);white-space:nowrap;min-height:40px;font-size:13.5px;font-weight:700}
+.pv-tabs button .tab-dot{width:9px;height:9px;border-radius:50%;background:var(--brand,var(--blue));display:inline-block}
 .pv-tabs button.active{background:var(--inner);color:var(--text);border-bottom-color:var(--brand,var(--blue));font-weight:700}
 .sp-phone{max-width:340px;margin:0 auto;background:var(--inner);border:1px solid var(--line);border-radius:34px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.35)}
 .sp-phone-notch{height:26px;display:flex;align-items:center;justify-content:center}
 .sp-phone-notch::before{content:"";width:74px;height:7px;border-radius:4px;background:var(--line)}
 .pv-chrome{display:flex;align-items:center;gap:8px;padding:10px 14px;font-weight:700;border-bottom:1px solid var(--line)}
 .pv-card{max-width:340px;margin:0 auto;background:var(--inner);border:0;border-radius:0;overflow:hidden}
-.pv-media{position:relative;aspect-ratio:9/16;background:#000;overflow:hidden}
+.pv-media{position:relative;aspect-ratio:9/16;overflow:hidden;
+background:radial-gradient(300px 300px at 80% 0%,rgba(236,72,153,.35),transparent 60%),radial-gradient(320px 320px at 10% 100%,rgba(6,182,212,.35),transparent 60%),linear-gradient(160deg,#1b2350,#0a0f2c)}
+.pv-placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#c6cfef;text-align:center;padding:24px}
+.pv-placeholder .pv-play{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:rgba(139,92,246,.30);border:1px solid rgba(196,181,253,.55);color:#fff}
+.pv-placeholder .pv-play svg{width:26px;height:26px;margin-left:3px}
+.pv-media img.pv-thumb:not([src]),.pv-media video:not([src]){display:none}
 .pv-media img.pv-thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000}
 .pv-media video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000;cursor:pointer}
 .pv-body{padding:12px}
@@ -40,8 +47,7 @@
    (#a78bfa) is an approximation of the goince admin's gold-button
    accent: the exact hex could not be read from the website repo. */
 .sp-composer{box-shadow:0 8px 24px rgba(0,0,0,.35)}
-.sp-step{background:#a78bfa;color:rgba(9,13,34,.8)}
-.sp-post-btn{background:#a78bfa;border-color:#8b5cf6;color:rgba(9,13,34,.8);font-weight:700}
+/* ADMIN_UI_FIX_V1: step numbers + primary post button come from the shared shell. */
 .sp-vidprev{margin:10px 0 4px}
 .sp-vidprev video{width:100%;max-width:360px;max-height:420px;background:#000;border-radius:10px;border:1px solid var(--line);display:block}
 .sp-vidprev img{width:100%;max-width:360px;max-height:420px;object-fit:cover;background:#000;border-radius:10px;border:1px solid var(--line)}
@@ -78,10 +84,10 @@
 <table><thead><tr><th>প্ল্যাটফর্ম</th><th>অ্যাকাউন্ট</th><th>ফলাফল</th></tr></thead><tbody>
 {% for r in results %}
 <tr><td>{{ r.platform }}</td><td>{{ r.label }}</td>
-<td>{% if r.ok %}✅ পোস্ট হয়েছে{% if r.url %} — <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্টটি দেখুন</a>{% else %} (লিংক দেয়নি provider){% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}{% else %}❌ হয়নি — {{ r.error }}{% endif %}</td></tr>
+<td>{% if r.ok %}পোস্ট হয়েছে{% if r.url %} — <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্টটি দেখুন</a>{% else %} (লিংক দেয়নি provider){% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}{% else %}হয়নি — {{ r.error }}{% endif %}</td></tr>
 {% endfor %}
 </tbody></table>
-<p class="muted">ব্যর্থ হলে উপরের আসল error-টি দেখে ঠিক করুন (যেমন token-এর মেয়াদ শেষ হলে <a href="/admin/social">সোশ্যাল মিডিয়া</a> পেজ থেকে আবার Connect করুন)।</p>
+<p class="muted">ব্যর্থ হলে উপরের সমস্যার বার্তাটি দেখে ঠিক করুন (যেমন token-এর মেয়াদ শেষ হলে <a href="/admin/social">সোশ্যাল মিডিয়া</a> পেজ থেকে আবার যুক্ত করুন)।</p>
 </div>
 {% endif %}
 <div class="card sp-composer">
@@ -111,11 +117,11 @@
 {% if video_info.duration_known and video_info.duration %} · {{ "%.0f"|format(video_info.duration) }} সেকেন্ড{% endif %}</p>
 {% endif %}
 {% for w in warnings %}<p style="color:#efbf8c">⚠️ {{ w }}</p>{% endfor %}
-<label><span class="sp-step">২</span> Caption (আপনার নিজের লেখা — এখানে কোনো ছাড়/অফার লেখা নেই, থাকলেও আপনি নিজে লিখুন)</label>
-<textarea name="caption" id="sharedCaption" rows="5" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit" placeholder="Caption লিখুন…">{{ caption }}</textarea>
-<p class="muted">এই Caption-ই প্রতিটি প্ল্যাটফর্মের ঘরে বসে যাবে — চাইলে নিচে প্রতিটা প্ল্যাটফর্মের জন্য আলাদা করে বদলাতে পারবেন। Instagram caption সর্বোচ্চ ২২০০ অক্ষর, Telegram ১০২৪ অক্ষর।</p>
+<label><span class="sp-step">২</span> ক্যাপশন (আপনার নিজের লেখা — এখানে কোনো ছাড়/অফার লেখা নেই, থাকলেও আপনি নিজে লিখুন)</label>
+<textarea name="caption" id="sharedCaption" rows="5" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit" placeholder="ক্যাপশন লিখুন…">{{ caption }}</textarea>
+<p class="muted">এই ক্যাপশনই প্রতিটি প্ল্যাটফর্মের ঘরে বসে যাবে — চাইলে নিচে প্রতিটা প্ল্যাটফর্মের জন্য আলাদা করে বদলাতে পারবেন। Instagram ক্যাপশন সর্বোচ্চ ২২০০ অক্ষর, Telegram ১০২৪ অক্ষর।</p>
 
-<h2><span class="sp-step">৩</span> Thumbnail</h2>
+<h2><span class="sp-step">৩</span> থাম্বনেইল</h2>
 <p class="muted">YouTube-এর থাম্বনেইল, TikTok-এর কভার আর Facebook-এর থাম্বনেইল কোন ফ্রেম দিয়ে বসবে — একটা বাছুন। Instagram-এ ভিডিওর প্রথম ফ্রেমটিই কভার হবে।</p>
 {# SOCIAL_FIXES_V1: three thumbnail sources — (a) the video's product
    photo, (b) the video's first frame, (c) an uploaded JPG/PNG.
@@ -145,7 +151,13 @@
 <input type="hidden" name="cover_ms" id="coverMs" value="{{ cover_ms }}">
 <p class="muted">স্লাইডার টেনে বা উপরের ছবিতে ক্লিক করে ফ্রেম বাছুন — ভিডিওর ওই মুহূর্তের ছবিটিই যাবে। এই ফ্রেম <b>YouTube</b> থাম্বনেইল, <b>TikTok</b> কভার আর <b>Facebook</b> থাম্বনেইল হিসেবে যাবে। Instagram-এ কভার ভিডিওর প্রথম ফ্রেমই থাকবে — ওখানে আলাদা কভার দেওয়া যায় না।</p>
 </div>
-<label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="upload" {% if thumb_source == "upload" %}checked{% endif %}> নিজের ছবি আপলোড <input type="file" name="thumb_file" id="thumbFile" accept=".jpg,.jpeg,.png" style="margin:0;width:auto;flex:1"></label>
+<label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="upload" {% if thumb_source == "upload" %}checked{% endif %}> নিজের ছবি আপলোড</label>
+<label class="upload-box" data-upload style="margin-left:0">
+<input type="file" name="thumb_file" id="thumbFile" accept=".jpg,.jpeg,.png">
+<span class="upload-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg></span>
+<span class="upload-main"><span class="upload-title">থাম্বনেইলের ছবি বাছুন বা এখানে টেনে ছাড়ুন</span>
+<span class="upload-name" data-upload-name>কোনো ফাইল বাছা হয়নি</span></span>
+</label>
 </div>
 <p class="muted">JPG/PNG, সর্বোচ্চ ২ MB। এই ছবি <b>YouTube</b> আর <b>Facebook</b>-এ থাম্বনেইল হিসেবে বসবে (YouTube-এ verified channel লাগে; না বসলে আসল error দেখাবে)। কিছু না দিলে ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।</p>
 <button type="button" class="secondary" id="thumbReset">প্রথম ফ্রেম ব্যবহার করুন</button>
@@ -153,11 +165,11 @@
 <h2><span class="sp-step">৪</span> কোথায় পোস্ট করবেন</h2>
 {% for p in platforms %}
 {% set brand = {'facebook': '#1877F2', 'instagram': '#E1306C', 'tiktok': '#FE2C55', 'youtube': '#FF0000', 'telegram': '#229ED9'}[p.key] %}
-<h3 style="margin-top:14px"><span class="sp-dot" style="--brand:{{ brand }}"></span> {{ p.label }}</h3>
+<h3 style="margin-top:16px;display:flex;align-items:center;gap:9px"><span class="plat-badge" style="--brand:{{ brand }};width:30px;height:30px;border-radius:9px;font-size:14px">{{ {'facebook':'f','instagram':'◎','tiktok':'♪','youtube':'▶','telegram':'✈'}[p.key] }}</span> {{ p.label }}</h3>
 {% if p.accounts %}
 <div class="sp-dest">
 {% for a in p.accounts %}
-<label class="sp-dest-row" style="--brand:{{ brand }}"><span class="sp-avatar-wrap"><span class="sp-avatar-fallback">{{ a.label[:1] }}</span>{% if a.picture_url %}<img src="{{ a.picture_url }}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'">{% endif %}</span><input type="checkbox" name="accounts" value="{{ a.id }}" data-platform="{{ p.key }}" data-label="{{ a.label }}" data-picture="{{ a.picture_url }}" style="width:auto"> {{ a.label }}{% if a.expired %} — <span style="color:#efbf8c">মেয়াদ শেষ, আগে Reconnect করুন</span>{% endif %}</label>
+<label class="sp-dest-row" style="--brand:{{ brand }}"><span class="sp-avatar-wrap"><span class="sp-avatar-fallback">{{ a.label[:1] }}</span>{% if a.picture_url %}<img src="{{ a.picture_url }}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'">{% endif %}</span><input type="checkbox" name="accounts" value="{{ a.id }}" data-platform="{{ p.key }}" data-label="{{ a.label }}" data-picture="{{ a.picture_url }}" style="width:auto"> {{ a.label }}{% if a.expired %} — <span style="color:#efbf8c">মেয়াদ শেষ, আগে আবার যুক্ত করুন</span>{% endif %}</label>
 {% endfor %}
 </div>
 {% else %}
@@ -166,10 +178,10 @@
 {% endfor %}
 
 <h2><span class="sp-step">৫</span> প্রতিটি প্ল্যাটফর্মের লেখা</h2>
-<p class="muted">প্রতিটা প্ল্যাটফর্মের নিয়ম আলাদা — তাই Title/Description/Tags আলাদা করে দেওয়া যায়। যা API দিয়ে দেওয়া যায় না, সেটা এখানে নেই।</p>
+<p class="muted">প্রতিটা প্ল্যাটফর্মের নিয়ম আলাদা — তাই শিরোনাম, বিবরণ আর ট্যাগ আলাদা করে দেওয়া যায়।</p>
 
 <details class="section" data-platform="youtube">
-<summary><span class="num">▶</span> YouTube — Title, Description, Tags, Thumbnail</summary>
+<summary><span class="plat-badge" style="--brand:#FF0000;width:31px;height:31px;border-radius:9px;font-size:14px">▶</span> YouTube — শিরোনাম, বিবরণ, ট্যাগ</summary>
 <div class="content">
 <label>YouTube Title <span class="counter" data-counter-for="yt_title"></span></label>
 <input type="text" name="yt_title" id="yt_title" value="{{ fields.yt_title }}" maxlength="100" data-limit="100">
@@ -178,97 +190,97 @@
 <label>YouTube Tags (কমা দিয়ে আলাদা করুন) <span class="counter" data-counter-for="yt_tags"></span></label>
 <input type="text" name="yt_tags" id="yt_tags" value="{{ fields.yt_tags }}" maxlength="500" data-limit="500" placeholder="যেমন: bag sealer, kitchen, goince">
 <p class="muted">Tags মোট ৫০০ অক্ষর, প্রতিটি Tag সর্বোচ্চ ৩০ অক্ষর। Title/Description-এ &lt; বা &gt; দেওয়া যাবে না। Thumbnail উপরের ছবিটি দিয়েই বসবে (verified channel লাগে; না বসলে আসল error দেখাবে)।</p>
-<button type="button" class="secondary" data-resync="youtube">Caption থেকে আবার নিন</button>
+<button type="button" class="secondary" data-resync="youtube">ক্যাপশন থেকে আবার নিন</button>
 </div></details>
 
 <details class="section" data-platform="instagram">
-<summary><span class="num">▶</span> Instagram — Caption</summary>
+<summary><span class="plat-badge" style="--brand:#E1306C;width:31px;height:31px;border-radius:9px;font-size:14px">◎</span> Instagram — ক্যাপশন</summary>
 <div class="content">
 <label>Instagram Caption (hashtag সহ) <span class="counter" data-counter-for="ig_caption"></span></label>
 <textarea name="ig_caption" id="ig_caption" rows="4" maxlength="2200" data-limit="2200" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit">{{ fields.ig_caption }}</textarea>
 <p class="muted">সর্বোচ্চ ২২০০ অক্ষর। কাস্টম থাম্বনেইল API দিয়ে বসানো যায় না — ভিডিওর প্রথম ফ্রেমটিই কভার হবে।</p>
-<button type="button" class="secondary" data-resync="instagram">Caption থেকে আবার নিন</button>
+<button type="button" class="secondary" data-resync="instagram">ক্যাপশন থেকে আবার নিন</button>
 </div></details>
 
 <details class="section" data-platform="tiktok">
-<summary><span class="num">▶</span> TikTok — Title</summary>
+<summary><span class="plat-badge" style="--brand:#FE2C55;width:31px;height:31px;border-radius:9px;font-size:14px">♪</span> TikTok — শিরোনাম</summary>
 <div class="content">
 <label>TikTok Title (hashtag সহ) <span class="counter" data-counter-for="tt_title"></span></label>
 <textarea name="tt_title" id="tt_title" rows="4" maxlength="2200" data-limit="2200" data-utf16="1" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit">{{ fields.tt_title }}</textarea>
 <p class="muted">সর্বোচ্চ ২২০০ অক্ষর। #hashtag লিখলেই ট্যাগ হবে। কভার ভিডিওর ফ্রেম থেকেই হবে — আলাদা ছবি দেওয়া যায় না; উপরে "ভিডিও থেকে ফ্রেম বাছুন" বাছলে সেই ফ্রেমটিই TikTok কভার হবে।</p>
-<button type="button" class="secondary" data-resync="tiktok">Caption থেকে আবার নিন</button>
+<button type="button" class="secondary" data-resync="tiktok">ক্যাপশন থেকে আবার নিন</button>
 </div></details>
 
 <details class="section" data-platform="facebook">
-<summary><span class="num">▶</span> Facebook — Description</summary>
+<summary><span class="plat-badge" style="--brand:#1877F2;width:31px;height:31px;border-radius:9px;font-size:14px">f</span> Facebook — বিবরণ</summary>
 <div class="content">
 <label>Facebook Description <span class="counter" data-counter-for="fb_description"></span></label>
 <textarea name="fb_description" id="fb_description" rows="4" maxlength="5000" data-limit="5000" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit">{{ fields.fb_description }}</textarea>
 <p class="muted">Facebook ভিডিওতে আলাদা Title/Tags দেওয়া যায় না — Description-এর প্রথম লাইনটিই Title হিসেবে যাবে।</p>
-<button type="button" class="secondary" data-resync="facebook">Caption থেকে আবার নিন</button>
+<button type="button" class="secondary" data-resync="facebook">ক্যাপশন থেকে আবার নিন</button>
 </div></details>
 
 <details class="section" data-platform="telegram">
-<summary><span class="num">▶</span> Telegram — Caption</summary>
+<summary><span class="plat-badge" style="--brand:#229ED9;width:31px;height:31px;border-radius:9px;font-size:14px">✈</span> Telegram — ক্যাপশন</summary>
 <div class="content">
 <label>Telegram Caption <span class="counter" data-counter-for="tg_caption"></span></label>
 <textarea name="tg_caption" id="tg_caption" rows="4" maxlength="1024" data-limit="1024" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit">{{ fields.tg_caption }}</textarea>
 <p class="muted">সর্বোচ্চ ১০২৪ অক্ষর।</p>
-<button type="button" class="secondary" data-resync="telegram">Caption থেকে আবার নিন</button>
+<button type="button" class="secondary" data-resync="telegram">ক্যাপশন থেকে আবার নিন</button>
 </div></details>
 
 <h2><span class="sp-step">৬</span> কখন পোস্ট করবেন</h2>
 {# SOCIAL_SCHEDULE_V1: "এখনই" (আগের মতো) বা "সময় ঠিক করে রাখুন" —
    সময়সূচি শুধু এই অ্যাপের নিজের; প্ল্যাটফর্মের নিজের Schedule নয়। #}
 <label class="sp-thumbsrc-row"><input type="radio" name="post_mode" value="now" id="postModeNow" {% if post_mode != "schedule" %}checked{% endif %}> এখনই পোস্ট করুন</label>
-<label class="sp-thumbsrc-row"><input type="radio" name="post_mode" value="schedule" id="postModeSchedule" {% if post_mode == "schedule" %}checked{% endif %}> সময় ঠিক করে রাখুন (Schedule)</label>
+<label class="sp-thumbsrc-row"><input type="radio" name="post_mode" value="schedule" id="postModeSchedule" {% if post_mode == "schedule" %}checked{% endif %}> সময় ঠিক করে রাখুন (শিডিউল)</label>
 <div id="scheduleBox" {% if post_mode != "schedule" %}hidden{% endif %} style="margin:8px 0">
 <label>তারিখ ও সময় (ঢাকা সময়)</label>
 <input type="datetime-local" name="schedule_at" id="scheduleAt" value="{{ schedule_at_raw }}">
 <p class="muted">⚠️ এটা শুধু এই অ্যাপের নিজের সময়সূচি — Facebook/YouTube-এর নিজের Schedule নয়। সময় হলে অ্যাপটি নিজে পোস্ট করবে। <b>ওই সময় অ্যাপটি চালু থাকতে হবে</b> — পিসি বন্ধ বা অ্যাপ বন্ধ থাকলে চালু করার পরেই পোস্ট যাবে ("দেরিতে পাঠানো" হিসেবে চিহ্নিত থাকবে)।</p>
 </div>
-<p class="muted">সূচিকৃত পোস্ট দেখুন, সময় বদলান বা বাতিল করুন: <a href="/admin/social/scheduled">🕒 সূচিকৃত পোস্ট</a>{% if scheduled_count %} ({{ scheduled_count }}টি অপেক্ষায়){% endif %}</p>
+<p class="muted">শিডিউল করা পোস্ট দেখুন, সময় বদলান বা বাতিল করুন: <a href="/admin/social/scheduled">শিডিউল করা পোস্ট</a>{% if scheduled_count %} ({{ scheduled_count }}টি অপেক্ষায়){% endif %}</p>
 
-<div class="actions"><button type="submit" class="sp-post-btn" id="postSubmitBtn">{% if post_mode == "schedule" %}🕒 সময়সূচি করুন{% else %}📣 পোস্ট করুন{% endif %}</button>
+<div class="actions"><button type="submit" class="primary" id="postSubmitBtn">{% if post_mode == "schedule" %}শিডিউল করুন{% else %}পোস্ট করুন{% endif %}</button>
 <a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a></div>
 </div>
 <aside class="sp-side">
 <h2>প্রিভিউ — পোস্টের পর কেমন দেখাবে</h2>
 <p class="muted">এটা শুধু ধারণা দেওয়ার প্রিভিউ — আসল প্ল্যাটফর্মে দেখতে কিছুটা আলাদা হতে পারে। অ্যাকাউন্ট যুক্ত না থাকলেও প্রিভিউ দেখা যায়। প্রিভিউতে আসল ভিডিওটিই চলবে — ভিডিওতে ক্লিক করলে চালু/বন্ধ হবে।</p>
 <div class="pv-tabs" role="tablist">
-<button type="button" data-pv="youtube" class="active" style="--brand:#FF0000">YouTube</button>
-<button type="button" data-pv="instagram" style="--brand:#E1306C">Instagram</button>
-<button type="button" data-pv="tiktok" style="--brand:#FE2C55">TikTok</button>
-<button type="button" data-pv="facebook" style="--brand:#1877F2">Facebook</button>
-<button type="button" data-pv="telegram" style="--brand:#229ED9">Telegram</button>
+<button type="button" data-pv="youtube" class="active" style="--brand:#FF0000"><span class="tab-dot"></span>YT</button>
+<button type="button" data-pv="instagram" style="--brand:#E1306C"><span class="tab-dot"></span>IG</button>
+<button type="button" data-pv="tiktok" style="--brand:#FE2C55"><span class="tab-dot"></span>TT</button>
+<button type="button" data-pv="facebook" style="--brand:#1877F2"><span class="tab-dot"></span>FB</button>
+<button type="button" data-pv="telegram" style="--brand:#229ED9"><span class="tab-dot"></span>TG</button>
 </div>
 <div class="sp-phone">
 <div class="sp-phone-notch" aria-hidden="true"></div>
 <div data-pv-pane="youtube"><div class="pv-card">
 <div class="pv-chrome"><span class="sp-dot" style="--brand:#FF0000"></span> YouTube</div>
-<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""><video id="pvVideo" muted loop playsinline autoplay preload="metadata" {% if selected_video %}src="/output/{{ selected_video }}"{% endif %}{% if thumb_url %} poster="{{ thumb_url }}"{% endif %}></video></div>
+<div class="pv-media"><div class="pv-placeholder"><span class="pv-play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg></span><span>ভিডিও বাছলে এখানে<br>প্রিভিউ দেখাবে</span></div><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""><video id="pvVideo" muted loop playsinline autoplay preload="metadata" {% if selected_video %}src="/output/{{ selected_video }}"{% endif %}{% if thumb_url %} poster="{{ thumb_url }}"{% endif %}></video></div>
 <div class="pv-body"><p class="pv-title" id="pv-yt-title"></p><p class="pv-meta" id="pv-yt-channel">আপনার চ্যানেল</p><div id="pv-yt-tags"></div></div>
 </div></div>
 <div data-pv-pane="instagram" hidden><div class="pv-card">
 <div class="pv-chrome"><span class="sp-dot" style="--brand:#E1306C"></span> Instagram</div>
-<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
+<div class="pv-media"><div class="pv-placeholder"><span class="pv-play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg></span><span>ভিডিও বাছলে এখানে<br>প্রিভিউ দেখাবে</span></div><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
 <div class="pv-body"><p class="pv-meta" id="pv-ig-user">আপনার Instagram</p><p class="pv-text" id="pv-ig-caption"></p></div>
 </div></div>
 <div data-pv-pane="tiktok" hidden><div class="pv-card">
 <div class="pv-chrome"><span class="sp-dot" style="--brand:#FE2C55"></span> TikTok</div>
-<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
+<div class="pv-media"><div class="pv-placeholder"><span class="pv-play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg></span><span>ভিডিও বাছলে এখানে<br>প্রিভিউ দেখাবে</span></div><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
 <div class="pv-body"><p class="pv-text" id="pv-tt-title"></p><p class="pv-meta" id="pv-tt-user">আপনার TikTok</p></div>
 </div></div>
 <div data-pv-pane="facebook" hidden><div class="pv-card">
 {# SOCIAL_FIXES_V1: the Page's real logo in the preview header (or its
    initial letter when no picture is stored) — never a blank box. #}
 <div class="pv-chrome"><span class="pv-avatar" style="--brand:#1877F2"><span class="sp-avatar-fallback" id="pv-fb-avatar-letter">F</span><img id="pv-fb-avatar-img" alt="" hidden></span> Facebook</div>
-<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
+<div class="pv-media"><div class="pv-placeholder"><span class="pv-play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg></span><span>ভিডিও বাছলে এখানে<br>প্রিভিউ দেখাবে</span></div><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
 <div class="pv-body"><p class="pv-meta" id="pv-fb-page">আপনার Page</p><p class="pv-text" id="pv-fb-desc"></p></div>
 </div></div>
 <div data-pv-pane="telegram" hidden><div class="pv-card">
 <div class="pv-chrome"><span class="sp-dot" style="--brand:#229ED9"></span> Telegram</div>
-<div class="pv-media"><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
+<div class="pv-media"><div class="pv-placeholder"><span class="pv-play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg></span><span>ভিডিও বাছলে এখানে<br>প্রিভিউ দেখাবে</span></div><img class="pv-thumb" {% if thumb_url %}src="{{ thumb_url }}"{% endif %} alt=""></div>
 <div class="pv-body"><p class="pv-text" id="pv-tg-caption"></p></div>
 </div></div>
 </div>
@@ -675,7 +687,7 @@
   function applyPostMode(){
     var sched=postModeSchedule&&postModeSchedule.checked;
     if(scheduleBox){scheduleBox.hidden=!sched;}
-    if(postSubmitBtn){postSubmitBtn.textContent=sched?"🕒 সময়সূচি করুন":"📣 পোস্ট করুন";}
+    if(postSubmitBtn){postSubmitBtn.textContent=sched?"শিডিউল করুন":"পোস্ট করুন";}
     if(scheduleAt&&sched&&!scheduleAt.value){
       scheduleAt.value=localInputValue(new Date(Date.now()+10*60000));
     }

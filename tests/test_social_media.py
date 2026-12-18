@@ -535,9 +535,9 @@ class SocialMediaTests(unittest.TestCase):
         self.assertIn("Telegram @goince", html)
         self.assertNotIn("PAGE-TOKEN-DUMMY-1111", html)
         self.assertNotIn("123456:ABCDEF-DUMMY-TOKEN-1234567890", html)
-        # Masked token is shown on the connect page, not the post page.
+        # ADMIN_UI_FIX_V1: no technical token line on the connect page.
         connect = self.client.get("/admin/social")
-        self.assertIn("••••••1111", connect.get_data(as_text=True))
+        self.assertNotIn("••••••1111", connect.get_data(as_text=True))
 
 
     # -- SOCIAL_POST_FIELDS_V1: per-platform fields, preview, thumbnail --
@@ -785,7 +785,7 @@ class SocialMediaTests(unittest.TestCase):
         self.assertEqual(acct["extra"]["auth_method"], "token")
         self.assertNotIn("PAGE-TOKEN-DUMMY-1111", html)
         self.assertIn("Token দিয়ে যুক্ত", html)
-        self.assertIn("••••••1111", html)
+        self.assertNotIn("••••••1111", html)  # no token line (ADMIN_UI_FIX_V1)
         self.assertEqual(list(Path(tempfile.gettempdir()).glob("goince-social-paste-*.json")), [])
 
     def test_fb_token_paste_page_token_direct(self):
@@ -922,7 +922,7 @@ class SocialMediaTests(unittest.TestCase):
         self.assertIn('onsubmit="return confirm(this.dataset.confirm);"', html)
         self.assertIn(self._bn("Client ID/Secret মুছে ফেলবেন?"), html)
         # One-line hint under the Remove button.
-        self.assertIn("Remove চাপলে", html)
+        self.assertIn("“মুছুন” চাপলে", html)
         # Status shows how it was connected; full token never leaks.
         self.assertIn("Token দিয়ে যুক্ত", html)
         self.assertNotIn("PAGE-TOKEN-DUMMY-1111", html)
@@ -1045,7 +1045,7 @@ class SocialMediaTests(unittest.TestCase):
         # Remove confirm + re-add path untouched.
         self.assertIn(self._bn("মুছে ফেলবেন?"), html)
         self.assertIn('onsubmit="return confirm(this.dataset.confirm);"', html)
-        self.assertIn("Remove চাপলে", html)
+        self.assertIn("“মুছুন” চাপলে", html)
         self.assertIn("Token দিয়ে যুক্ত করুন", html)
         self.assertIn("Graph API Explorer", html)
         # Honest-limit lines kept: TikTok approval, Meta HTTPS warning.
@@ -1284,18 +1284,18 @@ class SocialMediaTests(unittest.TestCase):
         self._login()
         self._seed([self._fb_token_account()], self._seed_clients())
         html = self._page_html(self.client.get("/admin/social"))
-        for marker in ("sp-gold-btn", "sp-avatar-wrap", "sp-avatar-fallback"):
+        # ADMIN_UI_FIX_V1: Midnight Neon primary buttons + brand badges
+        # replaced the old gold-button skin.
+        for marker in ("btn primary", "plat-badge", "sp-avatar-wrap", "sp-avatar-fallback"):
             self.assertIn(marker, html)
         connect_css = html.split("<style>")[2]
         self.assertIn("box-shadow", connect_css)
-        self.assertIn("#d9a441", connect_css)
         html = self._page_html(self.client.get("/admin/social/post"))
-        for marker in ("sp-post-btn", "sp-composer", "sp-vidprev",
-                       "sp-thumbsrc", "sp-avatar-wrap"):
+        for marker in ("primary", "sp-composer", "sp-vidprev",
+                       "sp-thumbsrc", "sp-avatar-wrap", "pv-placeholder"):
             self.assertIn(marker, html)
         post_css = html.split("<style>")[2]
         self.assertIn("box-shadow", post_css)
-        self.assertIn("#d9a441", post_css)
     # -- SOCIAL_FRAMEPICK_V1: frame-picker thumbnail + playing preview --
     def test_framepicker_and_playing_preview_render(self):
         self._login()

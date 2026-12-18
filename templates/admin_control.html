@@ -1,22 +1,24 @@
 {% extends "admin_base.html" %}
-{% block title %}Dashboard{% endblock %}{% block heading %}Dashboard{% endblock %}
-{% block subtitle %}সিস্টেমের অবস্থা ও সাম্প্রতিক কাজ এক জায়গায়{% endblock %}
+{% block title %}ড্যাশবোর্ড{% endblock %}{% block heading %}ড্যাশবোর্ড{% endblock %}
+{% block subtitle %}আপনার ভিডিও, পোস্ট আর শিডিউল এক নজরে{% endblock %}
 {% block content %}
 <div class="grid">
-<div class="stat"><span class="muted">Recent jobs</span><h2>{{ jobs|length }}</h2></div>
-<div class="stat"><span class="muted">Python</span><h2>{{ system.python }}</h2></div>
-<div class="stat"><span class="muted">Disk free</span><h2>{{ system.disk_free }} GB</h2><span class="muted">of {{ system.disk_total }} GB</span></div>
-<div class="stat"><span class="muted">System</span><h2>Running</h2><span class="muted">{{ system.platform }}</span></div>
+<div class="stat"><span class="stat-label">তৈরি ভিডিও</span><span class="stat-num">{{ system.counts.videos }}</span><a href="/admin/library">লাইব্রেরিতে দেখুন</a></div>
+<div class="stat"><span class="stat-label">পোস্ট হয়েছে</span><span class="stat-num">{{ system.counts.posted }}</span><a href="/admin/social/scheduled">পোস্টের ইতিহাস</a></div>
+<div class="stat"><span class="stat-label">শিডিউল করা আছে</span><span class="stat-num">{{ system.counts.scheduled }}</span><a href="/admin/social/scheduled">শিডিউল দেখুন</a></div>
+<div class="stat"><span class="stat-label">BGM গান</span><span class="stat-num">{{ system.counts.bgm_tracks }}</span><a href="/admin/bgm">গান যোগ করুন</a></div>
 </div>
-<div class="grid"><div class="stat"><span class="muted">API calls</span><h2>{{ system.usage.calls }}</h2></div><div class="stat"><span class="muted">API failures</span><h2>{{ system.usage.failed }}</h2></div><div class="stat"><span class="muted">Characters counted</span><h2>{{ system.usage.characters }}</h2></div><div class="stat"><span class="muted">Estimated cost</span><h2>{% if system.usage.estimated_cost is not none %}${{ '%.4f'|format(system.usage.estimated_cost) }}{% else %}Not configured{% endif %}</h2></div></div>
-<div class="card"><h2>Quick actions</h2><div class="actions">
-<a class="btn" href="/admin">Manage API keys</a><a class="btn secondary" href="/admin/voice-settings">Voice settings</a><a class="btn secondary" href="/admin/api-test">Test an API</a>
+<div class="card"><h2>দ্রুত কাজ</h2><div class="actions">
+<a class="btn primary" href="/admin/generate">ভিডিও বানান</a><a class="btn" href="/admin/social/post">পোস্ট করুন</a><a class="btn" href="/admin/social/scheduled">শিডিউল</a>
 </div></div>
-<div class="card"><h2>Recent jobs</h2>
-{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Time / Status</th><th>Progress</th><th>Providers</th><th>Error</th></tr></thead><tbody>
-{% for job in jobs[:8] %}<tr data-job-id="{{ job.id }}"><td>{{ job.updated }}<br><span class="j-status">{{ job.status }}</span><br><small>{{ job.id[:8] }}</small></td><td class="j-progress"><span class="j-pct">{{ job.progress }}</span>%<br><span class="j-stage">{{ job.stage }}</span></td><td>Voice: {{ job.voice_provider }}</td><td class="j-error">{{ job.error or '—' }}</td></tr>{% endfor %}
-</tbody></table></div>{% else %}<p class="muted">এই server session-এ এখনও কোনো job নেই।</p>{% endif %}
-<p><a href="/admin/jobs">View all recent jobs →</a></p></div>
+<div class="card"><h2>সাম্প্রতিক কাজ</h2>
+{% if jobs %}<div class="table-wrap"><table><thead><tr><th>সময় / অবস্থা</th><th>অগ্রগতি</th><th>ভয়েস</th><th>সমস্যা</th></tr></thead><tbody>
+{% for job in jobs[:8] %}<tr data-job-id="{{ job.id }}"><td>{{ job.updated }}<br><span class="j-status">{{ job.status }}</span></td><td class="j-progress"><span class="j-pct">{{ job.progress }}</span>%<br><span class="j-stage">{{ job.stage }}</span></td><td>{{ job.voice_provider }}</td><td class="j-error">{{ job.error or '—' }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}
+<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5h18V19a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><path d="m3.6 5.2 16.9-2.1a1.5 1.5 0 0 1 1.7 1.3l.3 2.6-18.2 2.3z"/></svg></div>
+<p>এখনো কোনো ভিডিও বানানো হয়নি। প্রথম ভিডিওটা বানিয়ে ফেলুন।</p>
+<a class="btn primary" href="/admin/generate">ভিডিও বানান</a></div>{% endif %}
+<p><a href="/admin/jobs">সব কাজ দেখুন →</a></p></div>
 <script>
 (function(){
   var TERMINAL = ['done','complete','completed','success','error','failed','cancelled','canceled'];
@@ -40,7 +42,7 @@
           var stage = row.querySelector('.j-stage');
           if(stage && d.stage) stage.textContent = d.stage;
           var err = row.querySelector('.j-error');
-          if(err) err.textContent = d.error || '\u2014';
+          if(err) err.textContent = d.error || '—';
         })
         .catch(function(){});
     });

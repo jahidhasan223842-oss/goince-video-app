@@ -1,37 +1,39 @@
 <!doctype html>
 <html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Admin Login - AI Product Video Studio</title>
+<title>লগইন · AI Video Studio</title>
+{% include "_admin_ui_style.html" %}
 <style>
-/* MIDNIGHT_NEON_V1 login */
-:root{color-scheme:dark}
-*{box-sizing:border-box}
-body{font-family:"Noto Sans Bengali",system-ui,sans-serif;color:#eef2ff;max-width:440px;margin:50px auto;padding:20px;min-height:100vh;
-background:radial-gradient(720px 460px at 88% -6%,rgba(236,72,153,.20),transparent 62%),
-radial-gradient(820px 520px at 8% 108%,rgba(6,182,212,.18),transparent 62%),
-radial-gradient(620px 420px at 55% 40%,rgba(139,92,246,.14),transparent 65%),#070b1e;background-attachment:fixed}
-.card{background:rgba(17,23,52,.82);border:1px solid rgba(103,232,249,.16);padding:26px;border-radius:18px;
-box-shadow:0 18px 42px rgba(0,0,0,.45);backdrop-filter:blur(10px)}
-h2{margin-top:0;background:linear-gradient(90deg,#67e8f9,#a78bfa,#f472b6);
--webkit-background-clip:text;background-clip:text;color:transparent}
-label{display:block;font-weight:650;font-size:14px;margin-top:12px}
-input,button{width:100%;padding:12px 15px;margin-top:8px;border-radius:12px;font:inherit}
-input{background:rgba(8,12,32,.85);color:#eef2ff;border:1px solid rgba(129,140,248,.30);outline:none}
-input:focus{border-color:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.22)}
-button{cursor:pointer;border:0;background:linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899);color:#fff;
-font-weight:800;box-shadow:0 14px 34px rgba(168,85,247,.5);margin-top:18px}
-button:hover{filter:brightness(1.1)}
-.error{color:#fda4af}a{color:#67e8f9}p{color:#9aa7cf}
-</style></head><body><div class="card">
-<h2>Admin Login</h2>{% if no_password %}<p>প্রথমবার লগইন — একটি অ্যাডমিন পাসওয়ার্ড সেট করুন (কমপক্ষে ১২ অক্ষর)।</p>{% else %}<p>API settings পরিচালনা করতে লগইন করুন।</p>{% endif %}
+body{display:grid;place-items:center;padding:20px;min-height:100dvh}
+.login-card{position:relative;z-index:1;width:min(420px,100%);background:var(--card);
+border:1px solid var(--line);padding:34px 30px;border-radius:20px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
+.login-brand{text-align:center;margin-bottom:6px}
+.login-logo{width:58px;height:58px;margin:0 auto 12px;border-radius:16px;display:grid;place-items:center;
+background:var(--grad);color:#fff;box-shadow:0 12px 30px rgba(168,85,247,.45)}
+.login-logo svg{width:29px;height:29px}
+.login-brand .brand-name{font-weight:800;font-size:19px;
+background:linear-gradient(90deg,#67e8f9,#a78bfa,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.login-card h1{font-size:24px;text-align:center;margin:10px 0 4px}
+.login-card .login-sub{text-align:center;color:var(--muted);margin:0 0 10px}
+.login-card button[type=submit]{width:100%;margin-top:14px}
+.error{color:var(--red);background:rgba(225,29,72,.14);border:1px solid rgba(253,164,175,.4);
+padding:11px 13px;border-radius:11px}
+</style></head><body>
+<div class="login-card">
+<div class="login-brand">
+<div class="login-logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5h18V19a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><path d="m3.6 5.2 16.9-2.1a1.5 1.5 0 0 1 1.7 1.3l.3 2.6-18.2 2.3z"/><path d="m7.5 4.6 2.4 3.4M12.5 4l2.4 3.4M17.5 3.4l2.4 3.4"/></svg></div>
+<div class="brand-name">AI Video Studio</div>
+</div>
+<h1>লগইন করুন</h1>
+{% if no_password %}<p class="login-sub">প্রথমবার লগইন — একটি অ্যাডমিন পাসওয়ার্ড সেট করুন (কমপক্ষে ১২ অক্ষর)।</p>{% else %}<p class="login-sub">ভিডিও বানাতে পাসওয়ার্ড দিন।</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post" autocomplete="off">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 {% if no_password %}
-<label>নতুন অ্যাডমিন পাসওয়ার্ড</label><input type="password" name="new_password" required autofocus autocomplete="new-password">
-<label>পাসওয়ার্ড আবার দিন</label><input type="password" name="confirm_password" required autocomplete="new-password">
-<button type="submit">পাসওয়ার্ড সেট করুন ও লগইন করুন</button></form>
+<label for="new_password">নতুন অ্যাডমিন পাসওয়ার্ড</label><input type="password" id="new_password" name="new_password" required autofocus autocomplete="new-password">
+<label for="confirm_password">পাসওয়ার্ড আবার দিন</label><input type="password" id="confirm_password" name="confirm_password" required autocomplete="new-password">
+<button type="submit" class="primary">পাসওয়ার্ড সেট করুন ও লগইন করুন</button></form>
 {% else %}
-<label>Admin password</label><input type="password" name="password" required autofocus autocomplete="current-password">
-<button type="submit">Login</button></form>
+<label for="password">অ্যাডমিন পাসওয়ার্ড</label><input type="password" id="password" name="password" required autofocus autocomplete="current-password">
+<button type="submit" class="primary">লগইন করুন</button></form>
 {% endif %}
 </div></body></html>

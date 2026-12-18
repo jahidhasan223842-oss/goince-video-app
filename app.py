@@ -1448,15 +1448,15 @@ def _api_usage_summary():
 _API_QUOTA_FILE = BASE / ".api_quotas.json"
 _API_QUOTA_LOCK = threading.RLock()
 _API_QUOTA_PROVIDERS = [
-    {"id": "voice:gemini", "kind": "voice", "provider": "gemini", "label": "Gemini TTS (Voice account 1)", "description": "Quota varies by project/model; daily Gemini quota resets at midnight Pacific when applicable."},
-    {"id": "voice:gemini2", "kind": "voice", "provider": "gemini2", "label": "Gemini TTS (Voice account 2)", "description": "দ্বিতীয় Gemini TTS অ্যাকাউন্ট"},
-    {"id": "voice:gemini3", "kind": "voice", "provider": "gemini3", "label": "Gemini TTS (Voice account 3)", "description": "Gemini TTS অ্যাকাউন্ট ৩"},
-    {"id": "voice:gemini4", "kind": "voice", "provider": "gemini4", "label": "Gemini TTS (Voice account 4)", "description": "Gemini TTS অ্যাকাউন্ট ৪"},
-    {"id": "voice:gemini5", "kind": "voice", "provider": "gemini5", "label": "Gemini TTS (Voice account 5)", "description": "Gemini TTS অ্যাকাউন্ট ৫"},
-    {"id": "voice:gemini6", "kind": "voice", "provider": "gemini6", "label": "Gemini TTS (Voice account 6)", "description": "Gemini TTS অ্যাকাউন্ট ৬"},
-    {"id": "voice:gemini7", "kind": "voice", "provider": "gemini7", "label": "Gemini TTS (Voice account 7)", "description": "Gemini TTS অ্যাকাউন্ট ৭"},
-    {"id": "voice:gemini8", "kind": "voice", "provider": "gemini8", "label": "Gemini TTS (Voice account 8)", "description": "Gemini TTS অ্যাকাউন্ট ৮"},
-    {"id": "voice:edge", "kind": "voice", "provider": "edge", "label": "Edge TTS (Local/no API key)", "description": "No API-key quota exposed; local app caps can still be configured."},
+    {"id": "voice:gemini", "kind": "voice", "provider": "gemini", "label": "Gemini — অ্যাকাউন্ট 1", "description": "Gemini অ্যাকাউন্ট ১"},
+    {"id": "voice:gemini2", "kind": "voice", "provider": "gemini2", "label": "Gemini — অ্যাকাউন্ট 2", "description": "দ্বিতীয় Gemini TTS অ্যাকাউন্ট"},
+    {"id": "voice:gemini3", "kind": "voice", "provider": "gemini3", "label": "Gemini — অ্যাকাউন্ট 3", "description": "Gemini TTS অ্যাকাউন্ট ৩"},
+    {"id": "voice:gemini4", "kind": "voice", "provider": "gemini4", "label": "Gemini — অ্যাকাউন্ট 4", "description": "Gemini TTS অ্যাকাউন্ট ৪"},
+    {"id": "voice:gemini5", "kind": "voice", "provider": "gemini5", "label": "Gemini — অ্যাকাউন্ট 5", "description": "Gemini TTS অ্যাকাউন্ট ৫"},
+    {"id": "voice:gemini6", "kind": "voice", "provider": "gemini6", "label": "Gemini — অ্যাকাউন্ট 6", "description": "Gemini TTS অ্যাকাউন্ট ৬"},
+    {"id": "voice:gemini7", "kind": "voice", "provider": "gemini7", "label": "Gemini — অ্যাকাউন্ট 7", "description": "Gemini TTS অ্যাকাউন্ট ৭"},
+    {"id": "voice:gemini8", "kind": "voice", "provider": "gemini8", "label": "Gemini — অ্যাকাউন্ট 8", "description": "Gemini TTS অ্যাকাউন্ট ৮"},
+    {"id": "voice:edge", "kind": "voice", "provider": "edge", "label": "Edge — ফ্রি ভয়েস", "description": "ফ্রি ভয়েস — কোনো key লাগে না"},
 ]
 
 def _api_quota_load():
@@ -5333,7 +5333,7 @@ _ADMIN_KEY_FIELDS = {
     # it is the key _generate_gemini_ad_scene_image_v1 uses for AI scene
     # images when AD_AI_SCENE_MODE=gemini. Removing the field would break
     # that kept feature, so it stays with an honest label.
-    "GEMINI_API_KEY": "Gemini API Key (AI scene images)",
+    "GEMINI_API_KEY": "Gemini API Key (AI দৃশ্যের ছবি)",
     "CLOUDFLARE_ACCOUNT_ID": "Cloudflare Account ID",
     "CLOUDFLARE_API_TOKEN": "Cloudflare Workers AI Token",
 }
@@ -5760,14 +5760,14 @@ from werkzeug.security import generate_password_hash as _admin_generate_password
 _ADMIN_SETTINGS_FILE = _ADMIN_ROOT / ".admin_settings.json"
 
 _ADMIN_MODEL_FIELDS = {
-    "GEMINI_TTS_MODEL": ("Gemini TTS Model", "gemini-2.5-flash-preview-tts"),
-    "GEMINI_TTS_VOICE": ("Gemini TTS Voice", "Kore"),
-    "GEMINI_TTS_MAX_WAIT": ("Gemini TTS Max Wait (seconds)", "60"),
-    "AD_TTS_ORDER": ("Auto Voice Fallback Order", "gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,edge"),
-    "EDGE_TTS_VOICE_BN": ("Edge TTS Bangla Voice", "bn-BD-NabanitaNeural"),
-    "VIDEO_FPS": ("Video FPS", "24"),
-    "BGM_VOLUME": ("Background Music Volume (0-1)", "0.12"),
-    "VOICE_COST_PER_1K_CHARS_USD": ("Estimated Voice cost per 1K chars (USD)", "0"),
+    "GEMINI_TTS_MODEL": ("Gemini মডেল", "gemini-2.5-flash-preview-tts"),
+    "GEMINI_TTS_VOICE": ("Gemini ভয়েসের নাম", "Kore"),
+    "GEMINI_TTS_MAX_WAIT": ("Gemini-র জন্য সর্বোচ্চ অপেক্ষা (সেকেন্ড)", "60"),
+    "AD_TTS_ORDER": ("স্বয়ংক্রিয় ভয়েসের ক্রম", "gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,edge"),
+    "EDGE_TTS_VOICE_BN": ("Edge বাংলা ভয়েস", "bn-BD-NabanitaNeural"),
+    "VIDEO_FPS": ("ভিডিও FPS", "24"),
+    "BGM_VOLUME": ("BGM-এর ভলিউম", "0.12"),
+    "VOICE_COST_PER_1K_CHARS_USD": ("প্রতি ১০০০ অক্ষরে আনুমানিক খরচ (USD)", "0"),
 }
 
 def _load_admin_settings():
@@ -5843,7 +5843,39 @@ def _admin_control_data():
             log_text = "Cannot read log: " + str(exc)[:200]
 
     usage = _admin_shutil.disk_usage(_ADMIN_ROOT)
+    # ADMIN_UI_FIX_V1: dashboard stat cards show real counts only
+    # (finished videos on disk, posted/scheduled posts, BGM tracks).
+    _dash_counts = {"videos": 0, "posted": 0, "scheduled": 0, "bgm_tracks": 0}
+    try:
+        _out_dir = _ADMIN_ROOT / "output"
+        if _out_dir.is_dir():
+            _dash_counts["videos"] = sum(
+                1 for _f in _out_dir.iterdir()
+                if _f.is_file() and _f.suffix.lower() == ".mp4")
+    except OSError:
+        pass
+    try:
+        for _post in _schedule_load().get("posts", []):
+            if not isinstance(_post, dict):
+                continue
+            if _post.get("status") == "scheduled":
+                _dash_counts["scheduled"] += 1
+            elif _post.get("status") in ("sent", "partial"):
+                _dash_counts["posted"] += 1
+    except Exception:
+        pass
+    try:
+        _bgm_folder = _ADMIN_ROOT / "assets" / "bgm"
+        if _bgm_folder.is_dir():
+            _dash_counts["bgm_tracks"] = sum(
+                1 for _f in _bgm_folder.iterdir()
+                if _f.is_file() and _f.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg"))
+        if (_ADMIN_ROOT / "assets" / "background.mp3").is_file():
+            _dash_counts["bgm_tracks"] += 1
+    except OSError:
+        pass
     system = {
+        "counts": _dash_counts,
         "python": _admin_platform.python_version(),
         "platform": _admin_platform.platform(),
         "disk_total": round(usage.total / (1024**3), 2),

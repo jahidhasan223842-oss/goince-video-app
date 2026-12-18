@@ -263,7 +263,7 @@ class MotionEffectsTests(unittest.TestCase):
             self.assertLess(html.index('value="off"'),
                             html.index('value="default"'),
                             f"{path} must list Off before any motion preset")
-            self.assertIn("মোশন বন্ধ (Off)", html,
+            self.assertIn("মোশন বন্ধ", html,
                           f"{path} must label Off clearly")
 
     # -- 4. sidebar stays visible while the page scrolls -----------------

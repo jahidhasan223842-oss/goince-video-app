@@ -1,41 +1,54 @@
 {% extends "admin_base.html" %}
-{% block title %}API Management{% endblock %}{% block heading %}API Management{% endblock %}
-{% block subtitle %}Gemini Voice API keys ও Cloudflare AI ছবি{% endblock %}
+{% block title %}API সেটিংস{% endblock %}{% block heading %}API সেটিংস{% endblock %}
+{% block subtitle %}Gemini ভয়েসের key আর AI ছবির সেটিংস{% endblock %}
 {% block content %}
+<style>
+.key-row{display:grid;grid-template-columns:190px minmax(0,1fr) auto;gap:12px;align-items:center;
+padding:11px 0;border-bottom:1px solid var(--line)}
+.key-row:last-child{border-bottom:0}
+.key-row input{margin:0}
+.key-row .key-name{font-weight:700}
+.key-row .key-masked{display:block;color:var(--muted);font-size:12.5px;font-weight:400}
+.key-row .actions{flex-wrap:nowrap}
+.key-row .actions button{padding:8px 13px;min-height:40px}
+@media(max-width:860px){.key-row{grid-template-columns:1fr}.key-row .actions{flex-wrap:wrap}}
+</style>
 
-
-<details class="section" open><summary><span class="num">01</span><span>Voice API Keys <span class="sdesc">Gemini TTS (৮টি অ্যাকাউন্ট)</span></span></summary>
+<details class="section" open><summary><span class="num">০১</span><span>Gemini ভয়েসের key <span class="sdesc">৮টি Google অ্যাকাউন্ট পর্যন্ত বসাতে পারবেন</span></span></summary>
 <div class="content">
-<!-- GEMINI_VOICE_SLOTS_V1: 8 self-service Gemini voice slots. Each card has its own form: paste a key, Save it, Test it (tests the pasted key if given, otherwise the saved one — Test never saves), or Remove it. Saved keys take effect immediately, no restart. -->
-<p class="muted">Gemini Voice-এর জন্য ৮টি আলাদা Google অ্যাকাউন্টের key বসাতে পারবেন। ভিডিও বানানোর সময় অ্যাকাউন্ট ১ থেকে ৮ পর্যন্ত ক্রমে চেষ্টা করা হবে — একটার quota শেষ হলে পরেরটা ব্যবহার হবে। key শুধু এই সার্ভারেই থাকে।</p>
-<p class="muted">⚠️ Remove শুধু এখানে সংরক্ষিত key মুছবে — একই key <code>.env</code> ফাইলেও থাকলে সেখান থেকে আবার ফিরে আসবে; পুরোপুরি মুছতে <code>.env</code> থেকেও সরাতে হবে।</p>
+<!-- GEMINI_VOICE_SLOTS_V1: 8 self-service Gemini voice slots. Each row has its own form: paste a key, Save it, Test it (tests the pasted key if given, otherwise the saved one — Test never saves), or Remove it. Saved keys take effect immediately, no restart. -->
+<details class="help"><summary>কীভাবে কাজ করে</summary><div class="help-body">
+ভিডিও বানানোর সময় অ্যাকাউন্ট ১ থেকে ৮ পর্যন্ত ক্রমে চেষ্টা করা হবে — একটার সীমা শেষ হলে পরেরটা ব্যবহার হবে।
+key শুধু এই কম্পিউটারেই থাকে, কোথাও পাঠানো হয় না। “মুছুন” চাপলে ওই অ্যাকাউন্টের key আর ব্যবহার হবে না।
+</div></details>
 {% for s in gemini_slots %}
-<div class="card"><strong>Gemini TTS — অ্যাকাউন্ট {{ s.slot }}</strong> <span class="status {{ 'off' if not s.configured else '' }}">{{ 'Configured' if s.configured else 'Not set' }}</span>{% if s.masked_key and s.masked_key != '—' %} · {{ s.masked_key }}{% endif %}
-<form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="gemini_slot" value="{{ s.slot }}"><input type="hidden" name="key_name" value="{{ s.name }}">
-<label for="gemini_key_{{ s.slot }}">API key (অ্যাকাউন্ট {{ s.slot }})</label>
-<input type="password" id="gemini_key_{{ s.slot }}" name="api_key_value" autocomplete="new-password" maxlength="4096" placeholder="নতুন key লিখুন; খালি রাখলে আগের key দিয়েই Test হবে">
-<div class="actions"><button type="submit" name="action" value="save_gemini_key">Save</button><button type="submit" name="action" value="test_gemini_key" class="secondary">Test</button><button type="submit" name="action" value="remove_key" class="danger" onclick="return confirm('অ্যাকাউন্ট {{ s.slot }}-এর key মুছে ফেলবেন?')">Remove</button></div></form></div>
+<form method="post" autocomplete="off" class="key-row"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="gemini_slot" value="{{ s.slot }}"><input type="hidden" name="key_name" value="{{ s.name }}">
+<div class="key-name">Gemini — অ্যাকাউন্ট {{ s.slot }}
+{% if s.configured %}<span class="badge on">বসানো আছে</span>{% else %}<span class="badge off">বসানো হয়নি</span>{% endif %}
+{% if s.masked_key and s.masked_key != '—' %}<span class="key-masked">{{ s.masked_key }}</span>{% endif %}</div>
+<input type="password" id="gemini_key_{{ s.slot }}" name="api_key_value" autocomplete="new-password" maxlength="4096" aria-label="API key (অ্যাকাউন্ট {{ s.slot }})" placeholder="নতুন key বসান; খালি রাখলে আগের key দিয়েই টেস্ট হবে">
+<div class="actions"><button type="submit" name="action" value="save_gemini_key">সংরক্ষণ</button><button type="submit" name="action" value="test_gemini_key" class="secondary">টেস্ট</button><button type="submit" name="action" value="remove_key" class="danger" {% if not s.configured %}disabled{% endif %} onclick="return confirm('অ্যাকাউন্ট {{ s.slot }}-এর key মুছে ফেলবেন?')">মুছুন</button></div></form>
 {% endfor %}
 </div></details>
 
-
 <!-- CLOUDFLARE_ADMIN_PANEL_V1 -->
-<details class="section"><summary><span class="num">02</span><span>Cloudflare Workers AI <span class="sdesc">Product-reference image generation</span></span></summary>
+<details class="section"><summary><span class="num">০২</span><span>Cloudflare AI ছবি <span class="sdesc">প্রোডাক্টের ছবি দিয়ে AI দৃশ্যের ছবি বানানো</span></span></summary>
 <div class="content">
-<p class="muted">Account ID ও Token server-side-এ সংরক্ষিত থাকবে। Test Connection শুধু model-list endpoint পরীক্ষা করে, ছবি তৈরি করে না। প্রতিটি scene-এ ছবি generate করলে Workers AI quota/usage লাগতে পারে।</p>
+<p class="muted">Account ID আর Token এই কম্পিউটারেই সংরক্ষিত থাকবে। “সংযোগ টেস্ট” শুধু সংযোগ পরীক্ষা করে, ছবি বানায় না। প্রতিটি দৃশ্যে ছবি বানালে Cloudflare-এর সীমা থেকে খরচ হবে।</p>
 <form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_cloudflare">
-{% for item in keys if item.name in ['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN'] %}<div class="formfield"><label for="api_{{ item.name }}">{{ item.label }} <span class="status {{ 'off' if not item.configured else '' }}">{{ 'Configured' if item.configured else 'Not set' }}</span>{% if item.masked_key %} · {{ item.masked_key }}{% endif %}</label><input type="password" id="api_{{ item.name }}" name="api_{{ item.name }}" autocomplete="new-password" placeholder="New value; blank keeps saved value" maxlength="4096"></div>{% endfor %}
-<label for="cloudflare_model">Image model</label><select id="cloudflare_model" name="cloudflare_model"><option value="@cf/black-forest-labs/flux-2-klein-4b" {% if settings_cloudflare_model == "@cf/black-forest-labs/flux-2-klein-4b" %}selected{% endif %}>FLUX.2 Klein 4B</option><option value="@cf/black-forest-labs/flux-2-klein-9b" {% if settings_cloudflare_model == "@cf/black-forest-labs/flux-2-klein-9b" %}selected{% endif %}>FLUX.2 Klein 9B</option></select>
-<label><input type="checkbox" name="cloudflare_enabled" value="yes" {% if settings_cloudflare_enabled %}checked{% endif %}> Enable AI image generation for every video scene (uses quota)</label><button type="submit">Save Cloudflare Settings</button></form>
-<hr><form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_cloudflare"><label>Account ID (optional if saved)</label><input type="password" name="api_CLOUDFLARE_ACCOUNT_ID" autocomplete="new-password" placeholder="Use saved Account ID if blank"><label>API Token (optional if saved)</label><input type="password" name="api_CLOUDFLARE_API_TOKEN" autocomplete="new-password" placeholder="Use saved Token if blank"><button type="submit">Test Connection (no image generation)</button></form>
+{% for item in keys if item.name in ['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN'] %}<div class="formfield"><label for="api_{{ item.name }}">{{ item.label }} {% if item.configured %}<span class="badge on">বসানো আছে</span>{% else %}<span class="badge off">বসানো হয়নি</span>{% endif %}{% if item.masked_key %} <span class="muted">{{ item.masked_key }}</span>{% endif %}</label><input type="password" id="api_{{ item.name }}" name="api_{{ item.name }}" autocomplete="new-password" placeholder="নতুন মান বসান; খালি রাখলে আগেরটাই থাকবে" maxlength="4096"></div>{% endfor %}
+<label for="cloudflare_model">ছবির মডেল</label><select id="cloudflare_model" name="cloudflare_model"><option value="@cf/black-forest-labs/flux-2-klein-4b" {% if settings_cloudflare_model == "@cf/black-forest-labs/flux-2-klein-4b" %}selected{% endif %}>FLUX.2 Klein 4B</option><option value="@cf/black-forest-labs/flux-2-klein-9b" {% if settings_cloudflare_model == "@cf/black-forest-labs/flux-2-klein-9b" %}selected{% endif %}>FLUX.2 Klein 9B</option></select>
+<label class="switch-row"><input type="checkbox" name="cloudflare_enabled" value="yes" {% if settings_cloudflare_enabled %}checked{% endif %}> প্রতিটি ভিডিওর দৃশ্যে AI ছবি বানানো চালু রাখুন (সীমা খরচ হবে)</label>
+<div class="actions"><button type="submit">সংরক্ষণ করুন</button></div></form>
+<hr><form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_cloudflare"><label>Account ID (সংরক্ষিত থাকলে ঐচ্ছিক)</label><input type="password" name="api_CLOUDFLARE_ACCOUNT_ID" autocomplete="new-password" placeholder="খালি রাখলে সংরক্ষিত Account ID চলবে"><label>API Token (সংরক্ষিত থাকলে ঐচ্ছিক)</label><input type="password" name="api_CLOUDFLARE_API_TOKEN" autocomplete="new-password" placeholder="খালি রাখলে সংরক্ষিত Token চলবে"><button type="submit" class="secondary">সংযোগ টেস্ট করুন (ছবি বানাবে না)</button></form>
 </div></details>
 
-<details class="section"><summary><span class="num">03</span><span>Gemini AI Scene Images <span class="sdesc">AI দৃশ্যের ছবির জন্য Gemini key</span></span></summary>
-<div class="content"><p class="muted">AI দৃশ্যের ছবি Gemini দিয়ে বানাতে এই key লাগে (<code>.env</code>-এ <code>AD_AI_SCENE_MODE=gemini</code> থাকলে)। এটি Voice-এর Gemini TTS key থেকে আলাদা ঘর — একই Google অ্যাকাউন্টের key হলেও এখানে আলাদা করে বসাতে হবে।</p>
+<details class="section"><summary><span class="num">০৩</span><span>Gemini AI দৃশ্যের ছবি <span class="sdesc">AI দৃশ্যের ছবির জন্য আলাদা Gemini key</span></span></summary>
+<div class="content"><p class="muted">AI দৃশ্যের ছবি Gemini দিয়ে বানাতে এই key লাগে। এটি ভয়েসের Gemini key থেকে আলাদা ঘর — একই Google অ্যাকাউন্টের key হলেও এখানে আলাদা করে বসাতে হবে।</p>
 <form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_keys">
 {% for item in keys if item.name in ['GEMINI_API_KEY'] %}
-<div class="formfield"><label for="api_{{ item.name }}">{{ item.label }} <span class="status {{ 'off' if not item.configured else '' }}">{{ 'Configured' if item.configured else 'Not set' }}</span>{% if item.masked_key %} · {{ item.masked_key }}{% endif %}</label>
-<input type="password" id="api_{{ item.name }}" name="api_{{ item.name }}" autocomplete="new-password" placeholder="New key; leave blank to keep current"></div>
-{% endfor %}<button type="submit">Save Gemini Key</button></form></div></details>
+<div class="formfield"><label for="api_{{ item.name }}">{{ item.label }} {% if item.configured %}<span class="badge on">বসানো আছে</span>{% else %}<span class="badge off">বসানো হয়নি</span>{% endif %}{% if item.masked_key %} <span class="muted">{{ item.masked_key }}</span>{% endif %}</label>
+<input type="password" id="api_{{ item.name }}" name="api_{{ item.name }}" autocomplete="new-password" placeholder="নতুন key বসান; খালি রাখলে আগেরটাই থাকবে"></div>
+{% endfor %}<button type="submit">সংরক্ষণ করুন</button></form></div></details>
 
 {% endblock %}

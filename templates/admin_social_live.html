@@ -1,6 +1,6 @@
 {% extends "admin_base.html" %}
 {% block title %}লুপ লাইভ{% endblock %}
-{% block heading %}🔴 লুপ লাইভ{% endblock %}
+{% block heading %}লুপ লাইভ{% endblock %}
 {% block subtitle %}তৈরি ভিডিও লুপ করে লাইভ হিসেবে চালান — Facebook / YouTube / TikTok / Instagram / অন্য RTMP{% endblock %}
 {% block content %}
 {# LOOP_LIVE_V1: one live session at a time, one destination. Stream keys
@@ -8,15 +8,14 @@
    zero destinations configured (setup steps shown per platform). #}
 <style>
 .sp-live{box-shadow:0 8px 24px rgba(0,0,0,.35)}
-.sp-gold-btn{background:linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899);border:0;color:#fff;font-weight:800;box-shadow:0 14px 34px rgba(168,85,247,.5)}
 .sp-badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .sp-badge.live{color:#7be495;border-color:#7be495}
 .sp-badge.starting{color:#f0c35c;border-color:#f0c35c}
 .sp-badge.failed{color:#ef8a8a;border-color:#ef8a8a}
 .sp-badge.stopped{color:var(--muted)}
 .sp-live-log{background:#111;color:#ddd;border-radius:8px;padding:10px;font-family:monospace;font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
-.sp-live-warn{border:1px solid #8b5cf6;border-radius:10px;padding:10px 12px;margin:10px 0;background:rgba(217,164,65,.08)}
-.sp-live-danger{border:1px solid #ef8a8a;border-radius:10px;padding:10px 12px;margin:10px 0;background:rgba(239,138,138,.08)}
+.sp-live-warn{border:1px solid rgba(251,191,36,.35);border-radius:12px;padding:12px 14px;margin:12px 0;background:rgba(251,191,36,.07);color:#fde68a;line-height:1.6}
+.sp-live-danger{border:1px solid rgba(253,164,175,.4);border-radius:12px;padding:12px 14px;margin:12px 0;background:rgba(225,29,72,.08);color:#fecdd3;line-height:1.6}
 .sp-live-dest{border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--inner)}
 .sp-live-dest form{margin:6px 0}
 @media(max-width:760px){.sp-live-dest input{width:100%}}
@@ -51,13 +50,13 @@
 <p class="muted">FFmpeg-এর লগ (Key লুকানো আছে):</p>
 <pre class="sp-live-log">{{ state.log_tail | join("\n") }}</pre>
 {% endif %}
-<p class="muted">⚠️ লাইভ চলার পুরো সময় অ্যাপ আর পিসি চালু থাকতে হবে। অ্যাপ বন্ধ হলে লাইভও বন্ধ হয়ে যাবে। একবারে একটি গন্তব্যে একটি লাইভ চলে।</p>
+<p class="muted">লাইভ চলার পুরো সময় অ্যাপ আর পিসি চালু থাকতে হবে। অ্যাপ বন্ধ হলে লাইভও বন্ধ হয়ে যাবে। একবারে একটি গন্তব্যে একটি লাইভ চলে।</p>
 </div>
 
 {% if state.status not in ("starting", "live") %}
 <div class="card sp-live">
 <h2>লাইভ চালু করুন</h2>
-{% if not videos %}<p class="muted">এখনো কোনো তৈরি ভিডিও নেই — আগে <a href="/admin/generate">ভিডিও বানান</a>।</p>{% endif %}
+{% if not videos %}<div class="empty-state"><p>এখনো কোনো তৈরি ভিডিও নেই — লাইভ চালাতে আগে একটি ভিডিও বানান।</p><a class="btn primary" href="/admin/generate">ভিডিও বানান</a></div>{% endif %}
 <form method="post" action="/admin/social/live">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <input type="hidden" name="action" value="start">
@@ -70,10 +69,10 @@
 <p><label>কতক্ষণ চলবে<br><select name="duration">
 {% for mins, label in durations.items() %}<option value="{{ mins }}">{{ label }}</option>{% endfor %}
 </select></label></p>
-<p><label><input type="checkbox" name="label_on" value="1" checked> ভিডিওতে “Recorded video” লেখা জ্বালিয়ে রাখুন (Facebook-এর নিয়মে এটা বাধ্যতামূলক)</label></p>
+<label class="switch-row"><input type="checkbox" name="label_on" value="1" checked> ভিডিওতে “Recorded video” লেখা জ্বালিয়ে রাখুন (Facebook-এর নিয়মে এটা বাধ্যতামূলক)</label>
 <p><label>এই লাইভের Key (ঐচ্ছিক — TikTok/Instagram-এর নতুন Key এখানে বসান; সংরক্ষণ হবে না)<br><input type="password" name="session_key" placeholder="ফাঁকা রাখলে সংরক্ষিত Key চলবে" autocomplete="off"></label></p>
 <div class="sp-live-warn"><b>শুরু করার আগে:</b> প্ল্যাটফর্মে লাইভের শিরোনামে “রেকর্ড করা ভিডিও” লিখে দিন — দর্শককে জানাতে হবে এটা আগে থেকে বানানো ভিডিও, এখনকার ঘটনা নয়। Instagram-এ লাইভ শুরুর পর সেখানে “Go live” চাপতে হবে।</div>
-<button type="submit" class="sp-gold-btn">🔴 লাইভ চালু করুন</button>
+<button type="submit" class="primary">লাইভ চালু করুন</button>
 </form>
 </div>
 {% endif %}
@@ -82,11 +81,13 @@
 <h2>গন্তব্য আর Stream Key</h2>
 <p class="muted">Stream Key পাসওয়ার্ডের মতো গোপন — কাউকে দেখাবেন না, কোথাও পোস্ট করবেন না। এখানে Key শুধু •••• + শেষ ৪ অক্ষর দেখা যাবে।</p>
 {% for d in destinations %}
-<div class="sp-live-dest">
-<p><b>{{ d.label }}</b> — Key: {{ d.saved_key_masked }} · Server URL: {{ d.saved_url or "—" }}</p>
+<details class="section sp-live-dest-acc"{% if loop.index0 == 0 %} open{% endif %}>
+<summary>{{ d.label }} {% if d.has_key %}<span class="badge on">Key বসানো আছে</span>{% else %}<span class="badge off">Key বসানো হয়নি</span>{% endif %}</summary>
+<div class="content">
+<p class="muted">Key: {{ d.saved_key_masked }} · Server URL: {{ d.saved_url or "—" }}</p>
 {% if d.warning %}<div class="sp-live-danger">{{ d.warning }}</div>{% endif %}
 {% if d.key == "youtube" %}
-<form method="post" action="/admin/social/live"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="set_youtube_restored"><label><input type="checkbox" name="youtube_restored" value="1" {% if youtube_restored %}checked{% endif %}> আমার YouTube চ্যানেল ফিরে এসেছে — YouTube লাইভ চালু করতে দাও</label> <button type="submit" class="secondary">সংরক্ষণ করুন</button></form>
+<form method="post" action="/admin/social/live"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="set_youtube_restored"><label class="switch-row"><input type="checkbox" name="youtube_restored" value="1" {% if youtube_restored %}checked{% endif %}> আমার YouTube চ্যানেল ফিরে এসেছে — YouTube লাইভ চালু করতে দাও</label> <button type="submit" class="secondary">সংরক্ষণ করুন</button></form>
 {% endif %}
 <ol class="muted">
 {% for step in d.guide %}<li>{{ step }}</li>{% endfor %}
@@ -98,18 +99,19 @@
 <input type="hidden" name="destination" value="{{ d.key }}">
 <label>Server URL<br><input type="text" name="rtmp_url" value="{{ d.saved_url }}" placeholder="{{ d.default_rtmp or 'rtmp(s)://…' }}"></label>
 <label>Stream Key<br><input type="password" name="stream_key" placeholder="নতুন Key বসান" autocomplete="off"></label>
-<button type="submit" class="sp-gold-btn">Key সংরক্ষণ করুন</button>
+<button type="submit">Key সংরক্ষণ করুন</button>
 </form>
 {% if d.has_key %}
 <form method="post" action="/admin/social/live" onsubmit="return confirm('{{ d.label }}-এর সংরক্ষিত Key মুছে ফেলবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_key"><input type="hidden" name="destination" value="{{ d.key }}"><button type="submit" class="danger">Key মুছুন</button></form>
 {% endif %}
 </div>
+</details>
 {% endfor %}
 </div>
 
 <div class="card sp-live">
 <h2>আগের লাইভগুলো ({{ history|length }}টি)</h2>
-{% if not history %}<p class="muted">এখনো কোনো লাইভ চালানো হয়নি।</p>{% endif %}
+{% if not history %}<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2.5 3.5 3.5L17 9.5"/><path d="M3.5 12.5v-1A4.5 4.5 0 0 1 8 7h12.5"/><path d="m7 21.5-3.5-3.5L7 14.5"/><path d="M20.5 11.5v1A4.5 4.5 0 0 1 16 17H3.5"/></svg></div><p>এখনো কোনো লাইভ চালানো হয়নি। উপরে থেকে প্রথম লাইভটি চালু করুন।</p></div>{% endif %}
 {% for s in history %}
 <div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;background:var(--inner)">
 <p><b>{{ s.video }}</b> → {{ s.destination_label }} —

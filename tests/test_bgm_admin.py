@@ -165,7 +165,7 @@ class BgmAdminTests(unittest.TestCase):
                 page = self.client.get("/admin/bgm")
                 text = page.get_data(as_text=True)
                 self.assertIn("background.mp3", text)
-                self.assertIn("পুরনো ফাইল", text)
+                self.assertIn("আগের গান", text)
                 self.assertIn("new.m4a", text)
                 # The legacy file has no delete form; the bgm/ track does.
                 self.assertIn('name="name" value="new.m4a"', text)

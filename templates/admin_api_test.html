@@ -1,9 +1,9 @@
 {% extends "admin_base.html" %}
-{% block title %}API Test{% endblock %}{% block heading %}API Test{% endblock %}
-{% block subtitle %}API সত্যিই সাড়া দিচ্ছে কি না পরীক্ষা করো{% endblock %}
+{% block title %}API টেস্ট{% endblock %}{% block heading %}API টেস্ট{% endblock %}
+{% block subtitle %}ভয়েসের সংযোগ ঠিকমতো কাজ করছে কি না পরীক্ষা করুন{% endblock %}
 {% block content %}
-<div class="card"><h2>Run connection test</h2><p class="muted">প্রতিটি test ছোট live API request করবে এবং সামান্য quota ব্যবহার করতে পারে।</p>
+<div class="card"><h2>সংযোগ পরীক্ষা করুন</h2><p class="muted">প্রতিটি টেস্টে ছোট একটি অনুরোধ যাবে — সামান্য সীমা খরচ হতে পারে।</p>
 <form method="post" action="/admin/control"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_api"><input type="hidden" name="return_to" value="/admin/api-test">
-<label>Voice provider</label><select name="test_provider" id="test-provider"><option value="gemini">Gemini TTS (Account 1)</option><option value="gemini2">Gemini TTS (Account 2)</option><option value="gemini3">Gemini TTS (Account 3)</option><option value="gemini4">Gemini TTS (Account 4)</option><option value="gemini5">Gemini TTS (Account 5)</option><option value="gemini6">Gemini TTS (Account 6)</option><option value="gemini7">Gemini TTS (Account 7)</option><option value="gemini8">Gemini TTS (Account 8)</option><option value="edge">Edge TTS</option></select>
-<button type="submit">Run API Test</button></form></div>
+<label for="test-provider">কোন ভয়েস পরীক্ষা করবেন</label><select name="test_provider" id="test-provider"><option value="gemini">Gemini — অ্যাকাউন্ট ১</option><option value="gemini2">Gemini — অ্যাকাউন্ট ২</option><option value="gemini3">Gemini — অ্যাকাউন্ট ৩</option><option value="gemini4">Gemini — অ্যাকাউন্ট ৪</option><option value="gemini5">Gemini — অ্যাকাউন্ট ৫</option><option value="gemini6">Gemini — অ্যাকাউন্ট ৬</option><option value="gemini7">Gemini — অ্যাকাউন্ট ৭</option><option value="gemini8">Gemini — অ্যাকাউন্ট ৮</option><option value="edge">Edge — ফ্রি বাংলা ভয়েস</option></select>
+<button type="submit" class="primary">টেস্ট চালান</button></form></div>
 {% endblock %}
