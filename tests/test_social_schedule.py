@@ -85,7 +85,8 @@ class SocialScheduleTests(unittest.TestCase):
 
     def setUp(self):
         for name in (".api_quotas.json", ".api_usage.json", ".social_accounts.json",
-                     ".scheduled_posts.json"):
+                     ".scheduled_posts.json",
+                     ".post_history.json", ".caption_templates.json"):
             try:
                 (ROOT / name).unlink()
             except OSError:
@@ -102,7 +103,8 @@ class SocialScheduleTests(unittest.TestCase):
         for name in (".api_quotas.json", ".api_usage.json", ".env",
                      ".api_keys.json", ".admin_auth.json",
                      ".admin_settings.json", ".social_accounts.json",
-                     ".scheduled_posts.json"):
+                     ".scheduled_posts.json",
+                     ".post_history.json", ".caption_templates.json"):
             try:
                 (ROOT / name).unlink()
             except OSError:

@@ -1,0 +1,48 @@
+{% extends "admin_base.html" %}
+{% block title %}পোস্ট হিস্ট্রি{% endblock %}
+{% block heading %}পোস্ট হিস্ট্রি{% endblock %}
+{% block subtitle %}আগের সব পোস্টের হিসাব — লিংক, ব্যর্থ হলে কারণ, আবার পাঠানোর বাটন{% endblock %}
+{% block content %}
+{# SOCIAL_PRO_V1: post history (post-now + scheduled sends). #}
+<style>
+.hist-card{box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.hist-row{display:flex;gap:14px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;background:var(--inner)}
+.hist-thumb{width:90px;aspect-ratio:9/16;object-fit:cover;border-radius:8px;background:#000;border:1px solid var(--line)}
+.hist-main{flex:1;min-width:240px}
+</style>
+{% if message %}<div class="card">{{ message }}</div>{% endif %}
+<div class="card hist-card">
+<p class="actions"><a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a>
+<a class="btn secondary" href="/admin/social/scheduled">শিডিউল করা পোস্ট</a>
+<a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a></p>
+{% if not history %}
+<div class="empty-state"><p>এখনো কোনো পোস্টের হিস্ট্রি নেই — প্রথম পোস্ট করলেই এখানে দেখাবে।</p>
+<a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a></div>
+{% endif %}
+{% for e in history %}
+<div class="hist-row">
+<img class="hist-thumb" src="/admin/social/frame/{{ e.video }}" alt="" onerror="this.style.display='none'">
+<div class="hist-main">
+<p><b>{{ e.video }}</b> <span class="muted">· {{ e.created_text }} · {% if e.source == "scheduled" %}শিডিউল থেকে{% else %}সরাসরি পোস্ট{% endif %}</span></p>
+{% if e.caption %}<p class="muted" style="white-space:pre-wrap">{{ e.caption }}</p>{% endif %}
+{% if e.error %}<p style="color:#ef8a8a">{{ e.error }}</p>{% endif %}
+{% if e.results %}
+<table><thead><tr><th>প্ল্যাটফর্ম</th><th>অ্যাকাউন্ট</th><th>ফলাফল</th></tr></thead><tbody>
+{% for r in e.results %}
+<tr><td>{{ r.platform }}</td><td>{{ r.label }}</td>
+<td>{% if r.ok %}পোস্ট হয়েছে{% if r.url %} — <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্টটি দেখুন</a>{% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}{% else %}হয়নি — {{ r.error }}{% endif %}</td></tr>
+{% endfor %}
+</tbody></table>
+{% endif %}
+{% if e.fail_count %}
+<form method="post" action="/admin/social/history" onsubmit="return confirm('ব্যর্থ অ্যাকাউন্টগুলোতে আবার পাঠাবেন? আগে প্ল্যাটফর্মে দেখে নিন পোস্ট আসলে গেছে কিনা।');">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="retry">
+<input type="hidden" name="entry_id" value="{{ e.id }}">
+<button type="submit">আবার পাঠান (ব্যর্থ {{ e.fail_count }}টি)</button></form>
+{% endif %}
+</div>
+</div>
+{% endfor %}
+</div>
+{% endblock %}

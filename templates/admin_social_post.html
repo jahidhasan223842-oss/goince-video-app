@@ -76,7 +76,12 @@ background:radial-gradient(300px 300px at 80% 0%,rgba(236,72,153,.35),transparen
 .pv-avatar{position:relative;width:28px;height:28px;flex-shrink:0}
 .pv-avatar .sp-avatar-fallback{font-size:14px}
 .pv-avatar img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
-@media(max-width:760px){.pf-grid{grid-template-columns:1fr}.sp-layout{grid-template-columns:1fr}.sp-side{position:static}}
+@media(max-width:760px){.pf-grid{grid-template-columns:1fr}.sp-layout{grid-template-columns:1fr}.sp-side{position:static;order:-1}}
+.pv-collapse-summary{display:none}
+@media(max-width:760px){.pv-collapse-summary{display:block;cursor:pointer;font-weight:700;padding:8px 0}}
+.tpl-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.tpl-row select{flex:1;min-width:180px}
+.dup-warn{border:1px solid rgba(251,191,36,.45);border-radius:12px;padding:12px 14px;margin:12px 0;background:rgba(251,191,36,.08);color:#fde68a;line-height:1.6}
 </style>
 {% if message %}<div class="card">{{ message }}</div>{% endif %}
 {% if results %}
@@ -119,6 +124,24 @@ background:radial-gradient(300px 300px at 80% 0%,rgba(236,72,153,.35),transparen
 {% for w in warnings %}<p style="color:#efbf8c">⚠️ {{ w }}</p>{% endfor %}
 <label><span class="sp-step">২</span> ক্যাপশন (আপনার নিজের লেখা — এখানে কোনো ছাড়/অফার লেখা নেই, থাকলেও আপনি নিজে লিখুন)</label>
 <textarea name="caption" id="sharedCaption" rows="5" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit" placeholder="ক্যাপশন লিখুন…">{{ caption }}</textarea>
+<p class="muted"><span id="captionCounter" class="counter">0/5000</span> <span id="captionLimitWarn" style="color:#efbf8c"></span></p>
+{# SOCIAL_PRO_V1: caption templates + hashtag sets (fetch CRUD — no nested forms). #}
+<div class="tpl-row">
+<select id="tplSelect" aria-label="ক্যাপশন টেমপ্লেট">
+<option value="">— সংরক্ষিত টেমপ্লেট বাছুন —</option>
+{% for t in caption_templates %}<option value="{{ t.id }}" data-name="{{ t.name }}" data-body="{{ t.body }}" data-hashtags="{{ t.hashtags }}">{{ t.name }}</option>{% endfor %}
+</select>
+<button type="button" class="secondary" id="tplInsert">টেমপ্লেট বসান</button>
+<button type="button" class="secondary" id="tplEdit">সম্পাদনা</button>
+<button type="button" class="secondary" id="tplDelete">মুছুন</button>
+</div>
+<details class="section"><summary><span class="num">+</span> নতুন টেমপ্লেট সংরক্ষণ করুন</summary><div class="content">
+<input type="hidden" id="tplId" value="">
+<label>টেমপ্লেটের নাম</label><input type="text" id="tplName" placeholder="যেমন: ক্যাশ অন ডেলিভারি">
+<label>লেখা</label><textarea id="tplBody" rows="3" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit" placeholder="সারা দেশে ক্যাশ অন ডেলিভারি। অর্ডার করতে ইনবক্স করুন অথবা goince.com-এ যান।"></textarea>
+<label>হ্যাশট্যাগ</label><input type="text" id="tplHashtags" placeholder="#goince #cashondelivery #bangladesh">
+<p class="actions"><button type="button" class="secondary" id="tplSave">টেমপ্লেট সংরক্ষণ করুন</button> <span class="muted" id="tplMsg"></span></p>
+</div></details>
 <p class="muted">এই ক্যাপশনই প্রতিটি প্ল্যাটফর্মের ঘরে বসে যাবে — চাইলে নিচে প্রতিটা প্ল্যাটফর্মের জন্য আলাদা করে বদলাতে পারবেন। Instagram ক্যাপশন সর্বোচ্চ ২২০০ অক্ষর, Telegram ১০২৪ অক্ষর।</p>
 
 <h2><span class="sp-step">৩</span> থাম্বনেইল</h2>
@@ -152,30 +175,38 @@ background:radial-gradient(300px 300px at 80% 0%,rgba(236,72,153,.35),transparen
 <p class="muted">স্লাইডার টেনে বা উপরের ছবিতে ক্লিক করে ফ্রেম বাছুন — ভিডিওর ওই মুহূর্তের ছবিটিই যাবে। এই ফ্রেম <b>YouTube</b> থাম্বনেইল, <b>TikTok</b> কভার আর <b>Facebook</b> থাম্বনেইল হিসেবে যাবে। Instagram-এ কভার ভিডিওর প্রথম ফ্রেমই থাকবে — ওখানে আলাদা কভার দেওয়া যায় না।</p>
 </div>
 <label class="sp-thumbsrc-row"><input type="radio" name="thumb_source" value="upload" {% if thumb_source == "upload" %}checked{% endif %}> নিজের ছবি আপলোড</label>
+<div id="thumbUploadBox" {% if thumb_source != "upload" %}hidden{% endif %}>
 <label class="upload-box" data-upload style="margin-left:0">
 <input type="file" name="thumb_file" id="thumbFile" accept=".jpg,.jpeg,.png">
 <span class="upload-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg></span>
 <span class="upload-main"><span class="upload-title">থাম্বনেইলের ছবি বাছুন বা এখানে টেনে ছাড়ুন</span>
 <span class="upload-name" data-upload-name>কোনো ফাইল বাছা হয়নি</span></span>
 </label>
+<p class="muted">JPG/PNG, সর্বোচ্চ ২ MB।</p>
 </div>
-<p class="muted">JPG/PNG, সর্বোচ্চ ২ MB। এই ছবি <b>YouTube</b> আর <b>Facebook</b>-এ থাম্বনেইল হিসেবে বসবে (YouTube-এ verified channel লাগে; না বসলে আসল error দেখাবে)। কিছু না দিলে ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।</p>
+</div>
+<p class="muted"> এই ছবি <b>YouTube</b> আর <b>Facebook</b>-এ থাম্বনেইল হিসেবে বসবে (YouTube-এ verified channel লাগে; না বসলে আসল error দেখাবে)। কিছু না দিলে ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।</p>
 <button type="button" class="secondary" id="thumbReset">প্রথম ফ্রেম ব্যবহার করুন</button>
 
 <h2><span class="sp-step">৪</span> কোথায় পোস্ট করবেন</h2>
+{% if not accounts %}
+<div class="dup-warn">এখনো কোনো অ্যাকাউন্ট যুক্ত হয়নি — পোস্ট করতে আগে কানেক্ট করুন। <a class="btn primary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a></div>
+{% else %}
+<label class="sp-dest-row"><input type="checkbox" id="selectAllAccounts" style="width:auto"> <b>সবগুলো বেছে নিন</b></label>
 {% for p in platforms %}
 {% set brand = {'facebook': '#1877F2', 'instagram': '#E1306C', 'tiktok': '#FE2C55', 'youtube': '#FF0000', 'telegram': '#229ED9'}[p.key] %}
 <h3 style="margin-top:16px;display:flex;align-items:center;gap:9px"><span class="plat-badge" style="--brand:{{ brand }};width:30px;height:30px;border-radius:9px;font-size:14px">{{ {'facebook':'f','instagram':'◎','tiktok':'♪','youtube':'▶','telegram':'✈'}[p.key] }}</span> {{ p.label }}</h3>
 {% if p.accounts %}
 <div class="sp-dest">
 {% for a in p.accounts %}
-<label class="sp-dest-row" style="--brand:{{ brand }}"><span class="sp-avatar-wrap"><span class="sp-avatar-fallback">{{ a.label[:1] }}</span>{% if a.picture_url %}<img src="{{ a.picture_url }}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'">{% endif %}</span><input type="checkbox" name="accounts" value="{{ a.id }}" data-platform="{{ p.key }}" data-label="{{ a.label }}" data-picture="{{ a.picture_url }}" style="width:auto"> {{ a.label }}{% if a.expired %} — <span style="color:#efbf8c">মেয়াদ শেষ, আগে আবার যুক্ত করুন</span>{% endif %}</label>
+<label class="sp-dest-row" style="--brand:{{ brand }}"><span class="sp-avatar-wrap"><span class="sp-avatar-fallback">{{ a.label[:1] }}</span>{% if a.picture_url %}<img src="{{ a.picture_url }}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'">{% endif %}</span><input type="checkbox" name="accounts" value="{{ a.id }}" data-platform="{{ p.key }}" data-label="{{ a.label }}" data-picture="{{ a.picture_url }}" style="width:auto" {% if a.id in selected_accounts %}checked{% endif %}> {{ a.label }}{% if a.expired %} — <span style="color:#efbf8c">মেয়াদ শেষ, আগে আবার যুক্ত করুন</span>{% endif %}</label>
 {% endfor %}
 </div>
 {% else %}
 <p class="muted">এখনো যুক্ত হয়নি — <a href="/admin/social">আগে কানেক্ট করুন</a>।</p>
 {% endif %}
 {% endfor %}
+{% endif %}
 
 <h2><span class="sp-step">৫</span> প্রতিটি প্ল্যাটফর্মের লেখা</h2>
 <p class="muted">প্রতিটা প্ল্যাটফর্মের নিয়ম আলাদা — তাই শিরোনাম, বিবরণ আর ট্যাগ আলাদা করে দেওয়া যায়।</p>
@@ -237,14 +268,20 @@ background:radial-gradient(300px 300px at 80% 0%,rgba(236,72,153,.35),transparen
 <div id="scheduleBox" {% if post_mode != "schedule" %}hidden{% endif %} style="margin:8px 0">
 <label>তারিখ ও সময় (ঢাকা সময়)</label>
 <input type="datetime-local" name="schedule_at" id="scheduleAt" value="{{ schedule_at_raw }}">
+<p class="muted">💡 ভালো সময়: রাত ৮–১০টা — তখন বেশি মানুষ অনলাইনে থাকে।</p>
 <p class="muted">⚠️ এটা শুধু এই অ্যাপের নিজের সময়সূচি — Facebook/YouTube-এর নিজের Schedule নয়। সময় হলে অ্যাপটি নিজে পোস্ট করবে। <b>ওই সময় অ্যাপটি চালু থাকতে হবে</b> — পিসি বন্ধ বা অ্যাপ বন্ধ থাকলে চালু করার পরেই পোস্ট যাবে ("দেরিতে পাঠানো" হিসেবে চিহ্নিত থাকবে)।</p>
 </div>
 <p class="muted">শিডিউল করা পোস্ট দেখুন, সময় বদলান বা বাতিল করুন: <a href="/admin/social/scheduled">শিডিউল করা পোস্ট</a>{% if scheduled_count %} ({{ scheduled_count }}টি অপেক্ষায়){% endif %}</p>
 
+{% if duplicate_warning %}<div class="dup-warn"><b>⚠️ ডুপ্লিকেট পোস্টের সতর্কতা</b> — এই ভিডিও আগেই পোস্ট করা হয়েছে ({% for d in duplicate_warning %}{{ d.platform }} — {{ d.label }}{% if d.created_text %} ({{ d.created_text }}){% endif %}{% if not loop.last %}; {% endif %}{% endfor %})।
+<label class="switch-row"><input type="checkbox" name="confirm_duplicate" value="1"> তবুও পোস্ট করুন</label></div>{% endif %}
 <div class="actions"><button type="submit" class="primary" id="postSubmitBtn">{% if post_mode == "schedule" %}শিডিউল করুন{% else %}পোস্ট করুন{% endif %}</button>
-<a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a></div>
+<a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a>
+<a class="btn secondary" href="/admin/social/history">পোস্ট হিস্ট্রি</a></div>
 </div>
 <aside class="sp-side">
+<details id="previewDetails" open>
+<summary class="pv-collapse-summary">প্রিভিউ দেখুন / লুকান</summary>
 <h2>প্রিভিউ — পোস্টের পর কেমন দেখাবে</h2>
 <p class="muted">এটা শুধু ধারণা দেওয়ার প্রিভিউ — আসল প্ল্যাটফর্মে দেখতে কিছুটা আলাদা হতে পারে। অ্যাকাউন্ট যুক্ত না থাকলেও প্রিভিউ দেখা যায়। প্রিভিউতে আসল ভিডিওটিই চলবে — ভিডিওতে ক্লিক করলে চালু/বন্ধ হবে।</p>
 <div class="pv-tabs" role="tablist">
@@ -284,6 +321,7 @@ background:radial-gradient(300px 300px at 80% 0%,rgba(236,72,153,.35),transparen
 <div class="pv-body"><p class="pv-text" id="pv-tg-caption"></p></div>
 </div></div>
 </div>
+</details>
 </aside>
 </div>
 </form>
@@ -417,6 +455,8 @@ background:radial-gradient(300px 300px at 80% 0%,rgba(236,72,153,.35),transparen
     var name=videoSel.value;
     var picker=$("#framePicker");
     if(picker){picker.hidden=src!=="framepick";}
+    var upBox=$("#thumbUploadBox");
+    if(upBox){upBox.hidden=src!=="upload";}
     if(src==="framepick"){
       /* The picked frame: pause both players on it so the frame is
          visible in the main preview and in the phone preview. */
@@ -695,6 +735,66 @@ background:radial-gradient(300px 300px at 80% 0%,rgba(236,72,153,.35),transparen
   [postModeNow,postModeSchedule].forEach(function(r){if(r){r.addEventListener("change",applyPostMode);}});
   if(scheduleAt){scheduleAt.min=localInputValue(new Date(Date.now()+60000));}
   applyPostMode();
+  /* SOCIAL_PRO_V1: main caption counter + limit warnings. */
+  var capEl=$("#sharedCaption"), capCounter=$("#captionCounter"), capWarn=$("#captionLimitWarn");
+  function updCaptionCounter(){
+    var n=(capEl.value||"").length;
+    capCounter.textContent=n+"/5000";
+    capCounter.classList.toggle("over",n>5000);
+    capWarn.textContent=n>5000?"— ৫০০০ অক্ষরের বেশি, পোস্ট হবে না।":
+      n>2200?"— Instagram-এর ২২০০ অক্ষরের সীমা ছাড়িয়েছে।":
+      n>1024?"— Telegram-এর ১০২৪ অক্ষরের সীমা ছাড়িয়েছে।":"";
+  }
+  capEl.addEventListener("input",updCaptionCounter);updCaptionCounter();
+  /* SOCIAL_PRO_V1: select-all destinations. */
+  var selAll=$("#selectAllAccounts");
+  if(selAll){selAll.addEventListener("change",function(){
+    $$('input[name="accounts"]').forEach(function(cb){cb.checked=selAll.checked;});
+    updatePreview();
+  });}
+  /* SOCIAL_PRO_V1: caption templates (fetch CRUD). */
+  function tplMsg(t){var el=$("#tplMsg");if(el){el.textContent=t;}}
+  function tplFetch(data){
+    data.append("csrf_token",document.querySelector('input[name="csrf_token"]').value);
+    return fetch("/admin/social/templates",{method:"POST",body:data,
+      headers:{"X-Requested-With":"fetch"}}).then(function(r){return r.json();});
+  }
+  var tplSelect=$("#tplSelect");
+  function tplChosen(){return tplSelect&&tplSelect.selectedIndex>0?tplSelect.options[tplSelect.selectedIndex]:null;}
+  if($("#tplInsert")){$("#tplInsert").addEventListener("click",function(){
+    var opt=tplChosen();if(!opt){tplMsg("আগে টেমপ্লেট বাছুন।");return;}
+    var text=[opt.getAttribute("data-body")||"",opt.getAttribute("data-hashtags")||""].filter(Boolean).join("\n\n");
+    capEl.value=capEl.value.trim()?capEl.value.trim()+"\n\n"+text:text;
+    capEl.dispatchEvent(new Event("input"));tplMsg("টেমপ্লেট বসানো হয়েছে।");
+  });}
+  if($("#tplEdit")){$("#tplEdit").addEventListener("click",function(){
+    var opt=tplChosen();if(!opt){tplMsg("আগে টেমপ্লেট বাছুন।");return;}
+    $("#tplId").value=opt.value;$("#tplName").value=opt.getAttribute("data-name")||"";
+    $("#tplBody").value=opt.getAttribute("data-body")||"";
+    $("#tplHashtags").value=opt.getAttribute("data-hashtags")||"";
+    var d=$("#tplName").closest("details");if(d){d.open=true;}
+    tplMsg("সম্পাদনা করে সংরক্ষণ করুন।");
+  });}
+  if($("#tplSave")){$("#tplSave").addEventListener("click",function(){
+    var data=new FormData();
+    data.append("action","save");data.append("template_id",$("#tplId").value);
+    data.append("name",$("#tplName").value);data.append("body",$("#tplBody").value);
+    data.append("hashtags",$("#tplHashtags").value);
+    tplFetch(data).then(function(res){
+      tplMsg(res.message||"");
+      if(res.ok){setTimeout(function(){location.reload();},600);}
+    }).catch(function(){tplMsg("সংরক্ষণ ব্যর্থ — আবার চেষ্টা করুন।");});
+  });}
+  if($("#tplDelete")){$("#tplDelete").addEventListener("click",function(){
+    var opt=tplChosen();if(!opt){tplMsg("আগে টেমপ্লেট বাছুন।");return;}
+    if(!confirm("এই টেমপ্লেট মুছে ফেলবেন?")){return;}
+    var data=new FormData();
+    data.append("action","delete");data.append("template_id",opt.value);
+    tplFetch(data).then(function(res){
+      tplMsg(res.message||"");
+      if(res.ok){setTimeout(function(){location.reload();},600);}
+    }).catch(function(){tplMsg("মুছতে ব্যর্থ — আবার চেষ্টা করুন।");});
+  });}
   refreshPhotoOption();
   applyThumbSource();
   updateVideoPreview();

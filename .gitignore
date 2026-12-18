@@ -51,3 +51,7 @@ supplier_clips/
 
 # AI-generated extra photos (user data, regenerated on demand)
 ai_photos/
+
+# Caption templates + post history (user data, no tokens)
+.caption_templates.json
+.post_history.json

@@ -6768,6 +6768,53 @@ def _social_date_text(ts):
     return time.strftime("%Y-%m-%d", time.localtime(ts))
 
 
+def _social_datetime_text(ts):
+    try:
+        ts = float(ts)
+    except (TypeError, ValueError):
+        return ""
+    if ts <= 0:
+        return ""
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+
+
+def _social_expiry_warning(acct, now=None):
+    """Warn before a known token expiry (<=7 days) or when a token has
+    never / not recently been tested. '' when nothing to warn about."""
+    now = float(now if now is not None else time.time())
+    expires_at = acct.get("expires_at")
+    try:
+        expires_at = float(expires_at) if expires_at else None
+    except (TypeError, ValueError):
+        expires_at = None
+    if expires_at:
+        if expires_at <= now:
+            return "Token-এর মেয়াদ শেষ — আবার যুক্ত করুন।"
+        days = (expires_at - now) / 86400
+        if days <= 7:
+            return "Token-এর মেয়াদ শীঘ্রই শেষ হবে (প্রায় %d দিন বাকি) — আগে থেকে আবার যুক্ত করে রাখুন।" % max(1, int(days + 0.5))
+        return ""
+    last = acct.get("last_test_at")
+    try:
+        last = float(last) if last else None
+    except (TypeError, ValueError):
+        last = None
+    if not last:
+        return "এখনো টেস্ট করা হয়নি — টেস্ট চেপে সংযোগ যাচাই করুন।"
+    if now - last > 30 * 86400:
+        return "৩০ দিনের বেশি টেস্ট করা হয়নি — টেস্ট চেপে সংযোগ যাচাই করুন।"
+    return ""
+
+
+def _social_health_text(acct):
+    last = _social_datetime_text(acct.get("last_test_at"))
+    if not last:
+        return "শেষ টেস্ট: এখনো করা হয়নি"
+    ok = acct.get("last_test_ok")
+    state = "ঠিক ছিল" if ok else ("ব্যর্থ হয়েছিল" if ok is False else "করা হয়েছে")
+    return "শেষ টেস্ট: " + last + " (" + state + ")"
+
+
 def _social_mask(value):
     value = str(value or "").strip()
     if not value:
@@ -6883,6 +6930,12 @@ def _social_public_accounts(platform=None):
             "auth_label": auth_label,
             "added_text": _social_date_text(acct.get("added_at")),
             "expires_text": _social_date_text(expires_at) if not expired else "",
+            # SOCIAL_PRO_V1: token health — last Test outcome + expiry
+            # warning. Timestamps only, never token values.
+            "last_test_text": _social_datetime_text(acct.get("last_test_at")),
+            "last_test_ok": acct.get("last_test_ok"),
+            "expiry_warning": _social_expiry_warning(acct),
+            "health_text": _social_health_text(acct),
             # SOCIAL_FIXES_V1: stored Page picture URL (display only) —
             # "" when never fetched or the fetch failed; the UI then shows
             # the account's initial letter instead, never a blank box.
@@ -8052,7 +8105,7 @@ def _social_publish_one(acct, video_path, caption, data, meta=None):
     return ok, url, err, None
 
 
-def _social_test_account(acct, data):
+def _social_test_account_inner(acct, data):
     """Light read-only check that the stored token still works."""
     platform = str(acct.get("platform") or "")
     try:
@@ -8110,6 +8163,212 @@ def _social_test_account(acct, data):
     except Exception as exc:
         return False, "Test-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
     return False, "এই প্ল্যাটফর্মের Test সমর্থিত নয়।"
+
+
+def _social_test_account(acct, data):
+    """SOCIAL_PRO_V1: run the read-only test and stamp last_test_at /
+    last_test_ok on the stored account (health display). The stamp is
+    best-effort — a storage hiccup never changes the test result."""
+    ok, message = _social_test_account_inner(acct, data)
+    account_id = str((acct or {}).get("id") or "")
+    if account_id:
+        try:
+            fresh = _social_load()
+            _social_update_account(fresh, account_id, {
+                "last_test_at": time.time(), "last_test_ok": bool(ok)})
+        except Exception:
+            pass
+    return ok, message
+
+
+
+# SOCIAL_PRO_V1 (2026-12-18): caption templates + post history.
+# - Templates: named caption + hashtag sets donal reuses daily
+#   (.caption_templates.json, gitignored, no secrets).
+# - History: every post attempt (post-now + scheduled sends) is
+#   recorded (.post_history.json, gitignored, NO tokens — account ids
+#   + labels + results only) so past post links / failures are
+#   findable, duplicates can be warned about, and a failed post can
+#   be retried explicitly.
+_CAPTION_TEMPLATES_FILE = _ADMIN_ROOT / ".caption_templates.json"
+_POST_HISTORY_FILE = _ADMIN_ROOT / ".post_history.json"
+_SOCIAL_PRO_LOCK = threading.Lock()
+_POST_HISTORY_MAX = 300
+
+
+def _social_pro_load(path, key):
+    data = _admin_read_json(path, {})
+    if not isinstance(data, dict) or not isinstance(data.get(key), list):
+        return {key: []}
+    return data
+
+
+def _social_pro_save(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                   encoding="utf-8")
+    _admin_os.chmod(tmp, 0o600)
+    tmp.replace(path)
+
+
+def _caption_template_text(tpl):
+    """Template body + hashtags as one insertable caption block."""
+    body = str((tpl or {}).get("body") or "").strip()
+    tags = str((tpl or {}).get("hashtags") or "").strip()
+    if body and tags:
+        return body + "\n\n" + tags
+    return body or tags
+
+
+def _caption_templates():
+    return [t for t in _social_pro_load(_CAPTION_TEMPLATES_FILE, "templates")["templates"]
+            if isinstance(t, dict) and t.get("id")]
+
+
+def _caption_template_save(name, body, hashtags, template_id=""):
+    """Create or update a caption template. Returns (tpl, error)."""
+    name = str(name or "").strip()[:80]
+    body = str(body or "").strip()[:4000]
+    hashtags = str(hashtags or "").strip()[:1000]
+    if not name:
+        return None, "টেমপ্লেটের নাম দিন।"
+    if not body and not hashtags:
+        return None, "টেমপ্লেটের লেখা বা হ্যাশট্যাগ — কমপক্ষে একটা দিন।"
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_CAPTION_TEMPLATES_FILE, "templates")
+        tpl = None
+        if template_id:
+            tpl = next((t for t in data["templates"]
+                        if isinstance(t, dict) and str(t.get("id")) == str(template_id)), None)
+            if tpl is None:
+                return None, "টেমপ্লেটটি পাওয়া যায়নি।"
+        if tpl is None:
+            tpl = {"id": uuid.uuid4().hex, "created_at": time.time()}
+            data["templates"].append(tpl)
+        tpl.update({"name": name, "body": body, "hashtags": hashtags,
+                    "updated_at": time.time()})
+        _social_pro_save(_CAPTION_TEMPLATES_FILE, data)
+        return dict(tpl), None
+
+
+def _caption_template_delete(template_id):
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_CAPTION_TEMPLATES_FILE, "templates")
+        before = len(data["templates"])
+        data["templates"] = [t for t in data["templates"]
+                             if not (isinstance(t, dict)
+                                     and str(t.get("id")) == str(template_id))]
+        if len(data["templates"]) == before:
+            return False, "টেমপ্লেটটি পাওয়া যায়নি।"
+        _social_pro_save(_CAPTION_TEMPLATES_FILE, data)
+    return True, "টেমপ্লেট মুছে ফেলা হয়েছে।"
+
+
+def _caption_template(template_id):
+    return next((t for t in _caption_templates()
+                 if str(t.get("id")) == str(template_id or "")), None)
+
+
+def _post_history():
+    """History entries, newest first."""
+    entries = [e for e in _social_pro_load(_POST_HISTORY_FILE, "posts")["posts"]
+               if isinstance(e, dict) and e.get("id")]
+    return sorted(entries, key=lambda e: float(e.get("created_at") or 0), reverse=True)
+
+
+def _post_history_record(video, caption, results, source="now", fields=None,
+                         thumb_source="frame", cover_ms=0, product_photo_url="",
+                         scheduled_post_id="", error=""):
+    """Record one post attempt. Results are sanitised (ids/labels/links
+    only — never a token). Best-effort: history must never break a post."""
+    try:
+        clean = []
+        for r in results or []:
+            if not isinstance(r, dict):
+                continue
+            clean.append({
+                "account_id": str(r.get("account_id") or ""),
+                "platform": str(r.get("platform") or ""),
+                "platform_key": str(r.get("platform_key") or ""),
+                "label": str(r.get("label") or ""),
+                "ok": bool(r.get("ok")),
+                "url": r.get("url") or None,
+                "note": r.get("note") or None,
+                "error": _social_clean_log(r.get("error")) if r.get("error") else None,
+            })
+        entry = {
+            "id": uuid.uuid4().hex, "created_at": time.time(),
+            "created_text": _social_datetime_text(time.time()),
+            "video": str(video or ""), "caption": str(caption or "")[:5000],
+            "source": str(source or "now"), "results": clean,
+            "fields": {str(k): str(v) for k, v in (fields or {}).items()
+                       if isinstance(v, (str, int, float))},
+            "thumb_source": str(thumb_source or "frame"),
+            "cover_ms": int(cover_ms or 0),
+            "product_photo_url": str(product_photo_url or ""),
+            "scheduled_post_id": str(scheduled_post_id or ""),
+            "error": _social_clean_log(error) if error else "",
+            "ok_count": sum(1 for r in clean if r["ok"]),
+            "fail_count": sum(1 for r in clean if not r["ok"]),
+        }
+        with _SOCIAL_PRO_LOCK:
+            data = _social_pro_load(_POST_HISTORY_FILE, "posts")
+            data["posts"].append(entry)
+            data["posts"] = data["posts"][-_POST_HISTORY_MAX:]
+            _social_pro_save(_POST_HISTORY_FILE, data)
+        return entry
+    except Exception:
+        return None
+
+
+def _social_duplicate_posts(video, account_ids):
+    """Past SUCCESSFUL posts of this exact video to any of these
+    accounts — the duplicate-post warning source."""
+    wanted = {str(a) for a in (account_ids or [])}
+    if not video or not wanted:
+        return []
+    out = []
+    for entry in _post_history():
+        if entry.get("video") != video:
+            continue
+        for r in entry.get("results") or []:
+            if r.get("ok") and str(r.get("account_id") or "") in wanted:
+                out.append({"label": r.get("label") or r.get("platform") or "",
+                            "platform": r.get("platform") or "",
+                            "url": r.get("url"),
+                            "created_text": entry.get("created_text") or ""})
+    return out
+
+
+def _post_history_retry(entry_id):
+    """Explicit retry of a history entry's FAILED accounts only, via
+    the scheduled-send path (claim-before-send, background thread).
+    Returns (ok, message)."""
+    entry = next((e for e in _post_history() if str(e.get("id")) == str(entry_id)), None)
+    if not entry:
+        return False, "হিস্ট্রির পোস্টটি পাওয়া যায়নি।"
+    failed_ids = [r["account_id"] for r in entry.get("results") or []
+                  if not r.get("ok") and r.get("account_id")]
+    if not failed_ids:
+        return False, "এই পোস্টে ব্যর্থ কোনো অ্যাকাউন্ট নেই — আবার পাঠানোর দরকার নেই।"
+    video = str(entry.get("video") or "")
+    if not video or not (OUT / video).is_file():
+        return False, "ভিডিও ফাইল পাওয়া যায়নি: " + video
+    caption = str(entry.get("caption") or "")
+    fields = dict(entry.get("fields") or {})
+    if not fields:
+        fields = _social_prefill_fields(caption, "")
+    labels = {}
+    for aid in failed_ids:
+        acct = _social_account(aid)
+        labels[aid] = str(acct.get("label") if acct else aid)
+    post = _schedule_create(
+        video, failed_ids, caption, fields,
+        str(entry.get("thumb_source") or "frame"),
+        int(entry.get("cover_ms") or 0),
+        str(entry.get("product_photo_url") or ""), time.time(),
+        account_labels=labels)
+    return _schedule_send_now(post["id"])
 
 
 # -- Scheduled posting (in-app only) -------------------------------------
@@ -8382,14 +8641,16 @@ def _schedule_send_post(post):
                 platform_key = str(acct.get("platform") or "") if acct else ""
                 platform_label = _SOCIAL_PLATFORMS.get(platform_key, {}).get("label", "")
                 if not acct:
-                    results.append({"platform": platform_label, "label": label, "ok": False,
+                    results.append({"account_id": str(account_id), "platform_key": platform_key,
+                                    "platform": platform_label, "label": label, "ok": False,
                                     "url": None, "note": None,
                                     "error": "অ্যাকাউন্ট পাওয়া যায়নি (“" + label +
                                              "”) — আবার Connect করুন।"})
                     continue
                 ok, url, err, pub_note = _social_publish_one(
                     acct, video_path, caption, data, meta.get(platform_key))
-                results.append({"platform": platform_label, "label": label, "ok": bool(ok),
+                results.append({"account_id": str(account_id), "platform_key": platform_key,
+                                "platform": platform_label, "label": label, "ok": bool(ok),
                                 "url": url, "note": pub_note,
                                 "error": _social_clean_log(err) if err else None})
             if delete_after and thumb_path:
@@ -8415,6 +8676,13 @@ def _schedule_send_post(post):
         changes = {"status": status, "results": results, "error": final_error,
                    "sent_at": time.time(), "note": note}
         updated = _schedule_update(post_id, changes)
+        _post_history_record(
+            str(post.get("video") or ""), str(post.get("caption") or ""), results,
+            source="scheduled", fields=dict(post.get("fields") or {}),
+            thumb_source=str(post.get("thumb_source") or "frame"),
+            cover_ms=int(post.get("cover_ms") or 0),
+            product_photo_url=str(post.get("product_photo_url") or ""),
+            scheduled_post_id=post_id, error=final_error if error else "")
         return updated or {**post, **changes}
     except Exception as exc:
         # A crash inside the send itself (not a provider error) must
@@ -8484,6 +8752,122 @@ def _schedule_tick(now=None):
     for post in claimed:
         sent.append(_schedule_send_post(post))
     return sent
+
+
+
+def _schedule_edit_caption(post_id, caption):
+    """Edit a scheduled post's caption (not only its time). Per-platform
+    fields that still equal the OLD caption follow the new one; fields
+    donal customised separately are left alone."""
+    caption = str(caption or "")
+    if len(caption) > 5000:
+        return False, "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।"
+    with _SCHEDULE_LOCK:
+        data = _schedule_load()
+        for post in data.get("posts", []):
+            if isinstance(post, dict) and str(post.get("id") or "") == str(post_id or ""):
+                if post.get("status") != "scheduled":
+                    return False, "শুধু সময়সূচি করা পোস্টের ক্যাপশন বদলানো যায়।"
+                old = str(post.get("caption") or "")
+                fields = dict(post.get("fields") or {})
+                for key in ("yt_description", "tt_title", "ig_caption",
+                            "fb_description", "tg_caption"):
+                    if str(fields.get(key) or "") == old:
+                        fields[key] = caption
+                post["caption"] = caption
+                post["fields"] = fields
+                _schedule_save(data)
+                return True, "ক্যাপশন বদলানো হয়েছে।"
+    return False, "পোস্টটি পাওয়া যায়নি।"
+
+
+def _schedule_relative_text(epoch, now=None):
+    """'আর কতক্ষণ পরে' in Bangla for a future epoch."""
+    now = float(now if now is not None else time.time())
+    diff = float(epoch or 0) - now
+    if diff <= 0:
+        return "সময় হয়ে গেছে"
+    mins = int(diff // 60)
+    if mins < 1:
+        return "আর ১ মিনিটের মধ্যে"
+    if mins < 60:
+        return "আর %d মিনিট পরে" % mins
+    hours, rem = divmod(mins, 60)
+    if hours < 24:
+        return "আর %d ঘণ্টা %d মিনিট পরে" % (hours, rem) if rem else "আর %d ঘণ্টা পরে" % hours
+    days, rem_h = divmod(hours, 24)
+    return "আর %d দিন %d ঘণ্টা পরে" % (days, rem_h) if rem_h else "আর %d দিন পরে" % days
+
+
+_BANGLA_WEEKDAYS = ("সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার",
+                    "শুক্রবার", "শনিবার", "রবিবার")
+
+
+def _schedule_day_label(epoch, now=None):
+    now = float(now if now is not None else time.time())
+    day = _sched_dt.datetime.fromtimestamp(float(epoch), tz=_SCHEDULED_TZ).date()
+    today = _sched_dt.datetime.fromtimestamp(now, tz=_SCHEDULED_TZ).date()
+    delta = (day - today).days
+    if delta == 0:
+        return "আজ"
+    if delta == 1:
+        return "আগামীকাল"
+    return "%s (%s)" % (_BANGLA_WEEKDAYS[day.weekday()], day.isoformat())
+
+
+def _schedule_bulk_create(videos, account_ids, caption, template_id,
+                          start_date, time_text):
+    """Weekly bulk schedule: up to 7 videos, one per day from
+    start_date at time_text (Dhaka). A caption template, when chosen,
+    applies to every post. Returns (created_posts, error)."""
+    videos = [str(v or "").strip() for v in (videos or []) if str(v or "").strip()]
+    account_ids = [str(a) for a in (account_ids or []) if str(a).strip()]
+    if not videos:
+        return [], "কমপক্ষে একটি ভিডিও বাছুন।"
+    if len(videos) > 7:
+        return [], "একবারে সর্বোচ্চ ৭টি ভিডিও শিডিউল করা যাবে।"
+    if not account_ids:
+        return [], "কমপক্ষে একটি connected অ্যাকাউন্ট নির্বাচন করুন।"
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", str(start_date or "").strip())
+    t = re.fullmatch(r"(\d{2}):(\d{2})", str(time_text or "21:00").strip() or "21:00")
+    if not m or not t:
+        return [], "শুরুর তারিখ ও সময় সঠিকভাবে দিন।"
+    try:
+        first = _sched_dt.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                                   int(t.group(1)), int(t.group(2)),
+                                   tzinfo=_SCHEDULED_TZ)
+    except ValueError:
+        return [], "তারিখ বা সময় সঠিক নয়।"
+    if first.timestamp() <= time.time():
+        return [], "প্রথম পোস্টের সময় অতীতে — ভবিষ্যতের তারিখ/সময় দিন (যেমন আজ রাত ৯টা পার হয়ে গেলে আগামীকাল থেকে শুরু করুন)।"
+    for video in videos:
+        if Path(video).name != video or not video.startswith("product_ad_") \
+                or not video.endswith(".mp4") or not (OUT / video).is_file():
+            return [], "ভিডিও ফাইল পাওয়া যায়নি: " + video
+    tpl = _caption_template(template_id) if template_id else None
+    if template_id and tpl is None:
+        return [], "ক্যাপশন টেমপ্লেটটি পাওয়া যায়নি।"
+    base_caption = str(caption or "").strip()
+    if tpl:
+        tpl_text = _caption_template_text(tpl)
+        final_caption = (base_caption + "\n\n" + tpl_text) if base_caption else tpl_text
+    else:
+        final_caption = base_caption
+    if len(final_caption) > 5000:
+        return [], "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।"
+    labels = {}
+    for aid in account_ids:
+        acct = _social_account(aid)
+        labels[aid] = str(acct.get("label") if acct else aid)
+    titles = {v["name"]: v.get("title", "") for v in _social_finished_videos()}
+    created = []
+    for i, video in enumerate(videos):
+        when = first + _sched_dt.timedelta(days=i)
+        fields = _social_prefill_fields(final_caption, titles.get(video, ""))
+        created.append(_schedule_create(
+            video, account_ids, final_caption, fields, "frame", 0, "",
+            when.timestamp(), account_labels=labels))
+    return created, None
 
 
 def _schedule_cancel(post_id):
@@ -8854,6 +9238,11 @@ _LIVE_STATE = {
     "reader": None,
     "stop_requested": False,
     "last_error": "",
+    # SOCIAL_PRO_V1: auto-reconnect context (memory only — contains the
+    # stream key inside restart_url, so it is NEVER exposed/logged).
+    "restart": None,
+    "reconnect_attempts": 0,
+    "reconnect_at": None,
 }
 _LIVE_WORKER_STARTED = False
 
@@ -8863,7 +9252,9 @@ def _live_reset_state():
     process — tests stop it first via _live_stop)."""
     with _LIVE_LOCK:
         _LIVE_STATE.update({"status": "off", "session": None, "proc": None,
-                            "reader": None, "stop_requested": False, "last_error": ""})
+                            "reader": None, "stop_requested": False, "last_error": "",
+                            "restart": None, "reconnect_attempts": 0,
+                            "reconnect_at": None})
         _LIVE_STATE["log"].clear()
 
 
@@ -8925,7 +9316,7 @@ def _live_reader(proc):
         pass
 
 
-def _live_start(video_name, destination, duration_minutes=0, label_on=True, session_key=""):
+def _live_start(video_name, destination, duration_minutes=0, label_on=True, session_key="", auto_reconnect=False):
     """Start looping a finished video as a live stream. Returns
     (ok, message). The key never appears in the message or the log."""
     destination = str(destination or "").strip()
@@ -8979,12 +9370,19 @@ def _live_start(video_name, destination, duration_minutes=0, label_on=True, sess
         "destination_label": meta["label"], "started_at": now,
         "started_at_text": _schedule_dhaka_text(now),
         "duration_minutes": duration_minutes, "label_on": bool(label_on),
+        "auto_reconnect": bool(auto_reconnect), "reconnect_attempts": 0,
         "status": "starting", "pid": proc.pid, "video_duration": info.get("duration"),
         "ended_at": None, "end_note": "", "error": "",
     }
     with _LIVE_LOCK:
         _LIVE_STATE.update({"status": "starting", "session": dict(session), "proc": proc,
-                            "stop_requested": False, "last_error": ""})
+                            "stop_requested": False, "last_error": "",
+                            "reconnect_attempts": 0, "reconnect_at": None,
+                            "restart": {"video_path": str(video_path),
+                                        "full_url": full_url,
+                                        "label_on": bool(label_on),
+                                        "deadline": (now + duration_seconds) if duration_seconds else None}
+                            if auto_reconnect else None})
         _LIVE_STATE["log"].clear()
         reader = threading.Thread(target=_live_reader, args=(proc,), daemon=True)
         _LIVE_STATE["reader"] = reader
@@ -9010,7 +9408,8 @@ def _live_stop():
     note = "আপনি বন্ধ করেছেন।" if gone else "বন্ধ করতে বলা হয়েছে, কিন্তু FFmpeg প্রসেসটি এখনো চলছে কিনা যাচাই করুন।"
     with _LIVE_LOCK:
         _LIVE_STATE.update({"status": "stopped", "proc": None, "reader": None,
-                            "stop_requested": False})
+                            "stop_requested": False, "restart": None,
+                            "reconnect_at": None})
         if _LIVE_STATE["session"]:
             _LIVE_STATE["session"]["status"] = "stopped"
             _LIVE_STATE["session"]["ended_at"] = now
@@ -9062,6 +9461,56 @@ def _live_monitor_tick(now=None):
                 return "live"
             return status
         # FFmpeg exited on its own.
+        # SOCIAL_PRO_V1: optional auto-reconnect (max 3 attempts, 10s
+        # apart) using the in-memory restart context. The session/key
+        # may have ended on the platform — after 3 failures it gives
+        # up honestly and marks failed, never loops forever.
+        restart = _LIVE_STATE.get("restart")
+        attempts = int(_LIVE_STATE.get("reconnect_attempts") or 0)
+        deadline = (restart or {}).get("deadline")
+        if (not stop_requested and restart and attempts < 3
+                and not (deadline and now >= deadline)
+                and not (session.get("duration_minutes")
+                         and now - started_at >= int(session["duration_minutes"]) * 60)):
+            reconnect_at = _LIVE_STATE.get("reconnect_at")
+            if reconnect_at is None:
+                _live_close_proc_streams(proc)
+                _LIVE_STATE["proc"] = None
+                _LIVE_STATE["reader"] = None
+                _LIVE_STATE["reconnect_at"] = now + 10
+                _LIVE_STATE["status"] = "starting"
+                session["status"] = "starting"
+                session["end_note"] = "সংযোগ ছিন্ন হয়েছে — আবার যুক্ত করার চেষ্টা হবে…"
+                return "starting"
+            if now < reconnect_at:
+                return status
+            remaining = int(deadline - now) if deadline else 0
+            cmd = _live_build_command(Path(restart["video_path"]),
+                                      restart["full_url"],
+                                      bool(restart.get("label_on")), remaining)
+            try:
+                new_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.PIPE, text=True,
+                                            bufsize=1, start_new_session=True)
+            except Exception:
+                new_proc = None
+            if new_proc is not None:
+                _LIVE_STATE["proc"] = new_proc
+                _LIVE_STATE["reconnect_attempts"] = attempts + 1
+                _LIVE_STATE["reconnect_at"] = None
+                _LIVE_STATE["status"] = "starting"
+                session["status"] = "starting"
+                session["reconnect_attempts"] = attempts + 1
+                session["pid"] = new_proc.pid
+                session["end_note"] = "সংযোগ ছিন্ন হয়েছিল — আবার যুক্ত করা হয়েছে (%d বার)।" % (attempts + 1)
+                reader = threading.Thread(target=_live_reader, args=(new_proc,), daemon=True)
+                _LIVE_STATE["reader"] = reader
+                reader.start()
+                _live_record_session(dict(session))
+                return "starting"
+            _LIVE_STATE["reconnect_attempts"] = attempts + 1
+            _LIVE_STATE["reconnect_at"] = now + 10
+            return status
         log_tail = list(_LIVE_STATE["log"])[-8:]
         _live_close_proc_streams(proc)
         _LIVE_STATE["proc"] = None
@@ -9174,9 +9623,25 @@ def _live_status():
         elapsed = max(0, int(end - float(session["started_at"])))
     dest = session.get("destination") or ""
     _url, key = _live_destination_saved(dest) if dest else ("", "")
+    with _LIVE_LOCK:
+        reconnect_attempts = int(_LIVE_STATE.get("reconnect_attempts") or 0)
+        reconnecting = _LIVE_STATE.get("reconnect_at") is not None
+    if status == "live":
+        connection_text = "সংযোগ ঠিক আছে"
+    elif reconnecting:
+        connection_text = "সংযোগ ছিন্ন — আবার যুক্ত করার চেষ্টা হচ্ছে…"
+    elif status == "starting":
+        connection_text = "সংযোগ যাচাই হচ্ছে…"
+    elif status == "failed":
+        connection_text = "সংযোগ ব্যর্থ হয়েছে"
+    else:
+        connection_text = "বন্ধ আছে"
     return {
         "status": status, "session": session, "log_tail": log_tail,
         "last_error": last_error, "elapsed_seconds": elapsed,
+        "elapsed_text": "%02d:%02d:%02d" % (elapsed // 3600, (elapsed % 3600) // 60, elapsed % 60),
+        "connection_text": connection_text,
+        "reconnect_attempts": reconnect_attempts,
         "loops": loops, "loops_known": loops_known,
         "key_masked": _social_mask(key) if key else "—",
     }
@@ -9249,7 +9714,8 @@ def _admin_social_live_page():
                 request.form.get("destination", ""),
                 duration,
                 request.form.get("label_on") == "1",
-                request.form.get("session_key", ""))
+                request.form.get("session_key", ""),
+                request.form.get("auto_reconnect") == "1")
         elif action == "stop":
             _ok, message = _live_stop()
         else:
@@ -9277,6 +9743,23 @@ def _admin_social_live_page():
         history=_live_history(),
         youtube_restored=bool(keys.get("youtube_restored")),
     )
+
+
+@app.route("/admin/social/live/status.json", methods=["GET"])
+def _admin_social_live_status():
+    """Live status for the page's clock/poll — no key, no RTMP URL."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    state = _live_status()
+    return jsonify({
+        "status": state["status"], "elapsed_seconds": state["elapsed_seconds"],
+        "elapsed_text": state["elapsed_text"],
+        "connection_text": state["connection_text"],
+        "reconnect_attempts": state["reconnect_attempts"],
+        "loops": state["loops"], "loops_known": state["loops_known"],
+        "last_error": state["last_error"],
+    })
 
 
 # -- Routes ---------------------------------------------------------------
@@ -9484,10 +9967,12 @@ def _admin_social_page():
             "masked_client_id": _social_mask(client.get("client_id") or ""),
             "redirect_uri": _social_redirect_uri(key) if meta["kind"] == "oauth" else "",
         })
+    connected = _social_public_accounts()
     return render_template(
         "admin_social.html", csrf=_admin_csrf(), message=message,
         platforms=platforms, manual_only=_SOCIAL_MANUAL_ONLY,
         fb_paste_pages=fb_paste_pages, readd=readd,
+        connected=connected, videos=_social_finished_videos(),
         scheduled_count=len([p for p in _schedule_load().get("posts", [])
                            if isinstance(p, dict) and p.get("status") == "scheduled"]),
     )
@@ -9668,6 +10153,8 @@ def _admin_social_post_page():
     # failed submit so the user does not lose the chosen mode/time.
     post_mode = "now"
     schedule_at_raw = ""
+    selected_accounts = []
+    duplicate_warning = []
     product_photo_url = ""
     product_photo_available = False
     selected_size = ""
@@ -9697,6 +10184,7 @@ def _admin_social_post_page():
             selected_name = request.form.get("video", "").strip()
             caption = request.form.get("caption", "")
             chosen = request.form.getlist("accounts")
+            selected_accounts = list(chosen)
             product_title = ""
             match = next((v for v in videos if v["name"] == selected_name), None)
             if match:
@@ -9752,6 +10240,14 @@ def _admin_social_post_page():
                 message = "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।"
             elif field_error:
                 message = field_error
+            elif _social_duplicate_posts(selected_name, chosen) \
+                    and request.form.get("confirm_duplicate") != "1":
+                duplicate_warning = _social_duplicate_posts(selected_name, chosen)
+                message = ("⚠️ এই ভিডিওটি আগেই পোস্ট করা হয়েছে: " + "; ".join(
+                    (d["platform"] + " — " + d["label"] +
+                     (" (" + d["created_text"] + ")" if d["created_text"] else ""))
+                    for d in duplicate_warning)
+                    + "। তবুও আবার পোস্ট করতে চাইলে নিচের “তবুও পোস্ট করুন” টিক দিয়ে আবার চাপুন।")
             elif post_mode == "schedule":
                 # SOCIAL_SCHEDULE_V1: store the post for the app's own
                 # scheduler instead of posting now. The same validation
@@ -9824,15 +10320,23 @@ def _admin_social_post_page():
                         platform_key = str(acct.get("platform") or "") if acct else ""
                         platform_label = _SOCIAL_PLATFORMS.get(platform_key, {}).get("label", "")
                         if not acct:
-                            results.append({"platform": platform_label, "label": label,
+                            results.append({"account_id": str(account_id),
+                                            "platform_key": platform_key,
+                                            "platform": platform_label, "label": label,
                                             "ok": False, "url": None, "note": None,
                                             "error": "অ্যাকাউন্ট পাওয়া যায়নি — আবার Connect করুন।"})
                             continue
                         ok, url, err, note = _social_publish_one(
                             acct, video_path, caption, data, meta_by_platform.get(platform_key))
-                        results.append({"platform": platform_label, "label": label,
+                        results.append({"account_id": str(account_id),
+                                        "platform_key": platform_key,
+                                        "platform": platform_label, "label": label,
                                         "ok": bool(ok), "url": url, "note": note,
                                         "error": _social_clean_log(err) if err else None})
+                    _post_history_record(
+                        selected_name, caption, results, source="now",
+                        fields=fields, thumb_source=thumb_source,
+                        cover_ms=cover_ms, product_photo_url=product_photo_url)
                     succeeded = sum(1 for r in results if r["ok"])
                     message = f"{succeeded}/{len(results)}টি প্ল্যাটফর্মে পোস্ট হয়েছে।" if succeeded else "কোনো প্ল্যাটফর্মেই পোস্ট হয়নি — নিচে প্রতিটির আসল error দেখুন।"
                     if thumb_note:
@@ -9858,6 +10362,9 @@ def _admin_social_post_page():
             product_photo_available=product_photo_available,
             selected_size=selected_size, cover_ms=cover_ms,
             post_mode=post_mode, schedule_at_raw=schedule_at_raw,
+            selected_accounts=selected_accounts,
+            duplicate_warning=duplicate_warning,
+            caption_templates=_caption_templates(),
             scheduled_count=len([p for p in _schedule_load().get("posts", [])
                                if isinstance(p, dict) and p.get("status") == "scheduled"]),
         )
@@ -9909,6 +10416,23 @@ def _admin_social_scheduled_page():
             _ok, message = _schedule_send_now(post_id)
         elif action == "edit_time":
             _ok, message = _schedule_edit_time(post_id, request.form.get("schedule_at", ""))
+        elif action == "edit_caption":
+            _ok, message = _schedule_edit_caption(post_id, request.form.get("caption", ""))
+        elif action == "bulk_schedule":
+            created, bulk_error = _schedule_bulk_create(
+                request.form.getlist("bulk_videos"),
+                request.form.getlist("bulk_accounts"),
+                request.form.get("bulk_caption", ""),
+                request.form.get("bulk_template", ""),
+                request.form.get("bulk_start_date", ""),
+                request.form.get("bulk_time", "21:00"))
+            if bulk_error:
+                message = bulk_error
+            else:
+                message = ("✅ %dটি পোস্ট শিডিউল হয়েছে — %s থেকে প্রতিদিন %s-এ (ঢাকা সময়) "
+                           "একটা করে যাবে। ওই সময় অ্যাপ চালু থাকতে হবে।"
+                           % (len(created), created[0]["scheduled_at_text"][:10],
+                              created[0]["scheduled_at_text"][11:]))
         else:
             message = "সঠিক কাজ নির্বাচন করুন।"
     data = _schedule_load()
@@ -9933,10 +10457,82 @@ def _admin_social_scheduled_page():
             else:
                 display.append(aid)
         post["account_labels_display"] = display
+    now = time.time()
+    for post in upcoming:
+        post["relative_text"] = _schedule_relative_text(post.get("scheduled_at"), now)
+        post["day_label"] = _schedule_day_label(post.get("scheduled_at"), now)
+    grouped = []
+    for post in upcoming:
+        if not grouped or grouped[-1]["day_label"] != post["day_label"]:
+            grouped.append({"day_label": post["day_label"], "posts": []})
+        grouped[-1]["posts"].append(post)
+    # Week strip: next 7 Dhaka days with counts.
+    today = _sched_dt.datetime.fromtimestamp(now, tz=_SCHEDULED_TZ).date()
+    week = []
+    for i in range(7):
+        day = today + _sched_dt.timedelta(days=i)
+        day_posts = [p for p in upcoming
+                      if _sched_dt.datetime.fromtimestamp(
+                          float(p.get("scheduled_at") or 0), tz=_SCHEDULED_TZ).date() == day]
+        week.append({"label": _schedule_day_label(
+                        _sched_dt.datetime(day.year, day.month, day.day, 12,
+                                           tzinfo=_SCHEDULED_TZ).timestamp(), now),
+                     "count": len(day_posts),
+                     "times": [str(p.get("scheduled_at_text") or "")[11:] for p in day_posts]})
     return render_template(
         "admin_social_scheduled.html", csrf=_admin_csrf(), message=message,
-        upcoming=upcoming, done=done, accounts=account_labels,
+        upcoming=upcoming, grouped_upcoming=grouped, week=week,
+        done=done, accounts=account_labels,
+        videos=_social_finished_videos(),
+        public_accounts=_social_public_accounts(),
+        caption_templates=_caption_templates(),
+        bulk_default_date=(today + _sched_dt.timedelta(days=1)).isoformat(),
     )
+
+
+@app.route("/admin/social/history", methods=["GET", "POST"])
+def _admin_social_history_page():
+    """SOCIAL_PRO_V1: past post attempts — links, failures, retry."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    message = ""
+    if request.method == "POST":
+        if not _admin_csrf_ok():
+            abort(400)
+        if request.form.get("action") == "retry":
+            _ok, message = _post_history_retry(request.form.get("entry_id", ""))
+        else:
+            message = "সঠিক কাজ নির্বাচন করুন।"
+    return render_template(
+        "admin_social_history.html", csrf=_admin_csrf(), message=message,
+        history=_post_history())
+
+
+@app.route("/admin/social/templates", methods=["POST"])
+def _admin_social_templates():
+    """SOCIAL_PRO_V1: caption-template CRUD (fetch from the post page;
+    form posts also work and redirect back)."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if not _admin_csrf_ok():
+        abort(400)
+    action = request.form.get("action", "")
+    if action == "save":
+        tpl, error = _caption_template_save(
+            request.form.get("name", ""), request.form.get("body", ""),
+            request.form.get("hashtags", ""), request.form.get("template_id", ""))
+        ok, message = (tpl is not None), (error or "টেমপ্লেট সংরক্ষণ হয়েছে।")
+    elif action == "delete":
+        ok, message = _caption_template_delete(request.form.get("template_id", ""))
+    else:
+        ok, message = False, "সঠিক কাজ নির্বাচন করুন।"
+    if request.headers.get("X-Requested-With") == "fetch":
+        return jsonify({"ok": bool(ok), "message": message,
+                               "templates": _caption_templates()})
+    session["_admin_flash_message"] = message
+    return redirect(url_for("_admin_social_post_page"))
 
 
 @app.route("/admin/video-settings", methods=["GET"])

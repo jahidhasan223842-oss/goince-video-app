@@ -2978,3 +2978,80 @@ Three professional-UX improvements, rendering itself unchanged:
 - NOT live-verified on donal's PC: `git pull` + restart,
   type a script and watch the estimate, render one real
   video and watch the steps, then post it from the new button.
+
+## 46. Social media + loop-live professional fix (2026-12-18, donal: "সোশ্যাল আর লাইভের সব ঠিক করে দাও")
+
+All 19 audit items (SOCIAL_PRO_V1), posting/scheduling/live logic and
+safety rules unchanged (claim-before-send, no double-send, YouTube
+gate, recorded-video label):
+
+- **Connect page:** Facebook Token path is now FIRST and prominent;
+  the dead Client ID/Secret + OAuth fields and the token guide are
+  collapsed ("উন্নত অপশন" / "কীভাবে Token নেবেন"). Connected-summary
+  chips at the top (Goince ✓ · Moner Abeg ✓). Token health per
+  account: last Test time + outcome (stamped on every Test), expiry
+  warning when a known expiry is ≤7 days away, "never / 30+ days not
+  tested" warning otherwise — timestamps only, never token values.
+  Manual platforms (WhatsApp/Likee/SnackVideo/IMO) collapsed into one
+  compact section with a real video-download button + picker.
+- **Post page:** sticky phone preview (desktop) / collapsible preview
+  (mobile, on top). Main caption live counter (n/5000) with
+  Instagram 2200 / Telegram 1024 limit warnings. Caption templates +
+  hashtag sets: save named templates, one-click insert, edit, delete
+  (`.caption_templates.json`, gitignored; fetch CRUD, no nested
+  forms). "সবগুলো বেছে নিন" select-all; with zero accounts one clear
+  connect prompt instead of five dead rows. Thumbnail upload box only
+  visible when "নিজের ছবি আপলোড" is chosen. Duplicate-post warning:
+  posting the same video to an account it already succeeded on is
+  blocked with a Bangla warning + explicit "তবুও পোস্ট করুন"
+  override (applies to post-now and scheduling). Best-time hint
+  (রাত ৮–১০টা) by the schedule picker.
+- **Post history (new `/admin/social/history`, sidebar link):** every
+  post attempt — post-now and scheduled sends — is recorded
+  (`.post_history.json`, gitignored, account ids/labels/results only,
+  NO tokens): date, video thumbnail/name, caption, per-platform
+  results with post links, failure reasons, and an explicit
+  "আবার পাঠান" retry that re-sends only the failed accounts through
+  the scheduled-send path. History starts from this build — older
+  posts were never recorded and are not invented.
+- **Scheduled page:** weekly bulk schedule — up to 7 videos, daily
+  time (default রাত ৯টা), start date, one action creates one post
+  per day; a caption template can apply to all. Week strip (next 7
+  Dhaka days with counts/times), upcoming grouped by day
+  (আজ/আগামীকাল/weekday) with "আর কতক্ষণ পরে" relative time. Caption
+  edit for scheduled posts (per-platform fields that still equal the
+  old caption follow; customised fields untouched).
+  "অ্যাপ চালু থাকতে হবে" is one short line + expandable detail.
+- **Loop live:** Start button disabled with a clear hint when no
+  video exists/selected; selected-video thumbnail preview before
+  starting; choosing a destination shows only that destination's key
+  panel + one clearly-labelled session-key field (persistent vs
+  per-live wording). Live status card: elapsed clock (HH:MM:SS),
+  connection state, prominent stop, 5-second status polling
+  (`/admin/social/live/status.json`, no key/URL) instead of page
+  reloads, optional alert sound on failure. Optional auto-reconnect
+  (default on in the form): if FFmpeg drops, up to 3 reconnect
+  attempts 10s apart using in-memory context only (the key is never
+  persisted, logged or exposed); after 3 failures it marks failed
+  honestly — the platform session itself may have ended, which no
+  reconnect can fix.
+- **Tests:** new `tests/test_social_pro.py` (18 tests): template
+  CRUD + route, history record/duplicate/retry, post-now history +
+  duplicate block/override, bulk schedule + validation, caption
+  edit, relative/day labels, token-health stamp + expiry warning,
+  connect/post/scheduled/live page UI, live status JSON (no key),
+  auto-reconnect attempt. Existing social/schedule tests updated
+  only to clean the two new state files and to override the new
+  duplicate warning where a test posts the same video twice.
+  Full suite: **268 unittest tests PASS** (250 baseline + 18 new),
+  `py_compile` clean.
+- **Screenshots:** `frame-samples/social-fix/fixed_connect.png`,
+  `fixed_post.png`, `fixed_history.png`, `fixed_scheduled.png`,
+  `fixed_live.png` (1440px) + `fixed_post_mobile.png` (390px), all
+  0px horizontal overflow, visually verified (seeded dummy accounts
+  Goince/Moner Abeg, one template, one history entry, one scheduled
+  post; no real tokens).
+- NOT live-verified on donal's PC: `git pull` + restart, Test on
+  Goince (health stamp appears), post one real video (history +
+  duplicate warning on a second try), bulk-schedule a week, and a
+  short loop-live to see the clock/connection card.

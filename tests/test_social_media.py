@@ -69,7 +69,8 @@ class SocialMediaTests(unittest.TestCase):
         cls.client = app_module.app.test_client()
 
     def setUp(self):
-        for name in (".api_quotas.json", ".api_usage.json", ".social_accounts.json"):
+        for name in (".api_quotas.json", ".api_usage.json", ".social_accounts.json", ".post_history.json",
+                     ".caption_templates.json"):
             try:
                 (ROOT / name).unlink()
             except OSError:
@@ -84,7 +85,8 @@ class SocialMediaTests(unittest.TestCase):
         self.app._AD_VIDEO_JOBS.clear()
         for name in (".api_quotas.json", ".api_usage.json", ".env",
                      ".api_keys.json", ".admin_auth.json",
-                     ".admin_settings.json", ".social_accounts.json"):
+                     ".admin_settings.json", ".social_accounts.json", ".post_history.json",
+                     ".caption_templates.json"):
             try:
                 (ROOT / name).unlink()
             except OSError:
@@ -680,6 +682,9 @@ class SocialMediaTests(unittest.TestCase):
         self.assertIn("https://www.youtube.com/watch?v=YTVID9", resp.get_data(as_text=True))
         self.assertIn("Thumbnail বসানো হয়েছে", resp.get_data(as_text=True))
 
+        # SOCIAL_PRO_V1: same video+account again -> duplicate warning;
+        # the test overrides it explicitly.
+        (ROOT / ".post_history.json").unlink(missing_ok=True)
         resp = post_with_thumb(403, {"error": {"message": "The channel is not verified.", "code": 403}})
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
@@ -1225,6 +1230,7 @@ class SocialMediaTests(unittest.TestCase):
                                return_value=FakeResponse(200, {"id": "YTVID9"})):
             resp = self._post_video(["youtube:UC123"],
                                     extra={"thumb_source": "photo",
+                                           "confirm_duplicate": "1",
                                            "yt_title": "YT Title",
                                            "yt_description": "YT Desc",
                                            "yt_tags": ""})

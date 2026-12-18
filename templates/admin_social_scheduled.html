@@ -20,19 +20,66 @@
 .sp-sched-actions form{margin:0}
 .sp-sched-actions input[type="datetime-local"]{width:auto;margin:0}
 @media(max-width:760px){.sp-sched-actions{flex-direction:column;align-items:stretch}}
+.week-strip{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin:10px 0}
+.week-day{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--inner);text-align:center}
+.week-day b{display:block;font-size:20px}
+@media(max-width:760px){.week-strip{grid-template-columns:repeat(2,1fr)}}
 </style>
 {% if message %}<div class="card">{{ message }}</div>{% endif %}
 <div class="card sp-sched">
-<p class="muted">সময়সূচি শুধু এই অ্যাপের নিজের — Facebook/YouTube-এর নিজের Schedule ব্যবহার হয় না। সময় হলে অ্যাপটি নিজে পোস্ট করবে; <b>ওই সময় অ্যাপটি চালু থাকতে হবে</b>। অ্যাপ বন্ধ থাকলে চালু করার পরেই পোস্ট যাবে — তখন "দেরিতে পাঠানো" লেখা থাকবে, পোস্ট হারাবে না।</p>
-<p class="actions"><a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a> <a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a></p>
+<p class="muted"><b>ওই সময় অ্যাপটি চালু থাকতে হবে।</b>
+<details class="section"><summary><span class="num">?</span> বিস্তারিত</summary><div class="content">
+<p class="muted">সময়সূচি শুধু এই অ্যাপের নিজের — Facebook/YouTube-এর নিজের Schedule ব্যবহার হয় না। সময় হলে অ্যাপটি নিজে পোস্ট করবে। অ্যাপ বন্ধ থাকলে চালু করার পরেই পোস্ট যাবে — তখন "দেরিতে পাঠানো" লেখা থাকবে, পোস্ট হারাবে না।</p>
+</div></details></p>
+<p class="actions"><a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a> <a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a> <a class="btn secondary" href="/admin/social/history">পোস্ট হিস্ট্রি</a></p>
+<h2>আগামী ৭ দিন</h2>
+<div class="week-strip">
+{% for d in week %}<div class="week-day"><span class="muted">{{ d.label }}</span><b>{{ d.count }}</b><span class="muted">{% if d.times %}{{ d.times|join(", ") }}{% else %}কিছু নেই{% endif %}</span></div>{% endfor %}
+</div>
+</div>
+
+<div class="card sp-sched">
+<h2>সাপ্তাহিক বাল্ক শিডিউল — একবারে ৭ দিনের পোস্ট</h2>
+<p class="muted">সর্বোচ্চ ৭টি ভিডিও বাছুন — প্রতিদিন একটা করে যাবে। 💡 ভালো সময়: রাত ৮–১০টা।</p>
+<form method="post" action="/admin/social/scheduled" id="bulkForm">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="bulk_schedule">
+<label>ভিডিও (সর্বোচ্চ ৭টি) <span class="muted" id="bulkCount"></span></label>
+{% if videos %}{% for v in videos %}
+<label class="sp-dest-row" style="display:flex;gap:10px;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:10px;margin:0 0 6px;background:var(--inner)"><input type="checkbox" name="bulk_videos" value="{{ v.name }}" style="width:auto"> {{ v.name }}{% if v.title %} — {{ v.title }}{% endif %} ({{ v.size_mb }} MB)</label>
+{% endfor %}{% else %}<p class="muted">এখনো কোনো তৈরি ভিডিও নেই — আগে <a href="/admin/generate">ভিডিও বানান</a>।</p>{% endif %}
+<label>কোথায় পোস্ট করবেন</label>
+{% if public_accounts %}{% for a in public_accounts %}
+<label class="sp-dest-row" style="display:flex;gap:10px;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:10px;margin:0 0 6px;background:var(--inner)"><input type="checkbox" name="bulk_accounts" value="{{ a.id }}" style="width:auto"> {{ a.label }}</label>
+{% endfor %}{% else %}<p class="muted">এখনো কোনো অ্যাকাউন্ট যুক্ত হয়নি — <a href="/admin/social">আগে কানেক্ট করুন</a>।</p>{% endif %}
+<label>শুরুর তারিখ</label>
+<input type="date" name="bulk_start_date" value="{{ bulk_default_date }}" required>
+<label>প্রতিদিনের সময় (ঢাকা সময়)</label>
+<input type="time" name="bulk_time" value="21:00" required>
+<label>ক্যাপশন টেমপ্লেট (ঐচ্ছিক — সব পোস্টে বসবে)</label>
+<select name="bulk_template"><option value="">— টেমপ্লেট নয় —</option>
+{% for t in caption_templates %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select>
+<label>ক্যাপশন (ঐচ্ছিক)</label>
+<textarea name="bulk_caption" rows="3" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit" placeholder="সব পোস্টের জন্য একই ক্যাপশন…"></textarea>
+<p class="actions"><button type="submit" class="primary">সাপ্তাহিক শিডিউল করুন</button></p>
+</form>
+<script>
+(function(){var boxes=document.querySelectorAll('input[name="bulk_videos"]'),out=document.getElementById('bulkCount');
+function upd(){var n=0;boxes.forEach(function(b){if(b.checked)n++;});
+boxes.forEach(function(b){b.disabled=!b.checked&&n>=7;});
+if(out)out.textContent=n?('('+n+'টি বাছা হয়েছে)'):'';}
+boxes.forEach(function(b){b.addEventListener('change',upd);});upd();})();
+</script>
 </div>
 
 <div class="card sp-sched">
 <h2>অপেক্ষায় ({{ upcoming|length }}টি)</h2>
 {% if not upcoming %}<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div><p>এখনো কোনো শিডিউল করা পোস্ট নেই।</p><a class="btn primary" href="/admin/social/post">পোস্ট শিডিউল করুন</a></div>{% endif %}
-{% for p in upcoming %}
+{% for g in grouped_upcoming %}
+<h3>{{ g.day_label }}</h3>
+{% for p in g.posts %}
 <div style="border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--inner)">
-<p><b>{{ p.video }}</b> — <span class="sp-badge scheduled">অপেক্ষায়</span></p>
+<p><b>{{ p.video }}</b> — <span class="sp-badge scheduled">অপেক্ষায়</span> <span class="muted">{{ p.relative_text }}</span></p>
 <p class="muted">সময়: <b>{{ p.scheduled_at_text }}</b> (ঢাকা সময়) · অ্যাকাউন্ট: {{ p.account_labels_display | join(", ") }}</p>
 {% if p.caption %}<p class="muted" style="white-space:pre-wrap">{{ p.caption }}</p>{% endif %}
 <div class="sp-sched-actions">
@@ -40,13 +87,19 @@
 <form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="edit_time"><input type="hidden" name="post_id" value="{{ p.id }}"><input type="datetime-local" name="schedule_at" value="{{ p.scheduled_at_text[:10] }}T{{ p.scheduled_at_text[11:] }}" required><button type="submit" class="secondary">সময় বদলান</button></form>
 <form method="post" action="/admin/social/scheduled" onsubmit="return confirm('এই পোস্টের সময়সূচি বাতিল করবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="danger">বাতিল করুন</button></form>
 </div>
+<details class="section"><summary><span class="num">✎</span> ক্যাপশন বদলান</summary><div class="content">
+<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="edit_caption"><input type="hidden" name="post_id" value="{{ p.id }}">
+<textarea name="caption" rows="4" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit">{{ p.caption }}</textarea>
+<p class="actions"><button type="submit" class="secondary">ক্যাপশন সংরক্ষণ করুন</button></p></form>
+</div></details>
 </div>
+{% endfor %}
 {% endfor %}
 </div>
 
 <div class="card sp-sched">
 <h2>আগের পোস্টগুলো ({{ done|length }}টি)</h2>
-<p class="muted">এখনো কিছু পাঠানো হয়নি।</p>
+{% if not done %}<p class="muted">এখনো কিছু পাঠানো হয়নি।</p>{% endif %}
 {% for p in done %}
 <div style="border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--inner)">
 <p><b>{{ p.video }}</b> —
