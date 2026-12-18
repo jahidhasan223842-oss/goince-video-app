@@ -3851,6 +3851,330 @@ def _render_supplier_clip_visual(clip_path, clip_info, out_path, work,
             "সাপ্লায়ার ক্লিপের দৃশ্য তৈরি করা যায়নি: " + result.stderr[-900:])
 
 
+# AI_EXTRA_PHOTOS_V1: optional Gemini image-editing extra photos.
+# The product's own gallery photo is the identity reference; Gemini
+# returns three new photos of the SAME product (different angle /
+# lifestyle / close-up). Kept photos join the gallery pool, so the
+# existing shuffle/cycling/photo-interval rules apply unchanged.
+# No kept AI photos = exactly the previous output. Generation needs
+# the same GEMINI_API_KEY already stored for AI scene images
+# (Admin -> API সেটিংস); without it the button explains that in
+# Bangla and video generation still works without the extra photos.
+AI_EXTRA_PHOTO_COUNT = 3
+AI_EXTRA_PHOTO_MAX_BYTES = 12 * 1024 * 1024
+AI_EXTRA_PHOTO_MODEL_DEFAULT = "gemini-2.5-flash-image"
+AI_EXTRA_PHOTO_LABELS = (
+    "অন্য অ্যাঙ্গেল",
+    "বাসা / রান্নাঘরে",
+    "কাছ থেকে ডিটেইল",
+)
+
+
+def _ai_photo_dir():
+    return Path(__file__).resolve().parent / "ai_photos"
+
+
+def _ai_photo_path(photo_id):
+    """Resolve a generated-photo id to its file, or None. The id is
+    32 hex chars minted server-side; anything else (including path
+    traversal) is refused — never a caller-supplied path."""
+    photo_id = str(photo_id or "").strip().lower()
+    if not re.fullmatch(r"[a-f0-9]{32}", photo_id):
+        return None
+    path = _ai_photo_dir() / (photo_id + ".jpg")
+    return path if path.is_file() else None
+
+
+def _ai_photo_meta_path(photo_id):
+    return _ai_photo_dir() / (str(photo_id) + ".json")
+
+
+def _ai_photo_delete(photo_id):
+    path = _ai_photo_path(photo_id)
+    removed = False
+    if path is not None:
+        try:
+            path.unlink()
+            removed = True
+        except OSError:
+            pass
+    try:
+        _ai_photo_meta_path(photo_id).unlink()
+    except OSError:
+        pass
+    return removed
+
+
+def _ai_extra_photo_normalize_url(url):
+    value = str(url or "").strip()
+    try:
+        parsed = urlparse(value)
+    except Exception:
+        return value.rstrip("/")
+    if not parsed.scheme or not parsed.netloc:
+        return value.rstrip("/")
+    return (parsed.scheme.lower() + "://" + parsed.netloc.lower()
+            + (parsed.path or "/").rstrip("/")
+            + (("?" + parsed.query) if parsed.query else ""))
+
+
+def _parse_ai_extra_photo_ids(raw):
+    """Kept-photo ids from the form (comma string) or API (list).
+    Deduped, order kept, capped at the 3 generated photos."""
+    if isinstance(raw, (list, tuple)):
+        values = []
+        for item in raw:
+            values.extend(str(item or "").split(","))
+    else:
+        values = str(raw or "").split(",")
+    ids = []
+    for value in values:
+        photo_id = value.strip().lower()
+        if photo_id and photo_id not in ids:
+            ids.append(photo_id)
+    return ids[:AI_EXTRA_PHOTO_COUNT]
+
+
+def _resolve_ai_extra_photo_paths(raw, source_url=None):
+    """Validate kept ids -> file paths. Raises a Bangla RuntimeError
+    for a missing photo or photos generated for a different product
+    link (so one product's AI photos never land in another video)."""
+    paths = []
+    for photo_id in _parse_ai_extra_photo_ids(raw):
+        path = _ai_photo_path(photo_id)
+        if path is None:
+            raise RuntimeError(
+                "AI বাড়তি ছবিটি পাওয়া যায়নি — আবার তৈরি করুন।")
+        if source_url:
+            try:
+                meta = json.loads(
+                    _ai_photo_meta_path(photo_id).read_text(
+                        encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                meta = {}
+            made_for = _ai_extra_photo_normalize_url(
+                meta.get("source_url") if isinstance(meta, dict) else "")
+            if made_for and made_for != _ai_extra_photo_normalize_url(source_url):
+                raise RuntimeError(
+                    "AI বাড়তি ছবিগুলো অন্য প্রোডাক্ট লিংকের জন্য তৈরি — "
+                    "এই লিংকের জন্য আবার তৈরি করুন।")
+        paths.append(path)
+    return paths
+
+
+def _load_ai_extra_photo_images(raw, source_url=None):
+    """Kept AI photos as PIL images for the gallery pool."""
+    images = []
+    for path in _resolve_ai_extra_photo_paths(raw, source_url):
+        try:
+            with Image.open(path) as opened:
+                image = ImageOps.exif_transpose(opened).convert("RGB")
+                image.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+                images.append(image.copy())
+        except Exception:
+            raise RuntimeError(
+                "AI বাড়তি ছবিটি পড়া যায়নি — আবার তৈরি করুন।")
+    return images
+
+
+def _ai_extra_photo_prompts(title=""):
+    """The three fixed shots. Every prompt insists on the same
+    product identity and forbids invented text/watermarks."""
+    title = clean(str(title or "the supplied product"))[:160]
+    identity = (
+        "Use the supplied product photo as the strict identity "
+        "reference. Show the SAME product: identical shape, "
+        "proportions, colour, materials, controls, transparent "
+        "parts, logo and visible construction. Do not redesign, "
+        "duplicate, stretch or invent parts of the product, and do "
+        "not invent accessories, certifications, claims or prices. "
+        "Preserve any genuine logo or printed label exactly as in "
+        "the reference. No text, typography, captions, subtitles, "
+        "watermark, border, UI or graphic badges anywhere. "
+        "Photorealistic, one coherent real camera-style photograph, "
+        "not a collage or grid. Vertical portrait composition. "
+        "Product title for context only: " + title + ". "
+    )
+    return [
+        identity + (
+            "Shot 1: the same product from a clearly different "
+            "three-quarter angle on a clean, bright studio "
+            "background with soft commercial lighting, product "
+            "large and fully visible."),
+        identity + (
+            "Shot 2: the same product in a realistic home setting "
+            "that fits the product (a kitchen counter for a kitchen "
+            "product), natural daylight, a few believable everyday "
+            "items nearby, no people and no hands."),
+        identity + (
+            "Shot 3: a close-up detail photograph of the same "
+            "product showing its material, texture and main "
+            "working part, shallow depth of field, soft light."),
+    ]
+
+
+def _ai_extra_photo_key():
+    _load_app_env()
+    return (os.getenv("GEMINI_API_KEY") or "").strip()
+
+
+def _generate_ai_extra_photo(reference_image, prompt, output_path):
+    """One Gemini image-editing call: reference photo + prompt in,
+    one validated JPEG out. Raises Bangla RuntimeErrors; the key
+    travels in the x-goog-api-key header, never in the URL."""
+    import base64
+    import io
+
+    key = _ai_extra_photo_key()
+    if not key:
+        raise RuntimeError(
+            "Gemini API key বসানো নেই — API সেটিংস পেজে "
+            "“Gemini API Key (AI দৃশ্য ও বাড়তি ছবি)” ঘরে key বসিয়ে "
+            "আবার চেষ্টা করুন। key ছাড়াও ভিডিও তৈরি হবে, শুধু "
+            "AI বাড়তি ছবি হবে না।")
+    if reference_image is None:
+        raise RuntimeError("AI ছবির জন্য প্রোডাক্টের ছবি পাওয়া যায়নি।")
+    model = (os.getenv("AI_EXTRA_PHOTOS_MODEL")
+             or AI_EXTRA_PHOTO_MODEL_DEFAULT).strip()
+    image = ImageOps.exif_transpose(reference_image).convert("RGB")
+    image.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=88, optimize=True)
+    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+           + model + ":generateContent")
+    try:
+        response = requests.post(
+            url,
+            headers={"x-goog-api-key": key,
+                     "Content-Type": "application/json"},
+            json={
+                "contents": [{"parts": [
+                    {"text": prompt},
+                    {"inline_data": {
+                        "mime_type": "image/jpeg",
+                        "data": base64.b64encode(
+                            buffer.getvalue()).decode("ascii")}},
+                ]}],
+                "generationConfig": {
+                    "responseModalities": ["TEXT", "IMAGE"]},
+            },
+            timeout=int(os.getenv("AI_EXTRA_PHOTOS_TIMEOUT", "90")),
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            "AI ছবির সার্ভারে পৌঁছানো যায়নি — ইন্টারনেট দেখে "
+            "আবার চেষ্টা করুন। (" + type(exc).__name__ + ")")
+    status = int(getattr(response, "status_code", 0) or 0)
+    if status == 429:
+        raise RuntimeError(
+            "Gemini-এর আজকের সীমা (quota) শেষ হয়ে গেছে — পরে "
+            "আবার চেষ্টা করুন। AI ছবি ছাড়াও ভিডিও তৈরি হবে।")
+    if status in (400, 401, 403):
+        raise RuntimeError(
+            "Gemini API key গ্রহণ করেনি — API সেটিংসে key ঠিক "
+            "আছে কিনা দেখুন। (HTTP " + str(status) + ")")
+    if status >= 400:
+        detail = _api_quota_clean_error(
+            getattr(response, "text", "") or "")
+        raise RuntimeError(
+            "AI ছবি তৈরি হয়নি (HTTP " + str(status) + ")"
+            + (": " + detail if detail else "")
+            + " — আবার চেষ্টা করুন।")
+    try:
+        data = response.json()
+    except Exception:
+        raise RuntimeError("AI ছবির উত্তর পড়া যায়নি — আবার চেষ্টা করুন।")
+    payload = None
+    candidates = data.get("candidates") or []
+    parts = []
+    if candidates and isinstance(candidates[0], dict):
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        inline = part.get("inline_data") or part.get("inlineData") or {}
+        mime = str(inline.get("mime_type")
+                   or inline.get("mimeType") or "")
+        if inline.get("data") and mime.startswith("image/"):
+            try:
+                payload = base64.b64decode(inline["data"], validate=True)
+            except Exception:
+                payload = None
+            break
+    if not payload:
+        raise RuntimeError(
+            "AI কোনো ছবি ফেরত দেয়নি — আবার চেষ্টা করুন।")
+    if len(payload) > AI_EXTRA_PHOTO_MAX_BYTES:
+        raise RuntimeError("AI ছবিটি অস্বাভাবিক বড় — আবার চেষ্টা করুন।")
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_suffix(".tmp.jpg")
+    try:
+        temp.write_bytes(payload)
+        with Image.open(temp) as generated:
+            generated = ImageOps.exif_transpose(generated).convert("RGB")
+            if generated.width < 256 or generated.height < 256:
+                raise RuntimeError(
+                    "AI ছবিটি খুব ছোট এসেছে — আবার চেষ্টা করুন।")
+            generated.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+            generated.save(target, format="JPEG", quality=90,
+                           optimize=True)
+    except RuntimeError:
+        raise
+    except Exception:
+        raise RuntimeError(
+            "AI ছবিটি আসল ছবি হিসেবে পড়া যায়নি — আবার চেষ্টা করুন।")
+    finally:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+    return target
+
+
+def _generate_ai_extra_photos(product, reference_image):
+    """Generate the 3 extra photos. Returns (photos, warning):
+    photos is a list of {id, path, label}; a partial success keeps
+    the photos that worked and warns honestly. Zero success raises
+    the first Bangla error."""
+    if not _ai_extra_photo_key():
+        # Fail fast with the no-key message before any API call.
+        _generate_ai_extra_photo(reference_image, "", Path("unused.jpg"))
+    prompts = _ai_extra_photo_prompts(
+        (product or {}).get("title") if isinstance(product, dict) else "")
+    source_url = (product or {}).get("url") if isinstance(product, dict) else ""
+    photos, errors = [], []
+    for index, prompt in enumerate(prompts):
+        photo_id = uuid.uuid4().hex
+        target = _ai_photo_dir() / (photo_id + ".jpg")
+        try:
+            _generate_ai_extra_photo(reference_image, prompt, target)
+        except RuntimeError as exc:
+            errors.append(str(exc))
+            _ai_photo_delete(photo_id)
+            continue
+        try:
+            _ai_photo_meta_path(photo_id).write_text(
+                json.dumps({
+                    "source_url": str(source_url or ""),
+                    "label": AI_EXTRA_PHOTO_LABELS[index],
+                    "created_at": time.time(),
+                }, ensure_ascii=False),
+                encoding="utf-8")
+        except OSError:
+            pass
+        photos.append({"id": photo_id, "path": str(target),
+                       "label": AI_EXTRA_PHOTO_LABELS[index]})
+    if not photos:
+        raise RuntimeError(errors[0] if errors else
+                           "AI বাড়তি ছবি তৈরি হয়নি — আবার চেষ্টা করুন।")
+    warning = ""
+    if errors:
+        warning = ("৩টার মধ্যে " + "০১২৩"[len(photos)]
+                   + "টা ছবি হয়েছে, বাকিগুলো হয়নি।")
+    return photos, warning
+
+
 def _professional_transition_plan(scene_labels, motions, seed=1, mode="auto",
                                   requested=None):
     """PROFESSIONAL_TRANSITIONS_V1: per-join transition plan.
@@ -4131,7 +4455,7 @@ def _variation_display(plan):
     return " • ".join(p for p in parts if p)
 
 
-def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None, supplier_clip=None, supplier_clip_placement="details"):
+def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None, supplier_clip=None, supplier_clip_placement="details", ai_extra_photos=None):
     """Render a phone-first animated ad with synced Bangla narration and optional licensed BGM."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("FFmpeg ইনস্টল নেই। MP4 তৈরির জন্য FFmpeg ইনস্টল করুন।")
@@ -4176,6 +4500,17 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             "ভুল abstract placeholder ভিডিও তৈরি করা বন্ধ রাখা হয়েছে।"
         )
     product_img = product_images[0]
+    # AI_EXTRA_PHOTOS_V1: kept AI extra photos join the gallery pool
+    # (after the real gallery, hero stays the real first photo), so
+    # shuffle/cycling/photo-interval treat them like gallery photos.
+    # None/empty = exactly the previous output.
+    if ai_extra_photos:
+        _ai_extra_images = _load_ai_extra_photo_images(
+            ai_extra_photos, source_url=p.get("url"))
+        if _ai_extra_images:
+            product_images = product_images + _ai_extra_images
+            print(f"[AI-EXTRA-PHOTOS] kept={len(_ai_extra_images)} "
+                  f"gallery_pool={len(product_images)}", flush=True)
     scenes = list(scenes)
 
     # GLOBAL_AND_SCENE_VISUAL_DIRECTIONS_V1
@@ -4959,6 +5294,13 @@ def admin_generate():
                     flash(_clip_error)
                     return redirect(url_for("admin_generate"), code=303)
                 _form_clip = _clip_info["path"]
+            # AI_EXTRA_PHOTOS_V1: kept AI photo ids from the form;
+            # validated against this product link before rendering.
+            _form_ai_photos = _parse_ai_extra_photo_ids(
+                request.form.get("ai_extra_photo_ids"))
+            if _form_ai_photos:
+                _resolve_ai_extra_photo_paths(
+                    _form_ai_photos, source_url=url)
             video = make_video(
                 product, scenes,
                 voice_provider=_form_voice_provider,
@@ -4969,6 +5311,7 @@ def admin_generate():
                 supplier_clip=_form_clip,
                 supplier_clip_placement=_supplier_clip_placement(
                     request.form.get("supplier_clip_placement")),
+                ai_extra_photos=_form_ai_photos,
             )
             _form_variation_plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
             # GEMINI_SELECTION_AUDIT_V1: record the voice that actually
@@ -5084,7 +5427,7 @@ def _ad_video_progress_current(progress, stage):
     if job_id:
         _ad_video_job_update(job_id, progress=max(1, min(96, int(progress))), stage=str(stage)[:180])
 
-def _ad_video_worker(job_id, url, voice_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None, supplier_clip=None, supplier_clip_placement='details'):
+def _ad_video_worker(job_id, url, voice_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None, supplier_clip=None, supplier_clip_placement='details', ai_extra_photos=None):
     _AD_VIDEO_PROGRESS_LOCAL.job_id = job_id
     _AD_VIDEO_PROGRESS_LOCAL.voice_provider = None
     try:
@@ -5104,7 +5447,7 @@ def _ad_video_worker(job_id, url, voice_provider='auto', edited_scenes=None, sel
                 raise RuntimeError("নিজের লেখা স্ক্রিপ্ট পাওয়া যায়নি।")
             scenes = edited_scenes
             _ad_video_job_update(job_id, progress=30, stage="বিজ্ঞাপনের দৃশ্য প্রস্তুত হচ্ছে…")
-            video = make_video(product, scenes, voice_provider=voice_provider, visual_prompt=visual_prompt, motion_scenes=motion_scenes, visual_directions=visual_directions, video_size=video_size, edge_voice=edge_voice, variation=variation, supplier_clip=supplier_clip, supplier_clip_placement=supplier_clip_placement)
+            video = make_video(product, scenes, voice_provider=voice_provider, visual_prompt=visual_prompt, motion_scenes=motion_scenes, visual_directions=visual_directions, video_size=video_size, edge_voice=edge_voice, variation=variation, supplier_clip=supplier_clip, supplier_clip_placement=supplier_clip_placement, ai_extra_photos=ai_extra_photos)
             provider = getattr(_AD_VIDEO_PROGRESS_LOCAL, "voice_provider", None)
             _ad_video_job_update(job_id, voice_provider=provider)
             # VARIATION_V1: record the applied variation so the job page
@@ -5230,6 +5573,15 @@ def _ad_video_generate_api():
         supplier_clip = str(_clip_path)
     supplier_clip_placement = _supplier_clip_placement(
         payload.get("supplier_clip_placement"))
+    # AI_EXTRA_PHOTOS_V1: kept AI photo ids (list or comma string),
+    # validated against this product link before the job starts.
+    ai_extra_photos = _parse_ai_extra_photo_ids(
+        payload.get("ai_extra_photo_ids"))
+    if ai_extra_photos:
+        try:
+            _resolve_ai_extra_photo_paths(ai_extra_photos, source_url=url)
+        except RuntimeError as exc:
+            return _ad_video_json({"error": str(exc)}, 400)
     job_id = uuid.uuid4().hex
     now = time.time()
     with _AD_VIDEO_JOBS_LOCK:
@@ -5246,7 +5598,7 @@ def _ad_video_generate_api():
         args=(job_id, url, voice_provider,
               edited_scenes, selected_image_index,
               visual_directions.get("global", ""), motion_scenes),
-        kwargs={"visual_directions": visual_directions, "video_size": video_size, "edge_voice": edge_voice, "variation": variation, "supplier_clip": supplier_clip, "supplier_clip_placement": supplier_clip_placement},
+        kwargs={"visual_directions": visual_directions, "video_size": video_size, "edge_voice": edge_voice, "variation": variation, "supplier_clip": supplier_clip, "supplier_clip_placement": supplier_clip_placement, "ai_extra_photos": ai_extra_photos},
         daemon=True,
     )
     worker.start()
@@ -5283,6 +5635,82 @@ def _supplier_clip_remove_api(clip_id):
 @app.route("/supplier-clip/<clip_id>", methods=["GET"])
 def _supplier_clip_preview(clip_id):
     path = _supplier_clip_path(clip_id)
+    if path is None:
+        abort(404)
+    return send_from_directory(path.parent, path.name, max_age=0)
+
+
+# AI_EXTRA_PHOTOS_V1: generate / remove / preview the AI extra
+# photos. Admin wall gates these routes; generation and removal
+# also require the CSRF token from the generate form.
+@app.route("/api/ai-extra-photos", methods=["POST"])
+def _ai_extra_photos_api():
+    if not _admin_csrf_ok():
+        return _ad_video_json({"error": "সেশন মেয়াদ শেষ — পেজ রিলোড করুন।"}, 400)
+    url = clean(request.form.get("url") or "")
+    if not url:
+        return _ad_video_json(
+            {"error": "আগে প্রোডাক্ট লিংক দিন, তারপর AI ছবি বানান।"}, 400)
+    if not re.match(r"^https?://", url, re.I):
+        return _ad_video_json(
+            {"error": "http:// অথবা https:// দিয়ে শুরু হওয়া সঠিক "
+                      "প্রোডাক্ট লিংক দিন।"}, 400)
+    try:
+        _check_public_url(url)
+    except ValueError as exc:
+        return _ad_video_json({"error": str(exc)}, 400)
+    if not _ai_extra_photo_key():
+        return _ad_video_json({
+            "error": "Gemini API key বসানো নেই — API সেটিংস পেজে "
+                     "“Gemini API Key (AI দৃশ্য ও বাড়তি ছবি)” ঘরে key "
+                     "বসিয়ে আবার চেষ্টা করুন। key ছাড়াও ভিডিও "
+                     "তৈরি হবে, শুধু AI বাড়তি ছবি হবে না।",
+            "code": "no_key",
+        }, 400)
+    try:
+        product = fetch_product(url)
+        product["url"] = url
+        import tempfile
+        with tempfile.TemporaryDirectory(
+                dir=str(_ai_photo_dir().parent)) as _tmp:
+            reference_images = _download_ad_product_images(
+                product, Path(_tmp), limit=1)
+        if not reference_images:
+            return _ad_video_json(
+                {"error": "প্রোডাক্টের ছবি পাওয়া যায়নি — লিংকটি "
+                          "দেখে আবার চেষ্টা করুন।"}, 400)
+        photos, warning = _generate_ai_extra_photos(
+            product, reference_images[0])
+    except RuntimeError as exc:
+        return _ad_video_json({"error": str(exc)}, 400)
+    except Exception as exc:
+        return _ad_video_json(
+            {"error": "AI বাড়তি ছবি তৈরি হয়নি: "
+                      + str(exc)[:220]
+                      + " — AI ছবি ছাড়াও ভিডিও তৈরি হবে।"}, 400)
+    return _ad_video_json({
+        "photos": [{
+            "id": photo["id"],
+            "label": photo["label"],
+            "preview_url": url_for("_ai_extra_photo_preview",
+                                   photo_id=photo["id"]),
+        } for photo in photos],
+        "warning": warning,
+        "product_title": clean(str(product.get("title") or ""))[:160],
+    })
+
+
+@app.route("/api/ai-extra-photos/<photo_id>/remove", methods=["POST"])
+def _ai_extra_photo_remove_api(photo_id):
+    if not _admin_csrf_ok():
+        return _ad_video_json({"error": "সেশন মেয়াদ শেষ — পেজ রিলোড করুন।"}, 400)
+    _ai_photo_delete(photo_id)
+    return _ad_video_json({"ok": True})
+
+
+@app.route("/ai-photo/<photo_id>", methods=["GET"])
+def _ai_extra_photo_preview(photo_id):
+    path = _ai_photo_path(photo_id)
     if path is None:
         abort(404)
     return send_from_directory(path.parent, path.name, max_age=0)
@@ -5333,7 +5761,7 @@ _ADMIN_KEY_FIELDS = {
     # it is the key _generate_gemini_ad_scene_image_v1 uses for AI scene
     # images when AD_AI_SCENE_MODE=gemini. Removing the field would break
     # that kept feature, so it stays with an honest label.
-    "GEMINI_API_KEY": "Gemini API Key (AI দৃশ্যের ছবি)",
+    "GEMINI_API_KEY": "Gemini API Key (AI দৃশ্য ও বাড়তি ছবি)",
     "CLOUDFLARE_ACCOUNT_ID": "Cloudflare Account ID",
     "CLOUDFLARE_API_TOKEN": "Cloudflare Workers AI Token",
 }

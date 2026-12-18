@@ -48,3 +48,6 @@ assets/logo_disabled
 
 # Supplier demo clips uploaded by the admin (user data)
 supplier_clips/
+
+# AI-generated extra photos (user data, regenerated on demand)
+ai_photos/

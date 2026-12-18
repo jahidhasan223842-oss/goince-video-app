@@ -43,8 +43,8 @@ key শুধু এই কম্পিউটারেই থাকে, কো�
 <hr><form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_cloudflare"><label>Account ID (সংরক্ষিত থাকলে ঐচ্ছিক)</label><input type="password" name="api_CLOUDFLARE_ACCOUNT_ID" autocomplete="new-password" placeholder="খালি রাখলে সংরক্ষিত Account ID চলবে"><label>API Token (সংরক্ষিত থাকলে ঐচ্ছিক)</label><input type="password" name="api_CLOUDFLARE_API_TOKEN" autocomplete="new-password" placeholder="খালি রাখলে সংরক্ষিত Token চলবে"><button type="submit" class="secondary">সংযোগ টেস্ট করুন (ছবি বানাবে না)</button></form>
 </div></details>
 
-<details class="section"><summary><span class="num">০৩</span><span>Gemini AI দৃশ্যের ছবি <span class="sdesc">AI দৃশ্যের ছবির জন্য আলাদা Gemini key</span></span></summary>
-<div class="content"><p class="muted">AI দৃশ্যের ছবি Gemini দিয়ে বানাতে এই key লাগে। এটি ভয়েসের Gemini key থেকে আলাদা ঘর — একই Google অ্যাকাউন্টের key হলেও এখানে আলাদা করে বসাতে হবে।</p>
+<details class="section"><summary><span class="num">০৩</span><span>Gemini AI ছবি <span class="sdesc">AI দৃশ্য ও বাড়তি ছবির জন্য আলাদা Gemini key</span></span></summary>
+<div class="content"><p class="muted">AI দৃশ্যের ছবি আর “AI দিয়ে ৩টা বাড়তি ছবি” Gemini দিয়ে বানাতে এই key লাগে। এটি ভয়েসের Gemini key থেকে আলাদা ঘর — একই Google অ্যাকাউন্টের key হলেও এখানে আলাদা করে বসাতে হবে।</p>
 <form method="post" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="save_keys">
 {% for item in keys if item.name in ['GEMINI_API_KEY'] %}
 <div class="formfield"><label for="api_{{ item.name }}">{{ item.label }} {% if item.configured %}<span class="badge on">বসানো আছে</span>{% else %}<span class="badge off">বসানো হয়নি</span>{% endif %}{% if item.masked_key %} <span class="muted">{{ item.masked_key }}</span>{% endif %}</label>

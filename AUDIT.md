@@ -2847,3 +2847,76 @@ card clean, no title text anywhere.
   restart, then open the admin panel (desktop + phone) and
   confirm the professional look, sidebar groups, upload
   boxes and mobile menu on his own screen.
+
+## §44 — AI extra photos (2026-12-18)
+
+- Donal approved "AI দিয়ে ৩টা বাড়তি ছবির অপশন যোগ করো":
+  AI looks at the product photo and makes 3 extra photos of
+  the SAME product, which join the gallery rotation.
+- **Engine:** Gemini image editing (`gemini-2.5-flash-image`,
+  env `AI_EXTRA_PHOTOS_MODEL` override) via
+  `generativelanguage.googleapis.com` `generateContent` with
+  the product's first gallery photo as inline reference image
+  and one prompt per shot: (1) different three-quarter angle
+  on a clean studio background, (2) realistic home/kitchen
+  lifestyle setting, hands-free, (3) close-up detail. Every
+  prompt insists on the same product identity (shape, colour,
+  logo, construction) and forbids invented text/watermarks.
+  The key is the existing `GEMINI_API_KEY` already stored for
+  AI scene images (Admin → API সেটিংস, field relabelled
+  "Gemini API Key (AI দৃশ্য ও বাড়তি ছবি)"); it travels in the
+  `x-goog-api-key` header, never in the URL.
+- **UI (generate page only):** "AI দিয়ে ৩টা বাড়তি ছবি
+  (ঐচ্ছিক)" box after the supplier-clip box. Button →
+  progress text → 3 thumbnails with per-photo "ভিডিওতে
+  রাখুন" toggle (default kept) and "সরান" remove, plus
+  "আবার বানান" regenerate (old set deleted server-side).
+  Changing the product link clears the set. Honest warning
+  in the box: "AI ছবিতে প্রোডাক্টের চেহারা একটু বদলাতে
+  পারে, দেখে নিন।" Batch page intentionally unchanged —
+  AI photos are per-product and a batch has many products,
+  so a shared set would put one product's photos in another
+  product's video.
+- **States:** no key → Bangla message pointing to API
+  সেটিংস (`code: no_key`), checked before any fetch/API
+  call; quota (429), key-rejected (400/401/403), network
+  and non-image responses each get an honest Bangla error;
+  partial success keeps the photos that worked with a
+  "৩টার মধ্যে Nটা" warning. Every failure leaves normal
+  video generation working without AI photos.
+- **Storage/validation:** generated JPEGs under gitignored
+  `ai_photos/` (push script also skips the folder), 12 MB
+  payload cap, PIL-validated real image ≥256px, resized to
+  ≤1400px; ids are server-minted 32-hex (traversal refused);
+  a sidecar records the source product link and kept ids
+  are validated against the generate link, so one product's
+  AI photos cannot land in another product's video.
+- **Render:** kept ids flow through the plain form
+  (`ai_extra_photo_ids` hidden field) and the async API
+  into `make_video(ai_extra_photos=...)`; loaded photos are
+  appended to the gallery pool after the real gallery (hero
+  stays the real first photo), so shuffle/cycling/
+  photo-interval rules apply unchanged. No kept photos =
+  exactly the previous output (covered by test).
+- **Tests:** new `tests/test_ai_extra_photos.py` (18 tests,
+  all Gemini HTTP mocked — the VM cannot reach Google APIs,
+  no live result faked): request shape (image+prompt, key
+  header, model), 3-photo flow, partial success, no-key,
+  quota/API/network errors, non-image refusal, keep/remove,
+  mismatch + traversal refusal, gallery-pool inclusion,
+  no-photos unchanged, route generate/preview/remove, page
+  UI, plain-form + async-API plumbing. Full suite:
+  **238 unittest tests PASS** (220 baseline + 18 new),
+  `py_compile` clean.
+- **Demo:** UI screenshot with a mock result state
+  (stand-in gallery photos, labelled as a UI demo in the
+  shot) at `frame-samples/ai-photos/demo_ui.png`,
+  visually verified (button, warning, 3 cards with
+  keep/remove, regenerate).
+- NOT live-verified: real generation needs donal's Gemini
+  key on his PC (key creation was stuck at AI Studio on
+  2026-12-18). On his PC: `git pull` + restart, paste the
+  key in API সেটিংস, enter a product link, press
+  "AI দিয়ে ৩টা বাড়তি ছবি বানান", check the product still
+  looks like itself, keep/remove, then render and confirm
+  kept photos rotate with the gallery.

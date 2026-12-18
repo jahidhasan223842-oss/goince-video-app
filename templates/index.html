@@ -24,6 +24,13 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 .product-gallery{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .productthumb{width:76px;height:76px;object-fit:contain;background:rgba(8,12,32,.85);border:1px solid rgba(129,140,248,.35);border-radius:10px;padding:4px}
 .accent{color:#22d3ee}
+/* AI_EXTRA_PHOTOS_V1 */
+.ai-photo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0 4px}
+.ai-photo-card{border:1px solid rgba(103,232,249,.25);border-radius:14px;padding:10px;background:rgba(9,13,34,.65)}
+.ai-photo-card img{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:10px;background:#0a0f2c;display:block}
+.ai-photo-card .ai-photo-label{font-weight:700;margin:9px 0 2px}
+.ai-photo-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+@media(max-width:700px){.ai-photo-grid{grid-template-columns:1fr}}
 /* MOTION_PREVIEW_V1: live zoom/pan preview — CSS scale/translate that
    mirrors what FFmpeg zoompan does to the still photo (zoom in/out, pan,
    zoom+pan, or nothing for Static). Loops so the movement is visible. */
@@ -404,6 +411,157 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     });
   })();
   </script>
+
+  <!-- AI_EXTRA_PHOTOS_V1 -->
+  <div class="gen-box" id="ai-extra-photos-box">
+    <h3>AI দিয়ে ৩টা বাড়তি ছবি (ঐচ্ছিক)</h3>
+    <p style="margin:0 0 12px;color:#9aa7cf">প্রোডাক্টের ছবি দেখে AI একই প্রোডাক্টের ৩টা নতুন ছবি বানাবে — অন্য অ্যাঙ্গেল, বাসা/রান্নাঘরে, আর কাছ থেকে ডিটেইল। রাখা ছবিগুলো ভিডিওতে গ্যালারির ছবির সাথে ঘুরবে। আগে উপরে প্রোডাক্ট লিংক দিন। Gemini API key লাগবে (API সেটিংসে বসানো থাকে)।</p>
+    <p style="margin:0 0 12px;color:#fbbf24">সতর্কতা: AI ছবিতে প্রোডাক্টের চেহারা একটু বদলাতে পারে, দেখে নিন। পছন্দ না হলে ছবিটা সরিয়ে দিন।</p>
+    <button type="button" id="ai-extra-photos-btn" class="secondary">AI দিয়ে ৩টা বাড়তি ছবি বানান</button>
+    <button type="button" id="ai-extra-photos-regen" class="secondary" hidden>আবার বানান</button>
+    <input type="hidden" id="ai-extra-photo-ids" name="ai_extra_photo_ids" value="">
+    <div id="ai-extra-photos-grid" class="ai-photo-grid" hidden></div>
+    <p id="ai-extra-photos-status" class="muted" style="margin:10px 0 0"></p>
+  </div>
+  <script>
+  // AI_EXTRA_PHOTOS_V1: generate 3 AI photos from the product link,
+  // keep/remove each one; kept ids ride along with the video request
+  // (plain form hidden field + async API collector). No photos kept
+  // = exactly the previous behaviour.
+  (function(){
+    var btn = document.getElementById('ai-extra-photos-btn');
+    var regen = document.getElementById('ai-extra-photos-regen');
+    var grid = document.getElementById('ai-extra-photos-grid');
+    var status = document.getElementById('ai-extra-photos-status');
+    var idsEl = document.getElementById('ai-extra-photo-ids');
+    var urlEl = document.getElementById('url');
+    var csrfEl = document.querySelector('input[name="csrf_token"]');
+    if(!btn || !grid || !idsEl) return;
+    var photos = [];       // [{id,label,preview_url,kept}]
+    var madeForUrl = '';
+    function csrf(){ return csrfEl ? csrfEl.value : ''; }
+    function syncIds(){
+      idsEl.value = photos.filter(function(p){ return p.kept; })
+        .map(function(p){ return p.id; }).join(',');
+    }
+    window.collectAiExtraPhotos = function(){
+      return {ai_extra_photo_ids: idsEl.value};
+    };
+    function removeOnServer(id){
+      var fd = new FormData();
+      fd.append('csrf_token', csrf());
+      fetch('/api/ai-extra-photos/' + encodeURIComponent(id) + '/remove',
+            {method:'POST', body:fd, cache:'no-store'}).catch(function(){});
+    }
+    function render(){
+      grid.replaceChildren();
+      grid.hidden = photos.length === 0;
+      if(regen) regen.hidden = photos.length === 0;
+      photos.forEach(function(photo){
+        var card = document.createElement('div');
+        card.className = 'ai-photo-card';
+        var img = document.createElement('img');
+        img.src = photo.preview_url;
+        img.alt = 'AI বাড়তি ছবি — ' + photo.label;
+        card.appendChild(img);
+        var label = document.createElement('p');
+        label.className = 'ai-photo-label';
+        label.textContent = photo.label;
+        card.appendChild(label);
+        var actions = document.createElement('div');
+        actions.className = 'ai-photo-actions';
+        var keepLabel = document.createElement('label');
+        keepLabel.className = 'switch-row';
+        keepLabel.style.margin = '0';
+        var keep = document.createElement('input');
+        keep.type = 'checkbox';
+        keep.checked = !!photo.kept;
+        keep.addEventListener('change', function(){
+          photo.kept = keep.checked;
+          syncIds();
+          status.textContent = photo.kept
+            ? 'ছবিটা ভিডিওতে রাখা হবে।'
+            : 'ছবিটা ভিডিওতে যাবে না।';
+        });
+        keepLabel.appendChild(keep);
+        keepLabel.appendChild(document.createTextNode(' ভিডিওতে রাখুন'));
+        actions.appendChild(keepLabel);
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'secondary';
+        remove.textContent = 'সরান';
+        remove.addEventListener('click', function(){
+          removeOnServer(photo.id);
+          photos = photos.filter(function(p){ return p.id !== photo.id; });
+          syncIds();
+          render();
+          status.textContent = 'ছবিটা সরানো হয়েছে।';
+        });
+        actions.appendChild(remove);
+        card.appendChild(actions);
+        grid.appendChild(card);
+      });
+      syncIds();
+    }
+    function generate(){
+      var url = urlEl ? urlEl.value.trim() : '';
+      if(!url){
+        status.textContent = 'আগে উপরে প্রোডাক্ট লিংক দিন।';
+        if(urlEl) urlEl.focus();
+        return;
+      }
+      btn.disabled = true;
+      if(regen) regen.disabled = true;
+      var oldText = btn.textContent;
+      btn.textContent = 'AI ছবি বানানো হচ্ছে… একটু সময় লাগবে';
+      status.textContent = 'প্রোডাক্টের ছবি দেখে ৩টা নতুন ছবি বানানো হচ্ছে…';
+      var fd = new FormData();
+      fd.append('csrf_token', csrf());
+      fd.append('url', url);
+      fetch('/api/ai-extra-photos', {method:'POST', body:fd, cache:'no-store'})
+        .then(function(r){ return r.json().then(function(d){ return {ok:r.ok, d:d}; }); })
+        .then(function(res){
+          if(!res.ok || res.d.error){
+            status.textContent = (res.d && res.d.error)
+              || 'AI বাড়তি ছবি তৈরি হয়নি — আবার চেষ্টা করুন।';
+            return;
+          }
+          var oldIds = photos.map(function(p){ return p.id; });
+          photos = (res.d.photos || []).map(function(p){
+            return {id:p.id, label:p.label, preview_url:p.preview_url, kept:true};
+          });
+          madeForUrl = url;
+          oldIds.forEach(function(id){
+            if(!photos.some(function(p){ return p.id === id; })){
+              removeOnServer(id);
+            }
+          });
+          render();
+          status.textContent = (res.d.warning ? res.d.warning + ' ' : '')
+            + 'ছবিগুলো দেখে নিন — রাখা ছবি ভিডিওতে গ্যালারির সাথে ঘুরবে।';
+        })
+        .catch(function(){
+          status.textContent = 'AI বাড়তি ছবি তৈরি হয়নি — আবার চেষ্টা করুন। AI ছবি ছাড়াও ভিডিও তৈরি হবে।';
+        })
+        .finally(function(){
+          btn.disabled = false;
+          if(regen) regen.disabled = false;
+          btn.textContent = oldText;
+        });
+    }
+    btn.addEventListener('click', generate);
+    if(regen) regen.addEventListener('click', generate);
+    if(urlEl) urlEl.addEventListener('input', function(){
+      if(photos.length && urlEl.value.trim() !== madeForUrl){
+        photos.forEach(function(p){ removeOnServer(p.id); });
+        photos = [];
+        madeForUrl = '';
+        render();
+        status.textContent = 'প্রোডাক্ট লিংক বদলেছে — আগের AI ছবি সরানো হয়েছে। নতুন লিংকের জন্য আবার বানান।';
+      }
+    });
+  })();
+  </script>
 <div class="gen-sticky"><button name="make_video" value="yes" type="submit" class="primary">ভিডিও তৈরি করুন</button><span class="muted">প্রোডাক্ট লিংক আর ৫টি স্ক্রিপ্টের ঘর পূরণ করে চাপুন।</span></div>
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p></form></section>
 {% if product %}<section class="panel"><h2>প্রোডাক্ট তথ্য</h2>
@@ -534,7 +692,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
         result.style.display='none';displayed=1;reported=1;stage='';ended=false;startedAt=Date.now();
         headingEl.textContent='সম্পাদিত স্ক্রিপ্ট দিয়ে ভিডিও তৈরি হচ্ছে';stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
         try{
-          const body={url:p.url,voice_provider:document.getElementById('tts-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:editedScenes,product_image_index:Number(result.dataset.productImageIndex||0),motion_scenes:window.collectMotionScenes?window.collectMotionScenes():[],variation:window.collectVariation?window.collectVariation():{mode:'auto'},...(window.collectSupplierClip?window.collectSupplierClip():{})};
+          const body={url:p.url,voice_provider:document.getElementById('tts-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:editedScenes,product_image_index:Number(result.dataset.productImageIndex||0),motion_scenes:window.collectMotionScenes?window.collectMotionScenes():[],variation:window.collectVariation?window.collectVariation():{mode:'auto'},...(window.collectSupplierClip?window.collectSupplierClip():{}),...(window.collectAiExtraPhotos?window.collectAiExtraPhotos():{})};
           const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),cache:'no-store'});
           const out=await response.json();if(!response.ok)throw new Error(out.error||'ভিডিও তৈরি শুরু করা যায়নি।');poll(out.job_id);
         }catch(err){ended=true;hideProgress();restoreButtons();renderError(err.message||String(err));}
@@ -618,7 +776,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     headingEl.textContent='ভিডিও তৈরি হচ্ছে';
     stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
     try{
-      const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,voice_provider:document.getElementById('tts-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:['HOOK','PRODUCT','DETAILS','PRICE','CTA'].map(label=>({label:label,text:(document.getElementById('manual-scene-'+label).value||'').trim()})),motion_scenes:(window.collectMotionScenes?window.collectMotionScenes():[]),variation:window.collectVariation?window.collectVariation():{mode:'auto'},...(window.collectSupplierClip?window.collectSupplierClip():{})}),cache:'no-store'});
+      const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,voice_provider:document.getElementById('tts-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:['HOOK','PRODUCT','DETAILS','PRICE','CTA'].map(label=>({label:label,text:(document.getElementById('manual-scene-'+label).value||'').trim()})),motion_scenes:(window.collectMotionScenes?window.collectMotionScenes():[]),variation:window.collectVariation?window.collectVariation():{mode:'auto'},...(window.collectSupplierClip?window.collectSupplierClip():{}),...(window.collectAiExtraPhotos?window.collectAiExtraPhotos():{})}),cache:'no-store'});
       const data=await response.json();
       if(!response.ok) throw new Error(data.error||'কাজ শুরু করা যায়নি।');
       poll(data.job_id);
