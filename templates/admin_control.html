@@ -10,11 +10,11 @@
 </div>
 <div class="grid"><div class="stat"><span class="muted">API calls</span><h2>{{ system.usage.calls }}</h2></div><div class="stat"><span class="muted">API failures</span><h2>{{ system.usage.failed }}</h2></div><div class="stat"><span class="muted">Characters counted</span><h2>{{ system.usage.characters }}</h2></div><div class="stat"><span class="muted">Estimated cost</span><h2>{% if system.usage.estimated_cost is not none %}${{ '%.4f'|format(system.usage.estimated_cost) }}{% else %}Not configured{% endif %}</h2></div></div>
 <div class="card"><h2>Quick actions</h2><div class="actions">
-<a class="btn" href="/admin">Manage API keys</a><a class="btn secondary" href="/admin/script-settings">Script settings</a><a class="btn secondary" href="/admin/voice-settings">Voice settings</a><a class="btn secondary" href="/admin/api-test">Test an API</a>
+<a class="btn" href="/admin">Manage API keys</a><a class="btn secondary" href="/admin/voice-settings">Voice settings</a><a class="btn secondary" href="/admin/api-test">Test an API</a>
 </div></div>
 <div class="card"><h2>Recent jobs</h2>
 {% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Time / Status</th><th>Progress</th><th>Providers</th><th>Error</th></tr></thead><tbody>
-{% for job in jobs[:8] %}<tr data-job-id="{{ job.id }}"><td>{{ job.updated }}<br><span class="j-status">{{ job.status }}</span><br><small>{{ job.id[:8] }}</small></td><td class="j-progress"><span class="j-pct">{{ job.progress }}</span>%<br><span class="j-stage">{{ job.stage }}</span></td><td>Script: {{ job.script_provider }}<br>Voice: {{ job.voice_provider }}</td><td class="j-error">{{ job.error or '—' }}</td></tr>{% endfor %}
+{% for job in jobs[:8] %}<tr data-job-id="{{ job.id }}"><td>{{ job.updated }}<br><span class="j-status">{{ job.status }}</span><br><small>{{ job.id[:8] }}</small></td><td class="j-progress"><span class="j-pct">{{ job.progress }}</span>%<br><span class="j-stage">{{ job.stage }}</span></td><td>Voice: {{ job.voice_provider }}</td><td class="j-error">{{ job.error or '—' }}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p class="muted">এই server session-এ এখনও কোনো job নেই।</p>{% endif %}
 <p><a href="/admin/jobs">View all recent jobs →</a></p></div>
 <script>

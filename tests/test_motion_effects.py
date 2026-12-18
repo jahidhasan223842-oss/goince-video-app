@@ -143,7 +143,7 @@ class MotionEffectsTests(unittest.TestCase):
                 ],
             })
         self.assertEqual(resp.status_code, 202)
-        got = [m["preset"] for m in captured["args"][8]]
+        got = [m["preset"] for m in captured["args"][6]]
         self.assertEqual(got, ["off", "pan_left", "off", "static"],
                          "off must survive the API allow-list")
 
@@ -186,7 +186,7 @@ class MotionEffectsTests(unittest.TestCase):
             })
         self.assertEqual(resp.status_code, 202)
         # motion_scenes is passed positionally (args[8]) to _ad_video_worker.
-        got = [m["preset"] for m in captured["args"][8]]
+        got = [m["preset"] for m in captured["args"][6]]
         self.assertEqual(got, ["zoom_in_fast", "pan_left", "static",
                                "diag_up_right"],
                          "new presets must not be reset to default")
@@ -216,7 +216,7 @@ class MotionEffectsTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 302)
         specs = captured.get("specs") or []
         self.assertEqual(len(specs), 1)
-        got = [m["preset"] for m in specs[0][6]]
+        got = [m["preset"] for m in specs[0][5]]
         self.assertEqual(got, ["pan_right", "zoom_out_fast", "static",
                                "zoom_in_pan_left"])
 

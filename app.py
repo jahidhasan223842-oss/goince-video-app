@@ -322,28 +322,27 @@ _VOICE_PROVIDER_LABELS = {
     "gemini3": "Gemini (Account 3)", "gemini4": "Gemini (Account 4)",
     "gemini5": "Gemini (Account 5)", "gemini6": "Gemini (Account 6)",
     "gemini7": "Gemini (Account 7)", "gemini8": "Gemini (Account 8)",
-    "googlecloud": "Google Cloud TTS", "elevenlabs": "ElevenLabs",
-    "edge": "Edge TTS", "vexyl": "Vexyl",
+    "edge": "Edge TTS",
 }
 
 
 def _tts_order():
-    _load_script_api_env()
+    _load_app_env()
     # GEMINI_CHAIN_FIRST_V1: default order is the 8 Gemini slots first (1-8),
-    # then the free Edge voice, then vexyl/googlecloud/elevenlabs. Empty
-    # Gemini slots are filtered out below, so with no Gemini key set Edge is
-    # still first, exactly as before.
-    raw = (os.getenv("AD_TTS_ORDER") or "gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,edge,vexyl,googlecloud,elevenlabs").lower()
+    # then the free Edge voice. Empty Gemini slots are filtered out below, so
+    # with no Gemini key set Edge is still first, exactly as before.
+    # AD_TTS_ORDER still controls the slot order and where Edge sits; names
+    # of removed providers in an old saved value are ignored.
+    raw = (os.getenv("AD_TTS_ORDER") or "gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,edge").lower()
     order = []
-    allowed = {"vexyl", "googlecloud", "elevenlabs", "edge"} | set(GEMINI_VOICE_PROVIDERS)
+    allowed = {"edge"} | set(GEMINI_VOICE_PROVIDERS)
     for name in re.split(r"[,\s]+", raw):
         if name in allowed and name not in order:
             order.append(name)
     if "edge" not in order:
         order.append("edge")
     keyed = {provider: _gemini_voice_key_env(i + 1) for i, provider in enumerate(GEMINI_VOICE_PROVIDERS)}
-    keyed.update({"googlecloud": "GOOGLE_APPLICATION_CREDENTIALS", "elevenlabs": "ELEVENLABS_API_KEY"})
-    return [n for n in order if n in ("vexyl", "edge") or (os.getenv(keyed[n]) or "").strip()]
+    return [n for n in order if n == "edge" or (os.getenv(keyed[n]) or "").strip()]
 
 
 def _tts_split(text, max_bytes):
@@ -457,325 +456,15 @@ def _tts_gemini(text, out_path, key_env="GEMINI_TTS_API_KEY", quota_provider="ge
     _tts_pcm_to_mp3(pcm_all, rate, out_path)
 
 
-def _tts_eleven_plan_ok(key):
-    if (os.getenv("ELEVENLABS_ALLOW_FREE_TIER") or "").strip().lower() in ("1", "true", "yes"):
-        return True
-    cached = _TTS_CACHE.get(("tier", key))
-    if cached and time.time() - cached[0] < 300:
-        return cached[1]
-    ok = True
-    try:
-        r = requests.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": key}, timeout=15)
-        if r.status_code == 200 and str(r.json().get("tier", "")).lower() == "free":
-            ok = False
-    except Exception:
-        pass
-    _TTS_CACHE[("tier", key)] = (time.time(), ok)
-    return ok
-
-
-def _tts_eleven_voice(key):
-    configured = (os.getenv("ELEVENLABS_VOICE_ID") or "").strip()
-    if configured:
-        return configured
-    if ("voice", key) in _TTS_CACHE:
-        return _TTS_CACHE[("voice", key)]
-    r = requests.get("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": key}, timeout=20)
-    r.raise_for_status()
-    voices = r.json().get("voices") or []
-    pick = [v for v in voices if str(v.get("category", "")).lower() == "premade"] or voices
-    if not pick:
-        raise RuntimeError("ElevenLabs-এ কোনো ভয়েস পাওয়া যায়নি; .env-এ ELEVENLABS_VOICE_ID দিন")
-    _TTS_CACHE[("voice", key)] = pick[0]["voice_id"]
-    return pick[0]["voice_id"]
-
-
-def _tts_elevenlabs(text, out_path):
-    import tempfile
-    from pathlib import Path as _P
-    key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
-    if not _tts_eleven_plan_ok(key):
-        raise RuntimeError("ElevenLabs ফ্রি প্ল্যানে বাণিজ্যিক ব্যবহার অনুমোদিত নয় (বিজ্ঞাপনের ভিডিও বাণিজ্যিক), তাই বাদ দেওয়া হলো। "
-                           "পেইড প্ল্যান নিন, অথবা শুধু পরীক্ষার জন্য ELEVENLABS_ALLOW_FREE_TIER=1 দিন")
-    model = (os.getenv("ELEVENLABS_MODEL") or "eleven_v3").strip()
-    voice_id = _tts_eleven_voice(key)
-    with tempfile.TemporaryDirectory() as td:
-        files = []
-        for i, chunk in enumerate(_tts_split(text, 2000)):
-            r = requests.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-                              params={"output_format": "mp3_44100_128"},
-                              headers={"xi-api-key": key, "Content-Type": "application/json"},
-                              json={"text": chunk, "model_id": model}, timeout=90)
-            _api_quota_handle_response("elevenlabs", "voice", r)
-            if r.status_code != 200:
-                raise RuntimeError(f"ElevenLabs HTTP {r.status_code}: " + r.text[:160])
-            f = _P(td) / f"part_{i:03d}.mp3"
-            f.write_bytes(r.content)
-            files.append(f)
-        listing = _P(td) / "concat.txt"
-        listing.write_text("".join(f"file '{f.as_posix()}'\n" for f in files), encoding="utf-8")
-        _tts_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-af", _TTS_FILTER,
-                     "-c:a", "libmp3lame", "-b:a", "192k", str(out_path)])
-
-
-
-def _tts_google_cloud(text, out_path):
-    import base64
-    import tempfile
-    from pathlib import Path as _P
-    import google.auth
-    from google.auth.transport.requests import Request
-
-    _load_script_api_env()
-    credentials, _ = google.auth.default(
-        scopes=["https://www.googleapis.com/auth/cloud-platform"]
-    )
-    if not credentials.valid:
-        credentials.refresh(Request())
-
-    voice = (os.getenv("GOOGLE_TTS_VOICE") or "bn-IN-Standard-B").strip()
-    language = (os.getenv("GOOGLE_TTS_LANGUAGE") or "bn-IN").strip()
-    chunks = _tts_split(text, 4000)
-
-    with tempfile.TemporaryDirectory() as td:
-        files = []
-        for i, chunk in enumerate(chunks):
-            if not credentials.valid:
-                credentials.refresh(Request())
-            r = requests.post(
-                "https://texttospeech.googleapis.com/v1/text:synthesize",
-                headers={"Authorization": "Bearer " + credentials.token,
-                         "Content-Type": "application/json"},
-                json={"input": {"text": chunk},
-                      "voice": {"languageCode": language, "name": voice},
-                      "audioConfig": {"audioEncoding": "MP3"}},
-                timeout=90)
-            _api_quota_handle_response("googlecloud", "voice", r)
-            if r.status_code != 200:
-                raise RuntimeError(
-                    f"Google Cloud TTS HTTP {r.status_code}: {r.text[:300]}")
-            f = _P(td) / f"part_{i:03d}.mp3"
-            f.write_bytes(base64.b64decode(r.json()["audioContent"]))
-            files.append(f)
-
-        listing = _P(td) / "concat.txt"
-        listing.write_text(
-            "".join(f"file '{f.as_posix()}'\n" for f in files),
-            encoding="utf-8")
-        _tts_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing),
-                     "-af", _TTS_FILTER, "-c:a", "libmp3lame",
-                     "-b:a", "192k", str(out_path)])
-
-
-
-
-def _tts_vexyl(text, out_path):
-    """Synthesize mixed Bangla/English narration with language-specific Vexyl requests."""
-    import base64
-    import time
-    import tempfile
-    import subprocess
-    from pathlib import Path as _VPath
-
-    _load_script_api_env()
-
-    base = (
-        os.getenv("VEXYL_TTS_URL")
-        or "http://127.0.0.1:8092"
-    ).strip().rstrip("/")
-    api_key = (os.getenv("VEXYL_TTS_API_KEY") or "").strip()
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["X-API-Key"] = api_key
-
-    style = (os.getenv("VEXYL_TTS_STYLE") or "default").strip()
-    max_wait = max(30, min(600, int(os.getenv("VEXYL_TTS_TIMEOUT") or "240")))
-    text = re.sub(r"\s+", " ", str(text or "")).strip()
-
-    if not text:
-        raise ValueError("Vexyl narration text is empty.")
-
-    # Split at script changes, preserving punctuation and spaces.
-    # Digits and punctuation stay with the current language segment.
-    tokens = re.findall(
-        r"[\u0980-\u09FF]+|[A-Za-z]+|[0-9০-৯]+|[^\u0980-\u09FFA-Za-z0-9]+",
-        text,
-    )
-
-    segments = []
-    current_lang = None
-    current_text = ""
-
-    for token in tokens:
-        if re.search(r"[\u0980-\u09FF]", token):
-            lang = "bn-IN"
-        elif re.search(r"[A-Za-z]", token):
-            lang = "en-IN"
-        else:
-            lang = current_lang or "bn-IN"
-
-        if current_lang is None:
-            current_lang = lang
-            current_text = token
-        elif lang == current_lang:
-            current_text += token
-        else:
-            if current_text.strip():
-                segments.append((current_lang, current_text.strip()))
-            current_lang = lang
-            current_text = token
-
-    if current_text.strip():
-        segments.append((current_lang or "bn-IN", current_text.strip()))
-
-    # Merge same-language segments and discard empty fragments.
-    merged = []
-    for lang, part in segments:
-        part = part.strip()
-        if not part:
-            continue
-        if merged and merged[-1][0] == lang:
-            merged[-1] = (lang, merged[-1][1] + " " + part)
-        else:
-            merged.append((lang, part))
-
-    if not merged:
-        raise RuntimeError("Vexyl could not split the narration into valid text.")
-
-    target = _VPath(out_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-
-    def request_wav(segment_text, lang_code, wav_path):
-        response = requests.post(
-            base + "/batch/synthesize",
-            headers=headers,
-            json={"text": segment_text, "lang": lang_code, "style": style},
-            timeout=30,
-        )
-        response.raise_for_status()
-        data = response.json()
-        job_id = data.get("job_id")
-        if not job_id:
-            raise RuntimeError("Vexyl API returned no job_id.")
-
-        deadline = time.monotonic() + max_wait
-        result = None
-        while time.monotonic() < deadline:
-            poll = requests.get(
-                base + "/batch/status/" + str(job_id),
-                headers=headers,
-                timeout=20,
-            )
-            poll.raise_for_status()
-            status_data = poll.json()
-            status = str(status_data.get("status", "")).lower()
-
-            if status == "completed":
-                result = status_data
-                break
-            if status in ("failed", "error"):
-                raise RuntimeError(
-                    "Vexyl synthesis failed: "
-                    + str(status_data.get("error_message") or "unknown error")[:250]
-                )
-            time.sleep(1)
-
-        if result is None:
-            raise TimeoutError(f"Vexyl synthesis timed out for {lang_code}.")
-
-        encoded = result.get("audio_b64")
-        if not encoded:
-            raise RuntimeError("Vexyl completed without audio_b64.")
-
-        try:
-            audio_bytes = base64.b64decode(encoded, validate=True)
-        except Exception as exc:
-            raise RuntimeError("Vexyl returned invalid base64 audio.") from exc
-
-        if len(audio_bytes) < 1000:
-            raise RuntimeError("Vexyl returned empty or too-small audio.")
-
-        wav_path.write_bytes(audio_bytes)
-        if not wav_path.is_file() or wav_path.stat().st_size < 1000:
-            raise RuntimeError("Vexyl WAV output is not usable.")
-
-    with tempfile.TemporaryDirectory(prefix="vexyl-mixed-") as tmp:
-        tmpdir = _VPath(tmp)
-        wav_files = []
-
-        for i, (lang, part) in enumerate(merged):
-            wav = tmpdir / f"segment_{i:03d}.wav"
-            print(
-                f"[VEXYL-MIXED-TTS] segment={i + 1}/{len(merged)} "
-                f"language={lang} chars={len(part)} text={part[:90]!r}"
-            )
-            request_wav(part, lang, wav)
-            wav_files.append(wav)
-
-        # All returned segments are WAV from the Vexyl API.
-        # Concatenate in order and encode one final MP3 narration.
-        listing = tmpdir / "concat.txt"
-        listing.write_text(
-            "".join(
-                "file '" + str(w).replace("'", "'\\''") + "'\n"
-                for w in wav_files
-            ),
-            encoding="utf-8",
-        )
-
-        cmd = [
-            "ffmpeg", "-nostdin", "-y", "-loglevel", "error",
-            "-f", "concat", "-safe", "0", "-i", str(listing),
-            "-vn", "-af", _TTS_FILTER,
-            "-ar", "44100", "-ac", "2",
-            "-c:a", "libmp3lame", "-b:a", "192k",
-            str(target),
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
-
-        if proc.returncode or not target.is_file() or target.stat().st_size < 1000:
-            raise RuntimeError(
-                "Vexyl mixed-language audio merge failed: "
-                + (proc.stderr or "no output")[-800:]
-            )
-
-    print(
-        f"[VEXYL-MIXED-TTS-OK] segments={len(merged)} "
-        f"bytes={target.stat().st_size}"
-    )
-
 def _tts_call(name, text, out_path, bn_voice=None, gemini_voice=None):
     started = time.monotonic()
     try:
         _api_quota_guard(name, "voice", len(str(text or "")))
-        if str(name).startswith("custom_voice_"):
-            from pathlib import Path as _CustomVoicePath
-            cfg = _custom_api_by_provider(name, "voice")
-            response = requests.post(
-                cfg["endpoint"],
-                headers={"Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json"},
-                json={"model": cfg["model"], "input": str(text),
-                      "voice": cfg.get("voice") or "alloy", "response_format": "mp3"},
-                timeout=90,
-            )
-            _api_quota_handle_response(name, "voice", response)
-            response.raise_for_status()
-            audio = response.content
-            if not audio or len(audio) < 128:
-                raise RuntimeError("Custom Voice API থেকে বৈধ audio bytes পাওয়া যায়নি।")
-            _CustomVoicePath(out_path).write_bytes(audio)
-            result = None
-        elif name == "gemini" or re.fullmatch(r"gemini[2-8]", str(name)):
+        if name == "gemini" or re.fullmatch(r"gemini[2-8]", str(name)):
             # GEMINI_VOICE_SLOTS_V1: any of the 8 Gemini slots; a 429/quota
             # failure here raises and _VoiceSession moves to the next slot.
             slot = 1 if name == "gemini" else int(str(name)[6:])
             result = _tts_gemini(text, out_path, key_env=_gemini_voice_key_env(slot), quota_provider=name, gemini_voice=gemini_voice)
-        elif name == "googlecloud":
-            result = _tts_google_cloud(text, out_path)
-        elif name == "elevenlabs":
-            result = _tts_elevenlabs(text, out_path)
-        elif name == "vexyl":
-            result = _tts_vexyl(text, out_path)
         else:
             result = _save_bangla_voice_natural(text, out_path, bn_voice=bn_voice)
         _record_api_usage(name, "voice", len(str(text or "")), True, time.monotonic() - started)
@@ -791,7 +480,7 @@ class _VoiceSession:
     # Picks the first working voice service and keeps it for the whole video (re-does earlier scenes if it has to switch).
 
     def __init__(self, provider_choice="auto", edge_voice=None, gemini_voice=None):
-        _load_script_api_env()
+        _load_app_env()
         # EDGE_BANGLA_VOICES: "female" -> bn-BD-NabanitaNeural, "male" -> bn-BD-PradeepNeural.
         self.edge_voice = EDGE_BANGLA_VOICES.get(
             str(edge_voice or "").strip().lower(), EDGE_BANGLA_VOICES["female"])
@@ -800,10 +489,7 @@ class _VoiceSession:
         choice = str(provider_choice or "auto").strip().lower()
         if choice == "auto":
             self.order = _tts_order()
-        elif choice.startswith("custom_voice_"):
-            _custom_api_by_provider(choice, "voice")
-            self.order = [choice]
-        elif choice in ("vexyl", "googlecloud", "elevenlabs", "edge") or choice in GEMINI_VOICE_PROVIDERS:
+        elif choice == "edge" or choice in GEMINI_VOICE_PROVIDERS:
             # VOICE_EXPLICIT_PROVIDER_FALLBACK_V1:
             # Try the selected provider first, then the others.
             # GEMINI_CHAIN_FIRST_V1: a Gemini choice runs the WHOLE Gemini
@@ -812,12 +498,10 @@ class _VoiceSession:
             if choice in GEMINI_VOICE_PROVIDERS:
                 fallback_order = (
                     [p for p in GEMINI_VOICE_PROVIDERS if p != choice]
-                    + ["edge", "vexyl", "googlecloud", "elevenlabs"]
+                    + ["edge"]
                 )
             else:
-                fallback_order = (
-                    ["edge"] + list(GEMINI_VOICE_PROVIDERS) + ["vexyl", "googlecloud", "elevenlabs"]
-                )
+                fallback_order = ["edge"] + list(GEMINI_VOICE_PROVIDERS)
             configured_order = _tts_order()
             self.order = list(dict.fromkeys(
                 [choice] + fallback_order + configured_order
@@ -1640,9 +1324,8 @@ def fetch_product(url):
         product["fetch_note"] = (note + ("; " if note else "") + "Gallery: " + str(e)[:120])[:350]
     return product
 
-# SCRIPT_API_FALLBACK_V1
 # ENV_LOADER_V2: later lines win, an empty value never beats a real one, a real shell value beats .env
-def _load_script_api_env():
+def _load_app_env():
     _load_admin_api_keys()
     _load_admin_settings()
     env_path = BASE / ".env"
@@ -1702,7 +1385,7 @@ def _record_api_usage(provider, kind, characters, ok, elapsed=0.0, error=""):
             secret_names = ["GEMINI_API_KEY", "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2",
                             "GEMINI_TTS_API_KEY_3", "GEMINI_TTS_API_KEY_4", "GEMINI_TTS_API_KEY_5",
                             "GEMINI_TTS_API_KEY_6", "GEMINI_TTS_API_KEY_7", "GEMINI_TTS_API_KEY_8",
-                            "GROQ_API_KEY", "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "ELEVENLABS_API_KEY"]
+                            "CLOUDFLARE_API_TOKEN"]
             for secret_name in secret_names:
                 secret_value = os.environ.get(secret_name, "").strip()
                 if secret_value:
@@ -1733,7 +1416,7 @@ def _api_usage_summary():
     providers = data.get("providers", {}) if isinstance(data, dict) else {}
     rows = []
     total_calls = total_success = total_failed = total_chars = 0
-    script_chars = voice_chars = 0
+    voice_chars = 0
     for key, item in providers.items() if isinstance(providers, dict) else []:
         if not isinstance(item, dict):
             continue
@@ -1746,19 +1429,16 @@ def _api_usage_summary():
         total_failed += int(row.get("failed", 0) or 0)
         chars = int(row.get("characters", 0) or 0)
         total_chars += chars
-        if row.get("kind") == "script": script_chars += chars
         if row.get("kind") == "voice": voice_chars += chars
     rows.sort(key=lambda r: (r.get("kind", ""), r.get("provider", "")))
     models = _load_admin_settings().get("models", {})
-    try: script_rate = max(0.0, float(models.get("SCRIPT_COST_PER_1K_CHARS_USD", "0") or 0))
-    except (TypeError, ValueError): script_rate = 0.0
     try: voice_rate = max(0.0, float(models.get("VOICE_COST_PER_1K_CHARS_USD", "0") or 0))
     except (TypeError, ValueError): voice_rate = 0.0
-    estimated = (script_chars / 1000 * script_rate + voice_chars / 1000 * voice_rate)
+    estimated = voice_chars / 1000 * voice_rate
     return {"rows": rows, "calls": total_calls, "success": total_success, "failed": total_failed,
-            "characters": total_chars, "script_chars": script_chars, "voice_chars": voice_chars,
-            "script_rate": script_rate, "voice_rate": voice_rate,
-            "estimated_cost": round(estimated, 4) if script_rate or voice_rate else None,
+            "characters": total_chars, "voice_chars": voice_chars,
+            "voice_rate": voice_rate,
+            "estimated_cost": round(estimated, 4) if voice_rate else None,
             "updated_at": data.get("updated_at", "—") if isinstance(data, dict) else "—"}
 
 
@@ -1770,10 +1450,6 @@ def _api_usage_summary():
 _API_QUOTA_FILE = BASE / ".api_quotas.json"
 _API_QUOTA_LOCK = threading.RLock()
 _API_QUOTA_PROVIDERS = [
-    {"id": "script:gemini", "kind": "script", "provider": "gemini", "label": "Gemini (Script)", "description": "Project/model request/token limits are account-specific."},
-    {"id": "script:groq", "kind": "script", "provider": "groq", "label": "Groq (Script)", "description": "Rate-limit headers are captured when returned by the API."},
-    {"id": "script:openrouter", "kind": "script", "provider": "openrouter", "label": "OpenRouter (Script)", "description": "Live key usage/spending limit can be read from the key info endpoint."},
-    {"id": "script:cerebras", "kind": "script", "provider": "cerebras", "label": "Cerebras (Script)", "description": "Account/model limits vary; response headers are captured when available."},
     {"id": "voice:gemini", "kind": "voice", "provider": "gemini", "label": "Gemini TTS (Voice account 1)", "description": "Quota varies by project/model; daily Gemini quota resets at midnight Pacific when applicable."},
     {"id": "voice:gemini2", "kind": "voice", "provider": "gemini2", "label": "Gemini TTS (Voice account 2)", "description": "দ্বিতীয় Gemini TTS অ্যাকাউন্ট"},
     {"id": "voice:gemini3", "kind": "voice", "provider": "gemini3", "label": "Gemini TTS (Voice account 3)", "description": "Gemini TTS অ্যাকাউন্ট ৩"},
@@ -1782,8 +1458,6 @@ _API_QUOTA_PROVIDERS = [
     {"id": "voice:gemini6", "kind": "voice", "provider": "gemini6", "label": "Gemini TTS (Voice account 6)", "description": "Gemini TTS অ্যাকাউন্ট ৬"},
     {"id": "voice:gemini7", "kind": "voice", "provider": "gemini7", "label": "Gemini TTS (Voice account 7)", "description": "Gemini TTS অ্যাকাউন্ট ৭"},
     {"id": "voice:gemini8", "kind": "voice", "provider": "gemini8", "label": "Gemini TTS (Voice account 8)", "description": "Gemini TTS অ্যাকাউন্ট ৮"},
-    {"id": "voice:googlecloud", "kind": "voice", "provider": "googlecloud", "label": "Google Cloud TTS", "description": "Project request quotas vary by voice and project; configure a local app cap if desired."},
-    {"id": "voice:elevenlabs", "kind": "voice", "provider": "elevenlabs", "label": "ElevenLabs (Voice)", "description": "Subscription endpoint reports character count, character limit and next reset when provided."},
     {"id": "voice:edge", "kind": "voice", "provider": "edge", "label": "Edge TTS (Local/no API key)", "description": "No API-key quota exposed; local app caps can still be configured."},
 ]
 
@@ -1892,7 +1566,7 @@ def _api_quota_window_counts(row_id, events=None, now=None):
 
 def _api_quota_clean_error(text):
     text = str(text or "")
-    for name in ("GEMINI_API_KEY", "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2", "GEMINI_TTS_API_KEY_3", "GEMINI_TTS_API_KEY_4", "GEMINI_TTS_API_KEY_5", "GEMINI_TTS_API_KEY_6", "GEMINI_TTS_API_KEY_7", "GEMINI_TTS_API_KEY_8", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "ELEVENLABS_API_KEY"):
+    for name in ("GEMINI_API_KEY", "GEMINI_TTS_API_KEY", "GEMINI_TTS_API_KEY_2", "GEMINI_TTS_API_KEY_3", "GEMINI_TTS_API_KEY_4", "GEMINI_TTS_API_KEY_5", "GEMINI_TTS_API_KEY_6", "GEMINI_TTS_API_KEY_7", "GEMINI_TTS_API_KEY_8", "CLOUDFLARE_API_TOKEN"):
         secret = os.environ.get(name, "").strip()
         if secret: text = text.replace(secret, "[REDACTED]")
     text = re.sub(r"(?i)(authorization\s*[:=]\s*bearer\s+)\S+", r"\1[REDACTED]", text)
@@ -2024,34 +1698,6 @@ def _api_quota_handle_response_unlocked(provider, kind, response):
             reset_at = _api_quota_next_pacific_midnight(now)
             reset_is_estimated = False
             source = "Gemini daily quota reset; midnight Pacific (documented daily reset window)"
-        elif seconds is None and provider == "elevenlabs" and quota_exhausted:
-            key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
-            if key:
-                try:
-                    quota_response = requests.get("https://api.elevenlabs.io/v1/user/subscription",
-                                                 headers={"xi-api-key": key}, timeout=8)
-                    if quota_response.status_code == 200:
-                        raw_reset = quota_response.json().get("next_character_count_reset_unix")
-                        if raw_reset and float(raw_reset) > now:
-                            reset_at = float(raw_reset)
-                            reset_is_estimated = False
-                            source = "ElevenLabs subscription API next character reset"
-                except Exception:
-                    pass
-        elif seconds is None and provider == "openrouter" and quota_exhausted:
-            key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
-            if key:
-                try:
-                    quota_response = requests.get("https://openrouter.ai/api/v1/key",
-                                                  headers={"Authorization": "Bearer " + key}, timeout=8)
-                    if quota_response.status_code == 200:
-                        reset_kind = quota_response.json().get("data", {}).get("limit_reset")
-                        if reset_kind in ("daily", "weekly", "monthly"):
-                            reset_at = _api_quota_next_utc_reset(reset_kind, now)
-                            reset_is_estimated = False
-                            source = f"OpenRouter key limit reset ({reset_kind}, UTC)"
-                except Exception:
-                    pass
 
         if reset_at is None:
             if seconds is None:
@@ -2194,16 +1840,6 @@ def _api_quota_dashboard_rows(now=None):
                     if live.get("reset_at"): provider_reset_at = live.get("reset_at")
         except (TypeError, ValueError):
             pass
-        try:
-            limit_usd = live.get("limit_usd")
-            remaining_usd = live.get("remaining_usd")
-            if limit_usd is not None and remaining_usd is not None and float(limit_usd) > 0:
-                ratios.append((1.0 - max(0.0, float(remaining_usd)) / float(limit_usd)) * 100.0)
-                if float(remaining_usd) <= 0 and provider_status not in ("quota_exhausted", "rate_limited"):
-                    alert_level, provider_status, alert_message = "critical", "quota_exhausted", "OpenRouter key spending/credit limit is exhausted."
-                    if live.get("reset_at"): provider_reset_at = live.get("reset_at")
-        except (TypeError, ValueError):
-            pass
         for metric in live.get("metrics", []) if isinstance(live.get("metrics", []), list) else []:
             try:
                 # Don't keep a stale zero-remaining warning after the provider's reported window reset.
@@ -2269,69 +1905,16 @@ def _api_quota_dashboard_rows(now=None):
     return rows
 
 def _api_quota_refresh_live_unlocked():
-    _load_script_api_env()
+    _load_app_env()
     state = _api_quota_load()
     state.setdefault("snapshots", {})
     results = []
     now = time.time()
 
-    # ElevenLabs exposes the active subscription's used/allowed credits and next reset timestamp.
-    key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
-    row_id = "voice:elevenlabs"
-    if key:
-        try:
-            r = requests.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": key}, timeout=15)
-            if r.status_code == 200:
-                payload = r.json()
-                reset = payload.get("next_character_count_reset_unix")
-                snapshot = {"source": "ElevenLabs subscription API", "fetched_at": now,
-                            "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
-                            "status": "ok", "tier": str(payload.get("tier", "unknown")),
-                            "used_chars": payload.get("character_count"),
-                            "limit_chars": payload.get("character_limit"),
-                            "reset_at": int(reset) if reset else None}
-                state["snapshots"][row_id] = snapshot
-                results.append("ElevenLabs: live character quota refreshed")
-            else:
-                state["snapshots"][row_id] = {"source": "ElevenLabs subscription API", "fetched_at": now, "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "error", "error": f"HTTP {r.status_code}"}
-                results.append(f"ElevenLabs: quota endpoint returned HTTP {r.status_code}")
-        except Exception as exc:
-            state["snapshots"][row_id] = {"source": "ElevenLabs subscription API", "fetched_at": now, "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "error", "error": type(exc).__name__}
-            results.append("ElevenLabs: refresh failed (network/API error)")
-    else:
-        results.append("ElevenLabs: API key not configured")
-
-    # OpenRouter exposes current key usage, remaining spend limit and reset frequency.
-    key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
-    row_id = "script:openrouter"
-    if key:
-        try:
-            r = requests.get("https://openrouter.ai/api/v1/key", headers={"Authorization": "Bearer " + key}, timeout=15)
-            if r.status_code == 200:
-                payload = r.json().get("data", {})
-                reset_kind = payload.get("limit_reset")
-                snapshot = {"source": "OpenRouter current-key API", "fetched_at": now,
-                            "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "ok",
-                            "usage_usd": payload.get("usage"), "usage_daily_usd": payload.get("usage_daily"),
-                            "usage_monthly_usd": payload.get("usage_monthly"), "limit_usd": payload.get("limit"),
-                            "remaining_usd": payload.get("limit_remaining"), "reset_kind": reset_kind,
-                            "reset_at": int(_api_quota_next_utc_reset(reset_kind, now)) if reset_kind in ("daily", "weekly", "monthly") else None,
-                            "is_free_tier": payload.get("is_free_tier")}
-                state["snapshots"][row_id] = snapshot
-                results.append("OpenRouter: live key usage/spend limit refreshed")
-            else:
-                state["snapshots"][row_id] = {"source": "OpenRouter current-key API", "fetched_at": now, "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "error", "error": f"HTTP {r.status_code}"}
-                results.append(f"OpenRouter: quota endpoint returned HTTP {r.status_code}")
-        except Exception as exc:
-            state["snapshots"][row_id] = {"source": "OpenRouter current-key API", "fetched_at": now, "fetched_at_label": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "status": "error", "error": type(exc).__name__}
-            results.append("OpenRouter: refresh failed (network/API error)")
-    else:
-        results.append("OpenRouter: API key not configured")
 
     # Other providers do not expose an account quota endpoint using these basic API keys.
     # Their actual limits are account/model-specific; capture response headers and user-configured local caps instead.
     provider_info = (
-        ("script:gemini", "Gemini Script", "GEMINI_API_KEY", "https://ai.google.dev/gemini-api/docs/rate-limits"),
         ("voice:gemini", "Gemini TTS account 1", "GEMINI_TTS_API_KEY", "https://ai.google.dev/gemini-api/docs/rate-limits"),
         ("voice:gemini2", "Gemini TTS account 2", "GEMINI_TTS_API_KEY_2", "https://ai.google.dev/gemini-api/docs/rate-limits"),
         ("voice:gemini3", "Gemini TTS account 3", "GEMINI_TTS_API_KEY_3", "https://ai.google.dev/gemini-api/docs/rate-limits"),
@@ -2340,9 +1923,6 @@ def _api_quota_refresh_live_unlocked():
         ("voice:gemini6", "Gemini TTS account 6", "GEMINI_TTS_API_KEY_6", "https://ai.google.dev/gemini-api/docs/rate-limits"),
         ("voice:gemini7", "Gemini TTS account 7", "GEMINI_TTS_API_KEY_7", "https://ai.google.dev/gemini-api/docs/rate-limits"),
         ("voice:gemini8", "Gemini TTS account 8", "GEMINI_TTS_API_KEY_8", "https://ai.google.dev/gemini-api/docs/rate-limits"),
-        ("script:groq", "Groq Script", "GROQ_API_KEY", "https://console.groq.com/docs/rate-limits"),
-        ("script:cerebras", "Cerebras Script", "CEREBRAS_API_KEY", "https://inference-docs.cerebras.ai/"),
-        ("voice:googlecloud", "Google Cloud TTS", "GOOGLE_APPLICATION_CREDENTIALS", "https://cloud.google.com/text-to-speech/quotas"),
     )
     for row_id, label, env_name, info_url in provider_info:
         existing = state["snapshots"].get(row_id, {})
@@ -2364,86 +1944,6 @@ def _api_quota_refresh_live_unlocked():
 def _api_quota_refresh_live():
     with _API_QUOTA_LOCK:
         return _api_quota_refresh_live_unlocked()
-
-def _script_api_request(provider, prompt):
-    _load_script_api_env()
-    _api_quota_guard(provider, "script", len(str(prompt or "")))
-    timeout = int(os.environ.get("SCRIPT_API_TIMEOUT", "35"))
-    custom_cfg = _custom_api_by_provider(provider, "script") if str(provider).startswith("custom_script_") else None
-    if custom_cfg:
-        headers = {"Authorization": f"Bearer {custom_cfg['key']}", "Content-Type": "application/json"}
-        response = requests.post(
-            custom_cfg["endpoint"], headers=headers,
-            json={"model": custom_cfg["model"],
-                  "messages": [
-                      {"role": "system", "content": "Write factual, concise Bengali product ads. Return only valid JSON."},
-                      {"role": "user", "content": prompt}],
-                  "temperature": 0.65,
-                  "response_format": {"type": "json_object"}},
-            timeout=timeout,
-        )
-        _api_quota_handle_response(provider, "script", response)
-        response.raise_for_status()
-        data = response.json()
-        text = data["choices"][0]["message"]["content"]
-    elif provider == "gemini":
-        key = os.environ.get("GEMINI_API_KEY", "").strip()
-        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
-        if not key:
-            raise RuntimeError("GEMINI_API_KEY সেট করা নেই")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        response = requests.post(
-            url, params={"key": key},
-            json={"contents": [{"parts": [{"text": prompt}]}],
-                  "generationConfig": {"temperature": 0.65, "responseMimeType": "application/json"}},
-            timeout=timeout,
-        )
-        _api_quota_handle_response(provider, "script", response)
-        response.raise_for_status()
-        data = response.json()
-        text = "".join(part.get("text", "") for part in data["candidates"][0]["content"]["parts"])
-    else:
-        configs = {
-            "priyo": {"key": os.environ.get("PRIYO_API_KEY", "").strip(),
-                      "url": "https://forge.priyo.com/v1/chat/completions",
-                      "model": os.environ.get("PRIYO_MODEL", "priyo-default").strip()},
-            "groq": {"key": os.environ.get("GROQ_API_KEY", "").strip(),
-                     "url": "https://api.groq.com/openai/v1/chat/completions",
-                     "model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile").strip()},
-            "openrouter": {"key": os.environ.get("OPENROUTER_API_KEY", "").strip(),
-                           "url": "https://openrouter.ai/api/v1/chat/completions",
-                           "model": os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip()},
-            "cerebras": {"key": os.environ.get("CEREBRAS_API_KEY", "").strip(),
-                         "url": "https://api.cerebras.ai/v1/chat/completions",
-                         "model": os.environ.get("CEREBRAS_MODEL", "llama-3.3-70b").strip()},
-        }
-        cfg = configs[provider]
-        if not cfg["key"]:
-            raise RuntimeError(f"{provider.upper()}_API_KEY সেট করা নেই")
-        headers = {"Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json"}
-        if provider == "openrouter":
-            headers["HTTP-Referer"] = "http://localhost"
-            headers["X-Title"] = "Local AI Product Video Studio"
-        response = requests.post(
-            cfg["url"], headers=headers,
-            json={"model": cfg["model"],
-                  "messages": [
-                      {"role": "system", "content": "Write factual, concise Bengali product ads. Return only valid JSON."},
-                      {"role": "user", "content": prompt}],
-                  "temperature": 0.65,
-                  "response_format": {"type": "json_object"}},
-            timeout=timeout,
-        )
-        _api_quota_handle_response(provider, "script", response)
-        response.raise_for_status()
-        data = response.json()
-        text = data["choices"][0]["message"]["content"]
-    text = str(text or "").strip()
-    if not text:
-        raise RuntimeError("API খালি response দিয়েছে")
-    text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text, flags=re.I)
-    return text
-
 
 
 def _strip_storefront_ui_text_v1(value):
@@ -2653,8 +2153,7 @@ def _frame_safe_zone(W, H):
     return (x1, round(top_f * H), W - x1, round((1 - bottom_f) * H))
 
 
-def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False,
-                       panel_style="panel", palette=(7, 17, 38), accent=(87, 243, 218)):
+def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False):
     """FRAME_REEL_V1 geometry: the user's reference reel, measured frame by
     frame — pure black canvas, full-width photo in the middle, bottom band
     with white title + gold price. Replaces FRAME_CLEAN_V2's light cards.
@@ -2684,12 +2183,9 @@ def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False,
     No gold "G" logo watermark: no such asset exists in the repo, so the
     brand is the goince.com text line only.
 
-    Palettes: the canvas is always pure black and the price is always the
-    reel's gold — the 8 variation palettes no longer tint anything on the
-    frame (their accent is carried in the dict, undrawn). Variation still
-    differs per render through motion, transitions and zoom/pan jitter.
-    `panel_style` and `background` are accepted for compatibility but do
-    not change the look.
+    The canvas is always pure black and the price is always the reel's
+    gold. Variation differs per render through motion, transitions and
+    zoom/pan jitter.
 
     CANVAS_PROPORTIONAL_LAYOUT_V1 continues here: every coordinate is
     computed proportionally from W/H, so the same layout works on all four
@@ -2880,14 +2376,13 @@ def _frame_layout_reel(W, H, title, body_text, price_text, host, end_card=False,
         'brand_font': _parts['brand_font'],
         'host': _host,
         'canvas': REEL_BLACK, 'tint': REEL_BLACK,
-        'accent': tuple(accent),
         'scale': _scale, 'band_h': _band_h, 'stack_h': _total,
         'contrast': _contrast,
         'end_card': bool(end_card),
     }
 
 
-def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280), palette_offset=0, panel_style="panel", background=None, end_card=False):
+def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False):
     # FRAME_REEL_V1: the user's reference reel, measured frame by frame —
     # pure black canvas, full-width photo in the middle, bottom band with
     # white title + gold price. Replaces FRAME_CLEAN_V2's light cards.
@@ -2907,17 +2402,6 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         product_img = ImageOps.exif_transpose(product_img).copy()
 
     W, H = int(canvas[0]), int(canvas[1])
-    # VARIATION_V1: palette picked by scene + per-render offset. In the
-    # reel layout the palette no longer tints anything: the canvas is
-    # always pure black and the price is always the reel's gold.
-    _palette_name, top, bottom, accent = VARIATION_PALETTES[
-        (idx + int(palette_offset or 0)) % len(VARIATION_PALETTES)
-    ]
-    # FRAME_REEL_V1: `background` ("blur"/"gradient"/"black", incl.
-    # AD_BACKGROUND) and `panel_style` are kept for compatibility but no
-    # longer change the look — every mode renders the same black canvas.
-    _bg_mode = (background or (os.getenv("AD_BACKGROUND") or "blur")).strip().lower()
-    _use_blur = False  # FRAME_REEL_V1: never blur the photo behind text.
 
     label, caption = scenes[idx]
     _title = str(p.get('title') or '').strip()
@@ -2928,8 +2412,7 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         _host = ''
     _lay = _frame_layout_reel(
         W, H, _title, caption, _price_text, _host,
-        end_card=end_card, panel_style=panel_style,
-        palette=top, accent=accent,
+        end_card=end_card,
     )
     base = Image.new('RGB', (W, H), (0, 0, 0))
     overlay = Image.new('RGBA', (W, H), (0, 0, 0, 0))
@@ -3064,12 +2547,11 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     flat = Image.alpha_composite(base.convert('RGBA'), overlay)
     flat.save(filepath, format='PNG')
 
-def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280), palette_offset=0, panel_style="panel", background=None, end_card=False):
+def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False):
     # PREMIUM_PRODUCT_COMMERCIAL_V1: last definition wins in Python.
     return _render_premium_commercial_layers(
         p, scenes, idx, product_img, filepath, canvas=canvas,
-        palette_offset=palette_offset, panel_style=panel_style,
-        background=background, end_card=end_card,
+        end_card=end_card,
     )
 
 
@@ -3285,7 +2767,7 @@ def _generate_gemini_ad_scene_image_v1(product, scene_label, caption, reference_
     import io
     from PIL import Image, ImageOps
 
-    _load_script_api_env()
+    _load_app_env()
     key = (os.getenv('GEMINI_API_KEY') or '').strip()
     if not key:
         raise RuntimeError('AD_AI_SCENE_MODE=gemini দেওয়া আছে কিন্তু GEMINI_API_KEY পাওয়া যায়নি।')
@@ -3496,154 +2978,9 @@ def _bdt_speech_text_v1(text):
 
 
 
-# NIFTYVID_MOTION_INTEGRATION_V1
-# NIFTYVID_ENABLED_V1: the external NiftyVid worker is OFF by default.
-# It is an unknown third-party worker; a stalled worker used to block every
-# render for up to ~6 min per scene (~24 min per video) before the FFmpeg
-# fallback ran. Enable only if the worker is known-good:
-#   NIFTYVID_ENABLED=1  (plus optional NIFTYVID_WORKER_URL)
-# The built-in FFmpeg Ken Burns motion always runs, driven by the user's
-# Motion Direction preset (see MOTION_PRESET_TO_KEN_BURNS_V1 below).
-def _niftyvid_enabled():
-    return (os.getenv("NIFTYVID_ENABLED") or "0").strip().lower() in (
-        "1", "true", "yes", "on",
-    )
-
-
-def _niftyvid_generate_clip(image_path, output_path, prompt, duration_seconds=3.5, steps=4):
-    """Try the free NiftyVid Worker. Raise on failure so the caller can use FFmpeg fallback."""
-    import json as _json
-    import requests as _requests
-    from pathlib import Path as _Path
-
-    image_path = _Path(image_path)
-    output_path = _Path(output_path)
-    worker = (os.getenv("NIFTYVID_WORKER_URL") or
-              "https://nifty-vid.ai-video-studio-bd.workers.dev").strip().rstrip("/")
-    if not image_path.is_file() or image_path.stat().st_size <= 0:
-        raise RuntimeError("NiftyVid input image is missing.")
-
-    params = {
-        "prompt": str(prompt or "Animate this product photo with subtle realistic camera-independent motion. Keep the product shape and appearance consistent; no text or subtitles."),
-        "duration_seconds": max(2.0, min(4.0, float(duration_seconds or 3.5))),
-        "steps": max(1, min(6, int(steps or 4))),
-    }
-
-    print(f"[NIFTYVID] Requesting one motion clip from {worker}/generate")
-    with image_path.open("rb") as image_file:
-        # NIFTYVID_TIMEOUT_V1: fail fast — a stalled worker must never hold a
-        # render hostage. 10s to connect, 60s to finish one short clip.
-        response = _requests.post(
-            worker + "/generate",
-            files={"image": (image_path.name, image_file, "application/octet-stream")},
-            data={"params": _json.dumps(params, ensure_ascii=False)},
-            timeout=(10, 60),
-        )
-    response.raise_for_status()
-
-    # The Worker streams Gradio SSE. Find the complete payload; don't treat an
-    # upstream error event as a video result.
-    complete_payload = None
-    last_error = ""
-    event_name = ""
-    data_lines = []
-
-    def consume_event(name, lines):
-        nonlocal complete_payload, last_error
-        if not lines:
-            return
-        raw = "\n".join(lines).strip()
-        if name == "error":
-            last_error = raw[:500] or "NiftyVid upstream returned an error."
-        elif name in ("complete", "done") and raw:
-            try:
-                complete_payload = _json.loads(raw)
-            except Exception:
-                last_error = "NiftyVid returned invalid completion data."
-
-    for line in response.text.splitlines() + [""]:
-        if not line.strip():
-            consume_event(event_name, data_lines)
-            event_name, data_lines = "", []
-        elif line.startswith("event:"):
-            event_name = line.partition(":")[2].strip()
-        elif line.startswith("data:"):
-            data_lines.append(line.partition(":")[2].lstrip())
-
-    if complete_payload is None:
-        raise RuntimeError(last_error or
-                           f"NiftyVid returned no completed video (HTTP {response.status_code}).")
-
-    # Gradio's complete payload is commonly a list of output values. Recursively
-    # find a video/file object without assuming the output index.
-    candidates = []
-    def walk(value):
-        if isinstance(value, dict):
-            url = value.get("url")
-            file_path = value.get("path")
-            mime = str(value.get("mime_type") or "").lower()
-            name = str(value.get("orig_name") or file_path or url or "").lower()
-            if (isinstance(url, str) and url.strip()) or (
-                isinstance(file_path, str) and file_path.strip()
-            ):
-                score = (4 if "video" in mime else 0) + (
-                    3 if any(ext in name for ext in (".mp4", ".webm", ".mov")) else 0
-                )
-                candidates.append((score, url, file_path))
-            for child in value.values():
-                walk(child)
-        elif isinstance(value, (list, tuple)):
-            for child in value:
-                walk(child)
-
-    walk(complete_payload)
-    candidates.sort(key=lambda item: item[0], reverse=True)
-
-    base = (os.getenv("NIFTYVID_HF_SPACE_BASE") or
-            "https://cbensimon-wan2-2-fp8da-aoti-preview2.hf.space").strip().rstrip("/")
-    last_download_error = ""
-    for _score, url, file_path in candidates:
-        download_url = str(url or "").strip()
-        if not download_url and file_path:
-            download_url = base + "/gradio_api/file=" + str(file_path).lstrip("/")
-        elif download_url.startswith("/"):
-            download_url = base + download_url
-        if not download_url.startswith(("https://", "http://")):
-            continue
-        try:
-            downloaded = _requests.get(download_url, timeout=(20, 120), stream=True)
-            downloaded.raise_for_status()
-            tmp = output_path.with_suffix(".download")
-            size = 0
-            with tmp.open("wb") as out:
-                for chunk in downloaded.iter_content(chunk_size=1024 * 256):
-                    if chunk:
-                        out.write(chunk)
-                        size += len(chunk)
-            if size < 20_000:
-                tmp.unlink(missing_ok=True)
-                last_download_error = f"Downloaded video was too small ({size} bytes)."
-                continue
-            tmp.replace(output_path)
-            probe = subprocess.run(
-                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                 "-of", "default=noprint_wrappers=1:nokey=1", str(output_path)],
-                capture_output=True, text=True, timeout=20,
-            )
-            if probe.returncode != 0 or not (probe.stdout or "").strip():
-                output_path.unlink(missing_ok=True)
-                last_download_error = "Downloaded file is not a readable video."
-                continue
-            print(f"[NIFTYVID] Motion clip ready: {output_path} ({size} bytes)")
-            return output_path
-        except Exception as exc:
-            last_download_error = f"{type(exc).__name__}: {exc}"[:250]
-
-    raise RuntimeError(last_download_error or "No video file found in NiftyVid response.")
-
 # VIDEO_SIZE_PRESETS_V1 — one named size per publishing surface.
-# The preset picks the aspect ratio; VIDEO_RESOLUTION (540/720/1080) picks the
-# output height/width scale. The scene artwork is drawn on a canvas with the
+# The preset picks the aspect ratio and the output scale. The scene
+# artwork is drawn on a canvas with the
 # SAME aspect ratio (long side 1280px) so nothing is cropped away when the
 # final ffmpeg pass scales it to the output size. Before this fix every scene
 # was drawn at a hardcoded 720x1280 and non-vertical presets were centre-
@@ -3686,9 +3023,9 @@ EDGE_BANGLA_VOICES = {
 # "voice_provider" value that picks both the provider AND the Edge
 # gender, so there is no separate "বাংলা ভয়েস" dropdown anymore.
 # New values: auto / auto_male / edge_female / edge_male. Old values
-# (auto/edge/gemini../elevenlabs/... plus a separate edge_voice field)
-# still resolve the same way, so /api/ad-generate callers, saved
-# defaults and the images page keep working unchanged.
+# (auto/edge/gemini.. plus a separate edge_voice field) still resolve
+# the same way, so /api/ad-generate callers and saved defaults keep
+# working unchanged.
 _VOICE_SELECTION_MERGED = {
     "auto_male": ("auto", "male"),
     "edge_female": ("edge", "female"),
@@ -3697,10 +3034,10 @@ _VOICE_SELECTION_MERGED = {
 
 
 # VOICE_PROVIDERS_REMOVED_V1: ElevenLabs, Google Cloud, Vexyl and Custom
-# voice APIs were removed from the voice selector. The TTS functions
-# stay in the code, but a stored default / API value naming one of them
-# now resolves to Auto instead of using a removed provider — old callers
-# keep working, nothing crashes, nothing returns 500.
+# voice APIs were removed (selector first, then the backends themselves).
+# A stored default / API value naming one of them resolves to Auto
+# instead of using a removed provider — old callers keep working,
+# nothing crashes, nothing returns 500.
 _REMOVED_VOICE_PROVIDERS = ("elevenlabs", "googlecloud", "vexyl")
 
 
@@ -3749,21 +3086,14 @@ def _voice_default_selection(provider):
 def _resolve_video_size(video_size=None):
     """Return (target_w, target_h, canvas_w, canvas_h, aspect, resolution).
 
-    video_size is a VIDEO_SIZE_PRESETS key ("reels" default). When no preset
-    is given, the old VIDEO_ASPECT_RATIO / VIDEO_RESOLUTION env vars still
-    work, so existing admin settings keep working.
+    video_size is a VIDEO_SIZE_PRESETS key; anything unknown (or None)
+    falls back to "reels", the generate page's default.
     """
     name = str(video_size or "").strip().lower()
-    if name in VIDEO_SIZE_PRESETS:
-        aspect = VIDEO_SIZE_PRESETS[name]["aspect"]
-        resolution = VIDEO_SIZE_PRESETS[name]["resolution"]
-    else:
-        aspect = (os.getenv("VIDEO_ASPECT_RATIO") or "9:16").strip()
-        resolution = (os.getenv("VIDEO_RESOLUTION") or "720").strip()
-    if aspect not in ("9:16", "1:1", "4:5", "16:9"):
-        aspect = "9:16"
-    if resolution not in ("540", "720", "1080"):
-        resolution = "720"
+    if name not in VIDEO_SIZE_PRESETS:
+        name = "reels"
+    aspect = VIDEO_SIZE_PRESETS[name]["aspect"]
+    resolution = VIDEO_SIZE_PRESETS[name]["resolution"]
     base = int(resolution)
     if aspect == "16:9":
         target_w, target_h = base * 16 // 9, base
@@ -3785,21 +3115,11 @@ def _resolve_video_size(video_size=None):
 
 
 # VARIATION_V1: every render of the same product comes out visibly different,
-# automatically. A deterministic per-seed plan drives motion, palette, panel,
-# background, transition, caption animation, zoom/pan jitter and (optionally)
-# voice/BGM. Same seed -> same plan; different seed -> a different-looking
-# video. No NiftyVid, no extra downloads.
-VARIATION_PALETTES = [
-    # (name, top, bottom, accent) — dark and professional; white text stays readable.
-    ("নেভি টিল", (7, 17, 38), (28, 29, 72), (87, 243, 218)),
-    ("গভীর সোনালি", (6, 28, 43), (11, 74, 82), (255, 193, 84)),
-    ("বেগুনি টিল", (22, 15, 46), (63, 28, 77), (117, 244, 226)),
-    ("উষ্ণ সোনালি", (20, 26, 42), (61, 39, 28), (255, 199, 96)),
-    ("সাগর টিল", (5, 24, 39), (19, 61, 80), (117, 244, 226)),
-    ("সবুজ সোনালি", (16, 32, 24), (28, 58, 38), (255, 213, 128)),
-    ("চারকোল প্লাম", (26, 20, 30), (54, 38, 52), (240, 200, 120)),
-    ("স্টিল নীল", (10, 30, 36), (18, 52, 66), (140, 220, 255)),
-]
+# automatically. A deterministic per-seed plan drives motion, transition,
+# caption animation, zoom/pan jitter and (optionally) voice/BGM. Same seed
+# -> same plan; different seed -> a different-looking video. No downloads.
+
+
 VARIATION_MOTION_PRESETS = (
     "default", "camera_push", "orbit_360",
     "product_rotate", "hand_interaction", "sewing_demo",
@@ -3810,8 +3130,6 @@ VARIATION_MOTION_PRESETS = (
     "static",
 )
 VARIATION_TRANSITIONS = ("crossfade", "dip", "cut")
-VARIATION_PANELS = ("panel", "card")
-VARIATION_BACKGROUNDS = ("blur", "gradient")
 # Gemini TTS prebuilt voices (male/female) — an unknown name fails the call
 # and _VoiceSession falls through to the next provider, so a bad pick is safe.
 VARIATION_GEMINI_VOICES = ("Kore", "Puck", "Fenrir", "Aoede")
@@ -3933,8 +3251,8 @@ def _resolve_variation(variation=None, bgm_tracks=None):
     """Resolve a variation request into a full deterministic plan.
 
     variation may be None (auto, random seed) or a dict with mode/seed/toggles.
-    Optional explicit overrides (transition/panel/background/palette/motions)
-    are honoured when valid — used by tests; the UI does not send them.
+    Optional explicit overrides (transition/motions) are honoured when
+    valid — used by tests; the UI does not send them.
     """
     req = variation if isinstance(variation, dict) else {}
     mode = str(req.get("mode") or "auto").strip().lower()
@@ -3967,9 +3285,7 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         _off_bgm = _off_tracks[0] if (_bgm_enabled and _off_tracks) else None
         return {
             "mode": "off", "seed": seed,
-            "motions": None, "palette": 0,
-            "palette_name": VARIATION_PALETTES[0][0],
-            "panel": "panel", "background": None,
+            "motions": None,
             "transition": "dip", "caption_anim": "slide",
             "zoom_jitter": 1.0, "pan_jitter": [0.0, 0.0, 0.0, 0.0],
             "edge_voice": None, "gemini_voice": None,
@@ -3982,13 +3298,9 @@ def _resolve_variation(variation=None, bgm_tracks=None):
     motions = [rng.choice(VARIATION_MOTION_PRESETS) for _ in range(4)]
     while len(set(motions)) < 2:
         motions[rng.randrange(4)] = rng.choice(VARIATION_MOTION_PRESETS)
-    palette = rng.randrange(len(VARIATION_PALETTES))
     plan = {
         "mode": "auto", "seed": seed,
-        "motions": motions, "palette": palette,
-        "palette_name": VARIATION_PALETTES[palette][0],
-        "panel": rng.choice(["panel", "panel", "card"]),
-        "background": rng.choice(["blur", "blur", "gradient"]),
+        "motions": motions,
         "transition": rng.choice(["crossfade", "crossfade", "dip", "cut"]),
         "caption_anim": rng.choice(["slide", "fade"]),
         "zoom_jitter": round(rng.uniform(0.85, 1.15), 3),
@@ -4001,13 +3313,6 @@ def _resolve_variation(variation=None, bgm_tracks=None):
     }
     if req.get("transition") in VARIATION_TRANSITIONS:
         plan["transition"] = req["transition"]
-    if req.get("panel") in VARIATION_PANELS:
-        plan["panel"] = req["panel"]
-    if req.get("background") in VARIATION_BACKGROUNDS:
-        plan["background"] = req["background"]
-    if isinstance(req.get("palette"), int) and 0 <= req["palette"] < len(VARIATION_PALETTES):
-        plan["palette"] = req["palette"]
-        plan["palette_name"] = VARIATION_PALETTES[req["palette"]][0]
     if (
         isinstance(req.get("motions"), list) and len(req["motions"]) == 4
         and all(m in VARIATION_MOTION_PRESETS for m in req["motions"])
@@ -4068,7 +3373,6 @@ def _variation_display(plan):
     parts = [
         f"seed {plan.get('seed')}",
         motion_txt,
-        f"রং: {plan.get('palette_name', '')}",
         f"ট্রানজিশন: {plan.get('transition', '')}",
     ]
     if plan.get("vary_voice"):
@@ -4087,17 +3391,12 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
     try:
         import edge_tts  # noqa: F401
     except Exception:
-        # EDGE_TTS_GUARD_V1: the old check (len(_tts_order()) <= 1) could
-        # never fire — _tts_order() always lists edge+vexyl. Check what is
-        # actually usable instead: if edge-tts is missing AND no other voice
-        # provider has a key/URL configured, no voice can be made at all.
+        # EDGE_TTS_GUARD_V1: check what is actually usable — if edge-tts
+        # is missing AND no Gemini voice key is configured, no voice can
+        # be made at all.
         _other_voice_ready = any(
             (os.getenv(_key) or "").strip()
-            for _key in (
-                *GEMINI_VOICE_KEY_ENVS,
-                "GOOGLE_APPLICATION_CREDENTIALS", "ELEVENLABS_API_KEY",
-                "VEXYL_TTS_URL",
-            )
+            for _key in GEMINI_VOICE_KEY_ENVS
         )
         if not _other_voice_ready:
             raise RuntimeError(
@@ -4183,9 +3482,8 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
     _AD_VIDEO_PROGRESS_LOCAL.variation = _variation_plan
     print(
         f"[VARIATION] mode={_variation_plan['mode']} seed={_variation_plan['seed']} "
-        f"motions={_variation_plan.get('motions')} palette={_variation_plan.get('palette_name')} "
-        f"transition={_variation_plan.get('transition')} panel={_variation_plan.get('panel')} "
-        f"background={_variation_plan.get('background')}",
+        f"motions={_variation_plan.get('motions')} "
+        f"transition={_variation_plan.get('transition')}",
         flush=True,
     )
     _eff_edge_voice = _variation_plan.get("edge_voice") or edge_voice
@@ -4449,13 +3747,9 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         for _ri in range(total_visuals - 1):
             _render_durations[_ri] = visual_durations[_ri] + _XF_DURATION
 
-    # PHASE 3: Render every prepared visual while keeping each narration segment
-    # NIFTYVID_FOUR_SCENE_MOTION_V1:
-    # One independent motion attempt per eligible scene among scenes 1-4.
-    niftyvid_clips = {}
-    niftyvid_motion_scenes_done = set()
-    NIFTYVID_MAX_MOTION_CLIPS = 4
-    # in its original order. Long segments can contain multiple separate photos.
+    # PHASE 3: Render every prepared visual while keeping each narration
+    # segment in its original order. Long segments can contain multiple
+    # separate photos.
     for visual_index, (visual_kind, visual_asset) in enumerate(visual_plan):
         scene_index = scene_for_visual[visual_index]
         label, caption = scenes[scene_index]
@@ -4478,32 +3772,17 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             else {}
         )
         scene_preset = str(scene_motion.get("preset") or "default").strip().lower()
-        scene_custom_motion = clean(str(scene_motion.get("custom") or ""))[:800]
 
         # MOTION_OFF_V1: an explicit Off choice means "no motion at all".
         # Normalise it to the frozen "static" render, and remember it so
-        # Variation Auto (below) and NiftyVid never override it.
+        # Variation Auto (below) never overrides it.
         _motion_off = scene_preset == "off"
         if _motion_off:
             scene_preset = "static"
 
-        motion_preset_prompts = {
-            "default": "Use gentle natural product movement, subtle parallax and cinematic lighting.",
-            "camera_push": "Perform a slow, smooth camera push-in toward the product with subtle parallax.",
-            "orbit_360": "Create a controlled smooth camera orbit around the visible product. Do not invent hidden sides.",
-            "product_rotate": "Give the product a gentle realistic turn in place while preserving its visible design.",
-            "hand_interaction": "Show a realistic hand gently entering the frame and interacting naturally with the product. Keep fingers anatomically correct.",
-            "sewing_demo": "Show a close-up sewing demonstration: fabric moves naturally under the needle and the machine operates smoothly. Preserve the visible sewing machine design.",
-        }
-        # MOTION_PRESET_FIX_V1: the NiftyVid prompt table only knows the 6
-        # original presets. It must never reset the user's FFmpeg preset —
-        # before this fix every preset except those 6 (pan_left, static,
-        # zoom_in_fast, ...) was silently reset to "default" whenever
-        # Variation was off, so the user's per-scene pick was ignored.
-        # Use a separate key for the prompt lookup instead.
-        _niftyvid_preset = (
-            scene_preset if scene_preset in motion_preset_prompts else "default"
-        )
+        # MOTION_PRESET_FIX_V1: the user's per-scene preset flows straight
+        # to _ken_burns_exprs below — nothing may reset it to "default"
+        # (the old NiftyVid prompt table did exactly that; it is gone).
 
         # VARIATION_V1: Auto mode randomises the motion preset per scene 1-4.
         # MOTION_OFF_V1: an explicit Off is never overridden by Variation.
@@ -4515,60 +3794,6 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         ):
             scene_preset = _variation_plan["motions"][scene_index]
 
-        # Only the first eligible visual for each of scenes 1-4 gets a clip,
-        # and only when NiftyVid is explicitly enabled (NIFTYVID_ENABLED=1).
-        # With it off (the default) the built-in FFmpeg motion below runs.
-        # MOTION_OFF_V1: never generate motion for an Off scene.
-        if (
-            _niftyvid_enabled()
-            and not _motion_off
-            and scene_index < NIFTYVID_MAX_MOTION_CLIPS
-            and scene_index not in niftyvid_motion_scenes_done
-            and visual_kind in ("ai", "original")
-        ):
-            niftyvid_motion_scenes_done.add(scene_index)
-            try:
-                motion_path = work / f"niftyvid_motion_scene_{scene_index + 1:02d}.mp4"
-                motion_prompt = (
-                    "Create a realistic premium ecommerce product commercial. "
-                    "Animate the supplied product image. Preserve the product's exact "
-                    "shape, colour, proportions, materials and visible details. "
-                    "Keep all genuine printed text, logos, brand names and package labels exactly "
-                    "as they appear in the input frame. Do not translate, rewrite, replace, "
-                    "re-spell or invent any letters or words. Do not add new text, subtitles, "
-                    "watermarks or graphic badges. If text cannot be preserved reliably, keep "
-                    "that product area visually unchanged rather than generating new writing. "
-                    "No extra products, product deformation or distorted hands. "
-                    + "Scene motion: " + motion_preset_prompts[_niftyvid_preset]
-                    + (" Custom motion direction: " + scene_custom_motion + "." if scene_custom_motion else "")
-                    + (" User visual direction: " + _visual_direction_for_scene(scene_index) + "." if _visual_direction_for_scene(scene_index) else "")
-                )
-                # NIFTYVID_PIL_IMAGE_INPUT_FIX_V1:
-                # NiftyVid expects a file path, but original product visuals
-                # are PIL Image objects. Save them before sending to the worker.
-                motion_input = visual_asset
-                if hasattr(visual_asset, "save"):
-                    motion_input = work / f"niftyvid_input_{visual_index:03d}.jpg"
-                    visual_asset.convert("RGB").save(
-                        motion_input, format="JPEG", quality=92, optimize=True
-                    )
-                else:
-                    motion_input = Path(visual_asset)
-
-                generated_motion_clip = _niftyvid_generate_clip(
-                    motion_input, motion_path, motion_prompt,
-                    duration_seconds=min(4.0, max(2.0, duration)), steps=4,
-                )
-                niftyvid_clips[visual_index] = generated_motion_clip
-                print(
-                    f"[NIFTYVID] Scene {visual_index + 1}: independent motion ready",
-                    flush=True,
-                )
-            except Exception as nifty_exc:
-                print(
-                    "[NIFTYVID-FALLBACK] Motion generation failed; using current FFmpeg visuals:",
-                    f"{type(nifty_exc).__name__}: {nifty_exc}"[:400],
-                )
 
         still = work / f"scene_{visual_index:03d}.png"
 
@@ -4578,9 +3803,6 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             p, scenes, scene_index,
             visual_asset if visual_kind in ("ai", "original") else None,
             still, canvas=(W, H),
-            palette_offset=_variation_plan.get("palette", 0),
-            panel_style=_variation_plan.get("panel", "panel"),
-            background=_variation_plan.get("background"),
             end_card=(scene_index == len(scenes) - 1),
         )
 
@@ -4649,32 +3871,9 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         else:
             _overlay_slide = max(0, int(round(28 * target_h / max(1, H))))
         _shine_speed = target_w + 430
-        motion_clip = niftyvid_clips.get(visual_index)
-        if (
-            motion_clip is not None
-            and overlay_layer.is_file()
-            and shine_layer.is_file()
-        ):
-            # Motion video becomes the background; existing Bengali caption/CTA
-            # and shine layers remain on top. Audio is still added only once later.
-            graph = (
-                f"[0:v]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-                f"crop={target_w}:{target_h},fps={fps},setsar=1,format=yuv420p[base];"
-                f"[1:v]scale={target_w}:{target_h},setsar=1[shine_in];"
-                f"[base][shine_in]overlay=x='-{target_w}+t*{_shine_speed}':y=0:eval=frame:format=auto[shine];"
-                f"[2:v]scale={target_w}:{target_h},setsar=1,format=rgba,fade=t=in:st=0:d=0.28:alpha=1[text];"
-                f"[shine][text]overlay=x=0:y='if(lt(t\\,0.28)\\,{_overlay_slide}*(1-t/0.28)\\,0)':eval=frame:format=auto{_clip_fades},"
-                f"format=yuv420p[v]"
-            )
-            args = [
-                "ffmpeg", "-y", "-stream_loop", "-1", "-i", str(motion_clip),
-                "-loop", "1", "-framerate", str(fps), "-i", str(shine_layer),
-                "-loop", "1", "-framerate", str(fps), "-i", str(overlay_layer),
-                "-filter_complex", graph, "-map", "[v]", "-t", f"{duration:.3f}",
-                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-                "-pix_fmt", "yuv420p", "-r", str(fps), str(clip),
-            ]
-        elif base_layer.is_file() and overlay_layer.is_file() and shine_layer.is_file():
+
+
+        if base_layer.is_file() and overlay_layer.is_file() and shine_layer.is_file():
             graph = (
                 f"[0:v]{zoom_filter},format=yuv420p[base];"
                 f"[1:v]scale={target_w}:{target_h},setsar=1[shine_in];"
@@ -4892,51 +4091,49 @@ def admin_generate():
                 scenes.append((_label, _text))
             _form_variation_plan = None
             _form_voice_used = None
-            if request.form.get("make_video") == "yes":
-                # PLAIN_POST_SIZE_V1: the plain form POST used to ignore the
-                # size/voice/motion choices and always rendered 720x1280.
-                # Read them from the form, like the API path does.
-                _form_video_size = clean(request.form.get("video_size") or "reels")
-                if _form_video_size not in VIDEO_SIZE_PRESETS:
-                    _form_video_size = "reels"
-                # SINGLE_VOICE_SELECTOR_V1: one selector value carries both
-                # provider and Edge gender; old separate fields still work.
-                _resolved_voice = _resolve_voice_selection(
-                    request.form.get("voice_provider"),
-                    request.form.get("edge_voice"),
-                ) or ("auto", "female")
-                _form_voice_provider, _form_edge_voice = _resolved_voice
-                _form_motion = []
-                # MOTION_EFFECTS_ALL_V1: every preset in the table is valid.
-                _allowed_presets = set(_KEN_BURNS_PRESETS)
-                for _motion_n in range(1, 5):
-                    _preset = clean(
-                        request.form.get(f"motion-preset-{_motion_n}") or "default"
-                    )
-                    if _preset not in _allowed_presets:
-                        _preset = "default"
-                    _form_motion.append({"preset": _preset, "custom": ""})
-                # VARIATION_V1: read the variation choices from the form too.
-                _form_variation = _parse_variation_request({
-                    "mode": request.form.get("variation_mode"),
-                    "seed": request.form.get("variation_seed"),
-                    "vary_voice": request.form.get("vary_voice") == "on",
-                    "vary_bgm": request.form.get("vary_bgm") == "on",
-                    "bgm_enabled": request.form.get("bgm_enabled") == "on",
-                })
-                video = make_video(
-                    product, scenes,
-                    voice_provider=_form_voice_provider,
-                    motion_scenes=_form_motion,
-                    video_size=_form_video_size,
-                    edge_voice=_form_edge_voice,
-                    variation=_form_variation,
+            # PLAIN_POST_SIZE_V1: read the size/voice/motion choices
+            # from the form, like the API path does.
+            _form_video_size = clean(request.form.get("video_size") or "reels")
+            if _form_video_size not in VIDEO_SIZE_PRESETS:
+                _form_video_size = "reels"
+            # SINGLE_VOICE_SELECTOR_V1: one selector value carries both
+            # provider and Edge gender; old separate fields still work.
+            _resolved_voice = _resolve_voice_selection(
+                request.form.get("voice_provider"),
+                request.form.get("edge_voice"),
+            ) or ("auto", "female")
+            _form_voice_provider, _form_edge_voice = _resolved_voice
+            _form_motion = []
+            # MOTION_EFFECTS_ALL_V1: every preset in the table is valid.
+            _allowed_presets = set(_KEN_BURNS_PRESETS)
+            for _motion_n in range(1, 5):
+                _preset = clean(
+                    request.form.get(f"motion-preset-{_motion_n}") or "default"
                 )
-                _form_variation_plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
-                # GEMINI_SELECTION_AUDIT_V1: record the voice that actually
-                # spoke, so a silent Gemini -> Edge fallback stays visible
-                # on the result page instead of looking like Gemini worked.
-                _form_voice_used = getattr(_AD_VIDEO_PROGRESS_LOCAL, "voice_provider", None)
+                if _preset not in _allowed_presets:
+                    _preset = "default"
+                _form_motion.append({"preset": _preset, "custom": ""})
+            # VARIATION_V1: read the variation choices from the form too.
+            _form_variation = _parse_variation_request({
+                "mode": request.form.get("variation_mode"),
+                "seed": request.form.get("variation_seed"),
+                "vary_voice": request.form.get("vary_voice") == "on",
+                "vary_bgm": request.form.get("vary_bgm") == "on",
+                "bgm_enabled": request.form.get("bgm_enabled") == "on",
+            })
+            video = make_video(
+                product, scenes,
+                voice_provider=_form_voice_provider,
+                motion_scenes=_form_motion,
+                video_size=_form_video_size,
+                edge_voice=_form_edge_voice,
+                variation=_form_variation,
+            )
+            _form_variation_plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
+            # GEMINI_SELECTION_AUDIT_V1: record the voice that actually
+            # spoke, so a silent Gemini -> Edge fallback stays visible
+            # on the result page instead of looking like Gemini worked.
+            _form_voice_used = getattr(_AD_VIDEO_PROGRESS_LOCAL, "voice_provider", None)
             job_id = os.urandom(16).hex()
             state_path = os.path.join(state_dir, job_id + ".json")
             with open(state_path, "w", encoding="utf-8") as state_file:
@@ -4974,158 +4171,16 @@ def admin_generate():
             except OSError:
                 pass
     settings = _load_admin_settings()
-    custom_registry = _custom_api_registry()
-    custom_script_providers = [
-        {"id": "custom_script_" + cid, "name": item["name"]}
-        for cid, item in custom_registry.items() if item.get("type") == "script"
-    ]
-    custom_voice_providers = [
-        {"id": "custom_voice_" + cid, "name": item["name"]}
-        for cid, item in custom_registry.items() if item.get("type") == "voice"
-    ]
     return render_template(
         "index.html", product=product, scenes=scenes, video=video, variation=variation,
         voice_provider_label=_VOICE_PROVIDER_LABELS.get(str(voice_provider or ""), ""),
-        script_default_provider=settings.get("default_script_provider", "auto"),
         voice_default_provider=_voice_default_selection(settings.get("default_voice_provider", "auto")),
-        custom_script_providers=custom_script_providers,
-        custom_voice_providers=custom_voice_providers,
     )
 
 @app.route("/output/<path:filename>")
 def output_file(filename):
     return send_from_directory(OUT, filename, as_attachment=False)
 
-# PRODUCT_RESEARCH_PREVIEW_V1: extract verified facts from the supplied product page; do not invent external research.
-@app.route("/api/product-research", methods=["POST"])
-def product_research_preview_api():
-    payload = request.get_json(silent=True) or {}
-    url = clean(payload.get("url") or "")
-    if not url:
-        return jsonify({"ok": False, "error": "আগে প্রোডাক্ট URL দিন।"}), 400
-    try:
-        product = fetch_product(url)
-        title = str(product.get("title") or "").strip()
-        description = str(product.get("description") or "").strip()
-        price = str(product.get("price") or "").strip()
-        images = [str(x) for x in (product.get("images") or []) if isinstance(x, str) and x.strip()]
-        facts = []
-        if title and title.lower() not in ("product", "untitled", "home"):
-            facts.append({"label": "পণ্যের নাম", "value": title, "status": "found"})
-        else:
-            facts.append({"label": "পণ্যের নাম", "value": "পাওয়া যায়নি", "status": "missing"})
-        facts.append({"label": "দাম", "value": price or "পৃষ্ঠায় শনাক্ত হয়নি—অনুমান করা হয়নি", "status": "found" if price else "missing"})
-        facts.append({"label": "বিবরণ", "value": description or "বিবরণ পাওয়া যায়নি", "status": "found" if description else "missing"})
-        return jsonify({"ok": True, "url": str(product.get("url") or url), "title": title, "price": price,
-                        "description": description, "images": images[:10], "facts": facts,
-                        "image_count": len(images),
-                        "source_note": "তথ্যগুলো শুধু দেওয়া প্রোডাক্ট পৃষ্ঠা থেকে সংগ্রহ করা হয়েছে। আলাদা বাইরের উৎস যাচাই করা হয়নি।",
-                        "fetch_note": str(product.get("fetch_note") or "")[:300]})
-    except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc)[:400]}), 400
-
-
-# PRODUCT_RESEARCH_V2_EXTERNAL_SOURCES: separate page facts from independent web-search leads.
-@app.route("/api/product-research-v2", methods=["POST"])
-@app.route("/api/product-research-v3", methods=["POST"])
-def product_research_v2_api():
-    payload = request.get_json(silent=True) or {}
-    url = clean(payload.get("url") or "")
-    if not url:
-        return jsonify({"ok": False, "error": "আগে প্রোডাক্ট URL দিন।"}), 400
-    try:
-        # Reuse the app's guarded product extractor; do not scrape via a new unguarded URL path.
-        product = fetch_product(url)
-        title = clean(product.get("title") or "")
-        description = clean(product.get("description") or "")
-        if not title or _generic_title(title):
-            title = clean(payload.get("product_name") or "")
-        if not title:
-            title = urlparse(url).hostname or "product"
-        query = " ".join([title, description[:220]]).strip()
-        sources = []
-        research_notes = []
-        if query:
-            try:
-                from bs4 import BeautifulSoup
-                search_url = "https://html.duckduckgo.com/html/"
-                resp = requests.get(search_url, params={"q": query}, headers={**HEADERS, "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}, timeout=12)
-                resp.raise_for_status()
-                soup = BeautifulSoup(resp.text, "html.parser")
-                seen = set()
-                for item in soup.select(".result"):
-                    link = item.select_one("a.result__a")
-                    snippet = item.select_one(".result__snippet")
-                    if not link:
-                        continue
-                    href = str(link.get("href") or "").strip()
-                    label = clean(link.get_text(" ", strip=True))
-                    summary = clean(snippet.get_text(" ", strip=True)) if snippet else ""
-                    parsed = urlparse(href)
-                    if parsed.scheme not in ("http", "https") or not parsed.netloc or href in seen or not label:
-                        continue
-                    seen.add(href)
-                    sources.append({"title": label[:240], "url": href[:1000], "snippet": summary[:600], "kind": "web_search_lead"})
-                    if len(sources) >= 6:
-                        break
-                if not sources and query:
-                    try:
-                        import xml.etree.ElementTree as ET
-                        bing = requests.get(
-                            "https://www.bing.com/search", params={"format": "rss", "q": query[:350]},
-                            headers={**HEADERS, "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"},
-                            timeout=10,
-                        )
-                        bing.raise_for_status()
-                        root = ET.fromstring(bing.content)
-                        seen_bing = {str(item.get("url") or "") for item in sources}
-                        for entry in root.findall(".//item"):
-                            label = clean(entry.findtext("title") or "")
-                            href = clean(entry.findtext("link") or "")
-                            summary = clean(entry.findtext("description") or "")
-                            parsed = urlparse(href)
-                            if parsed.scheme not in ("http", "https") or not parsed.netloc or not label or href in seen_bing:
-                                continue
-                            sources.append({"title": label[:240], "url": href[:1000], "snippet": summary[:600], "kind": "web_search_lead"})
-                            seen_bing.add(href)
-                            if len(sources) >= 6:
-                                break
-                        if sources:
-                            research_notes.append("DuckDuckGo ফল না পাওয়ায় Bing RSS fallback ব্যবহার করা হয়েছে; ফলাফলগুলো যাচাইয়ের সূত্র মাত্র।")
-                    except Exception as bing_exc:
-                        research_notes.append("Bing fallback-ও পাওয়া যায়নি: " + str(bing_exc)[:120])
-                if sources:
-                    research_notes.append("বাইরের সার্চে পাওয়া ফলাফলগুলো যাচাই করার সূত্র; সার্চ snippet-কে নিশ্চিত পণ্যের বৈশিষ্ট্য হিসেবে ধরা হয়নি।")
-                else:
-                    research_notes.append("বাইরের সার্চ থেকে ব্যবহারযোগ্য ফল পাওয়া যায়নি।")
-            except Exception as exc:
-                research_notes.append("বাইরের সার্চ এই মুহূর্তে সম্পন্ন হয়নি: " + str(exc)[:180])
-        report = {
-            "ok": True,
-            "generated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
-            "product_page": {"url": str(product.get("url") or url), "title": clean(product.get("title") or ""),
-                "price": clean(product.get("price") or ""), "description": clean(product.get("description") or ""),
-                "images": [str(x) for x in (product.get("images") or []) if isinstance(x, str) and x.startswith(("https://", "http://"))][:10]},
-            "search_query": query, "sources": sources, "research_notes": research_notes,
-            "limitations": ["বাইরের ফলাফলগুলো সম্ভাব্য সূত্র—প্রকাশের আগে খুলে যাচাই করুন।", "পণ্যের পেজে দাম না থাকলে দাম অনুমান করা হবে না।", "বাইরের পৃষ্ঠার দাবি পণ্যের নিজের পেজে নিশ্চিত না হলে verified product fact হিসেবে দেখানো হবে না."]
-        }
-        try:
-            import hashlib
-            folder = BASE / "research_reports"
-            folder.mkdir(parents=True, exist_ok=True)
-            digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:20]
-            target = folder / f"product-research-{digest}.json"
-            tmp = target.with_suffix(".tmp")
-            tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-            try: os.chmod(tmp, 0o600)
-            except OSError: pass
-            tmp.replace(target)
-            report["saved_report"] = target.name
-        except Exception as exc:
-            report["save_note"] = "রিপোর্ট ফাইলে সংরক্ষণ করা যায়নি: " + str(exc)[:120]
-        return jsonify(report)
-    except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc)[:300]}), 400
 
 @app.route("/health")
 def health():
@@ -5145,7 +4200,6 @@ def _job_summary(job_id, job):
         "progress": int(job.get("progress", 0) or 0), "stage": str(job.get("stage", ""))[:180],
         "error": str(job.get("error", ""))[:700], "created_at": float(job.get("created_at", time.time())),
         "updated_at": float(job.get("updated_at", time.time())),
-        "want_video": bool(job.get("want_video", True)), "script_provider": str(job.get("script_provider", "—")),
         "voice_provider": str(job.get("voice_provider", "—")), "video": Path(str(job.get("video", ""))).name if job.get("video") else None,
         "variation": job.get("variation") if isinstance(job.get("variation"), dict) else {},
         "product": {k: product.get(k) for k in ("title", "url", "price", "description", "domain", "image", "images", "selected_image_url") if product.get(k) is not None},
@@ -5188,10 +4242,9 @@ def _ad_video_progress_current(progress, stage):
     if job_id:
         _ad_video_job_update(job_id, progress=max(1, min(96, int(progress))), stage=str(stage)[:180])
 
-def _ad_video_worker(job_id, url, want_video, voice_provider='auto', script_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None):
+def _ad_video_worker(job_id, url, voice_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None):
     _AD_VIDEO_PROGRESS_LOCAL.job_id = job_id
     _AD_VIDEO_PROGRESS_LOCAL.voice_provider = None
-    _AD_VIDEO_PROGRESS_LOCAL.script_provider = None
     try:
         with app.app_context():
             _ad_video_job_update(job_id, progress=5, stage="প্রোডাক্ট লিংক খোলা ও তথ্য/ছবি সংগ্রহ হচ্ছে…")
@@ -5205,29 +4258,19 @@ def _ad_video_worker(job_id, url, want_video, voice_provider='auto', script_prov
                 product["selected_image_url"] = chosen_image
                 product["image"] = chosen_image
             _ad_video_job_update(job_id, progress=22, stage="প্রোডাক্টের তথ্য সাজানো হচ্ছে…")
-            if want_video:
-                if edited_scenes is None:
-                    raise RuntimeError("নিজের লেখা স্ক্রিপ্ট পাওয়া যায়নি।")
-                scenes = edited_scenes
-                _AD_VIDEO_PROGRESS_LOCAL.script_provider = "manual"
-            else:
-                # Product research remains available without generating advertising text.
-                scenes = []
-                _AD_VIDEO_PROGRESS_LOCAL.script_provider = "manual"
-            used_script_provider = getattr(_AD_VIDEO_PROGRESS_LOCAL, 'script_provider', None)
-            _ad_video_job_update(job_id, script_provider=used_script_provider)
-            video = None
-            if want_video:
-                _ad_video_job_update(job_id, progress=30, stage="বিজ্ঞাপনের দৃশ্য প্রস্তুত হচ্ছে…")
-                video = make_video(product, scenes, voice_provider=voice_provider, visual_prompt=visual_prompt, motion_scenes=motion_scenes, visual_directions=visual_directions, video_size=video_size, edge_voice=edge_voice, variation=variation)
-                provider = getattr(_AD_VIDEO_PROGRESS_LOCAL, "voice_provider", None)
-                _ad_video_job_update(job_id, voice_provider=provider)
-                # VARIATION_V1: record the applied variation so the job page
-                # can show how this video differs from the others.
-                _plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
-                if isinstance(_plan, dict):
-                    _ad_video_job_update(job_id, variation=_plan)
-                _ad_video_job_update(job_id, progress=97, stage="ভিডিও ফাইল চূড়ান্ত করা হচ্ছে…")
+            if edited_scenes is None:
+                raise RuntimeError("নিজের লেখা স্ক্রিপ্ট পাওয়া যায়নি।")
+            scenes = edited_scenes
+            _ad_video_job_update(job_id, progress=30, stage="বিজ্ঞাপনের দৃশ্য প্রস্তুত হচ্ছে…")
+            video = make_video(product, scenes, voice_provider=voice_provider, visual_prompt=visual_prompt, motion_scenes=motion_scenes, visual_directions=visual_directions, video_size=video_size, edge_voice=edge_voice, variation=variation)
+            provider = getattr(_AD_VIDEO_PROGRESS_LOCAL, "voice_provider", None)
+            _ad_video_job_update(job_id, voice_provider=provider)
+            # VARIATION_V1: record the applied variation so the job page
+            # can show how this video differs from the others.
+            _plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
+            if isinstance(_plan, dict):
+                _ad_video_job_update(job_id, variation=_plan)
+            _ad_video_job_update(job_id, progress=97, stage="ভিডিও ফাইল চূড়ান্ত করা হচ্ছে…")
             _ad_video_job_update(job_id, status="done", progress=100, stage="সম্পন্ন! (⚠️ আপলোডের আগে নিজের কিছু কথা/এডিট যোগ করুন)", product=product, scenes=scenes, video=video, error="")
     except Exception as exc:
         _ad_video_job_update(job_id, status="error", stage="তৈরির সময় সমস্যা হয়েছে", error=(str(exc) or repr(exc))[:700])
@@ -5252,8 +4295,7 @@ def _ad_video_generate_api():
         _check_public_url(url)
     except ValueError as exc:
         return _ad_video_json({"error": str(exc)}, 400)
-    want_video = str(payload.get("make_video", "yes")).lower() not in ("no", "false", "0", "research")
-    _load_script_api_env()
+    _load_app_env()
     admin_defaults = _load_admin_settings()
     # SINGLE_VOICE_SELECTOR_V1: one selector value carries both provider
     # and Edge gender; old separate fields still resolve the same way.
@@ -5264,7 +4306,6 @@ def _ad_video_generate_api():
     if _voice_resolved is None:
         return _ad_video_json({"error": "সঠিক Voice Provider নির্বাচন করুন।"}, 400)
     voice_provider, edge_voice = _voice_resolved
-    script_provider = str(payload.get("script_provider") or admin_defaults.get("default_script_provider") or "auto").strip().lower()
     # VIDEO_SIZE_PRESETS_V1: per-video size choice from the main page.
     video_size = str(payload.get("video_size") or "reels").strip().lower()
     if video_size not in VIDEO_SIZE_PRESETS:
@@ -5327,29 +4368,13 @@ def _ad_video_generate_api():
             "prompt": clean(str(item.get("prompt") or ""))[:800],
         })
 
-    if want_video:
-        if not isinstance(edited_scenes, list) or len(edited_scenes) != 5:
-            return _ad_video_json({"error": "ভিডিও তৈরির আগে পাঁচটি scene-এর নিজের লেখা পূরণ করুন।"}, 400)
-        try:
-            # STRICT_SCENES_API_V1: exactly 5 non-empty scenes, like the plain POST.
-            edited_scenes = _validate_script_scenes(json.dumps({"scenes": edited_scenes}, ensure_ascii=False), require_all=True)
-        except Exception as exc:
-            return _ad_video_json({"error": "নিজের স্ক্রিপ্ট যাচাই করা যায়নি: " + str(exc)[:250]}, 400)
-    elif edited_scenes is not None:
-        return _ad_video_json({"error": "রিসার্চের জন্য স্ক্রিপ্ট পাঠানোর প্রয়োজন নেই।"}, 400)
-    if script_provider.startswith("custom_script_"):
-        try:
-            _custom_api_by_provider(script_provider, "script")
-        except Exception:
-            return _ad_video_json({"error": "নির্বাচিত Custom Script API পাওয়া যায়নি বা type ভুল।"}, 400)
-    elif script_provider not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
-        return _ad_video_json({"error": "সঠিক Script Provider নির্বাচন করুন।"}, 400)
-
-    if voice_provider.startswith("custom_voice_"):
-        try:
-            _custom_api_by_provider(voice_provider, "voice")
-        except Exception:
-            return _ad_video_json({"error": "নির্বাচিত Custom Voice API পাওয়া যায়নি বা type ভুল।"}, 400)
+    if not isinstance(edited_scenes, list) or len(edited_scenes) != 5:
+        return _ad_video_json({"error": "ভিডিও তৈরির আগে পাঁচটি scene-এর নিজের লেখা পূরণ করুন।"}, 400)
+    try:
+        # STRICT_SCENES_API_V1: exactly 5 non-empty scenes, like the plain POST.
+        edited_scenes = _validate_script_scenes(json.dumps({"scenes": edited_scenes}, ensure_ascii=False), require_all=True)
+    except Exception as exc:
+        return _ad_video_json({"error": "নিজের স্ক্রিপ্ট যাচাই করা যায়নি: " + str(exc)[:250]}, 400)
     job_id = uuid.uuid4().hex
     now = time.time()
     with _AD_VIDEO_JOBS_LOCK:
@@ -5357,13 +4382,13 @@ def _ad_video_generate_api():
         for old_id, old_job in list(_AD_VIDEO_JOBS.items()):
             if old_job.get("status") != "running" and now - old_job.get("updated_at", now) > 3600:
                 _AD_VIDEO_JOBS.pop(old_id, None)
-        _AD_VIDEO_JOBS[job_id] = {"status": "running", "progress": 1, "stage": "কাজ শুরু হচ্ছে…", "created_at": now, "updated_at": now, "want_video": want_video, "script_provider": "manual" if edited_scenes is not None else script_provider}
+        _AD_VIDEO_JOBS[job_id] = {"status": "running", "progress": 1, "stage": "কাজ শুরু হচ্ছে…", "created_at": now, "updated_at": now}
     worker = threading.Thread(
         target=_ad_video_worker,
         # VISUAL_PROMPT_WIRED_V1: the API used to pass "" here even though the
         # user-sent global visual direction lives in visual_directions.
         # Pass it through so make_video's global-direction fallback is real.
-        args=(job_id, url, want_video, voice_provider, script_provider,
+        args=(job_id, url, voice_provider,
               edited_scenes, selected_image_index,
               visual_directions.get("global", ""), motion_scenes),
         kwargs={"visual_directions": visual_directions, "video_size": video_size, "edge_voice": edge_voice, "variation": variation},
@@ -5380,7 +4405,7 @@ def _ad_video_progress_api(job_id):
         job = _AD_VIDEO_JOBS.get(job_id)
         if job is None:
             return _ad_video_json({"error": "Job পাওয়া যায়নি বা মেয়াদ শেষ"}, 404)
-        result = {k: job.get(k) for k in ("status", "progress", "stage", "error", "product", "scenes", "video", "want_video", "voice_provider", "script_provider", "variation") if k in job}
+        result = {k: job.get(k) for k in ("status", "progress", "stage", "error", "product", "scenes", "video", "voice_provider", "variation") if k in job}
     if result.get("video"):
         try:
             result["video_url"] = url_for("output_file", filename=Path(str(result["video"])).name)
@@ -5404,10 +4429,7 @@ _ADMIN_ROOT = _AdminPath(__file__).resolve().parent
 _ADMIN_AUTH_FILE = _ADMIN_ROOT / ".admin_auth.json"
 _ADMIN_SECRET_FILE = _ADMIN_ROOT / ".admin_secret_key"
 _ADMIN_KEYS_FILE = _ADMIN_ROOT / ".api_keys.json"
-_ADMIN_GOOGLE_JSON = _ADMIN_ROOT / "google-cloud-tts-sa.json"
-
 _ADMIN_KEY_FIELDS = {
-    "GEMINI_API_KEY": "Gemini (Script)",
     "GEMINI_TTS_API_KEY": "Gemini TTS (Voice - Account 1)",
     "GEMINI_TTS_API_KEY_2": "Gemini TTS (Voice - Account 2)",
     "GEMINI_TTS_API_KEY_3": "Gemini TTS (Voice - Account 3)",
@@ -5416,11 +4438,11 @@ _ADMIN_KEY_FIELDS = {
     "GEMINI_TTS_API_KEY_6": "Gemini TTS (Voice - Account 6)",
     "GEMINI_TTS_API_KEY_7": "Gemini TTS (Voice - Account 7)",
     "GEMINI_TTS_API_KEY_8": "Gemini TTS (Voice - Account 8)",
-    "GROQ_API_KEY": "Groq (script)",
-    "OPENROUTER_API_KEY": "OpenRouter (script)",
-    "CEREBRAS_API_KEY": "Cerebras (script)",
-    "PRIYO_API_KEY": "Priyo Forge (Bangladeshi free)",
-    "ELEVENLABS_API_KEY": "ElevenLabs (TTS)",
+    # GEMINI_API_KEY is NOT a script key anymore (scripts are manual);
+    # it is the key _generate_gemini_ad_scene_image_v1 uses for AI scene
+    # images when AD_AI_SCENE_MODE=gemini. Removing the field would break
+    # that kept feature, so it stays with an honest label.
+    "GEMINI_API_KEY": "Gemini API Key (AI scene images)",
     "CLOUDFLARE_ACCOUNT_ID": "Cloudflare Account ID",
     "CLOUDFLARE_API_TOKEN": "Cloudflare Workers AI Token",
 }
@@ -5452,7 +4474,7 @@ def _load_admin_api_keys():
     saved = _admin_read_json(_ADMIN_KEYS_FILE, {})
     if not isinstance(saved, dict):
         return
-    for name in (*_ADMIN_KEY_FIELDS.keys(), "GOOGLE_APPLICATION_CREDENTIALS"):
+    for name in _ADMIN_KEY_FIELDS:
         value = saved.get(name)
         if isinstance(value, str) and value.strip():
             # GEMINI_SELECTION_AUDIT_V1: a key saved here is an explicit
@@ -5468,7 +4490,7 @@ def _load_admin_api_keys():
         _admin_os.environ["CLOUDFLARE_AI_MODEL"] = model.strip()
 
 # GEMINI_SELECTION_AUDIT_V1: env names the admin explicitly Removed from
-# the panel. _load_script_api_env() must not resurrect them from .env in
+# the panel. _load_app_env() must not resurrect them from .env in
 # the same process run — without this, Remove was undone on the very next
 # render (the route tail reloads .env). A restart still restores a .env
 # key, which is why Remove also warns about .env in the UI.
@@ -5495,47 +4517,6 @@ def _dotenv_value(name):
 
 # Load saved server-side API settings at startup.
 _load_admin_api_keys()
-
-# CUSTOM_API_INTEGRATION_V1
-def _custom_api_registry():
-    """Read and validate custom provider definitions from the private config file."""
-    saved = _admin_read_json(_ADMIN_KEYS_FILE, {})
-    raw = saved.get("custom_apis", {}) if isinstance(saved, dict) else {}
-    result = {}
-    if not isinstance(raw, dict):
-        return result
-    for custom_id, item in raw.items():
-        if not re.fullmatch(r"[a-f0-9]{24}", str(custom_id)):
-            continue
-        if not isinstance(item, dict):
-            continue
-        kind = str(item.get("type") or "").strip().lower()
-        name = str(item.get("name") or "Custom API").strip()[:80]
-        key = str(item.get("key") or "").strip()
-        endpoint = str(item.get("endpoint") or "").strip()
-        model = str(item.get("model") or "").strip()
-        voice = str(item.get("voice") or "alloy").strip()
-        if kind not in ("script", "voice") or not key or not model:
-            continue
-        if not endpoint.startswith(("https://", "http://")):
-            continue
-        result[str(custom_id)] = {
-            "id": str(custom_id), "name": name, "key": key,
-            "type": kind, "endpoint": endpoint, "model": model,
-            "voice": voice or "alloy",
-        }
-    return result
-
-
-def _custom_api_by_provider(provider, expected_type):
-    prefix = "custom_script_" if expected_type == "script" else "custom_voice_"
-    if not str(provider).startswith(prefix):
-        return None
-    custom_id = str(provider)[len(prefix):]
-    item = _custom_api_registry().get(custom_id)
-    if not item or item.get("type") != expected_type:
-        raise RuntimeError("Custom API পাওয়া যায়নি, মুছে ফেলা হয়েছে, অথবা API type মিলছে না।")
-    return item
 
 
 # Use a persistent random session secret rather than Flask's development default.
@@ -5583,10 +4564,7 @@ def _admin_login_required():
     return None
 
 def _admin_key_status(name):
-    _load_script_api_env()
-    if name == "GOOGLE_APPLICATION_CREDENTIALS":
-        path = _admin_os.environ.get(name, "").strip()
-        return bool(path and _AdminPath(path).is_file())
+    _load_app_env()
     return bool(_admin_os.environ.get(name, "").strip())
 
 @app.after_request
@@ -5728,73 +4706,6 @@ def _admin_panel():
                 except Exception as exc:
                     message = "Cloudflare test-এ সংযোগ ব্যর্থ: " + str(exc)[:160]
 
-        elif action == "add_custom_api":
-            api_name = request.form.get("custom_api_name", "").strip()
-            api_key = request.form.get("custom_api_key", "").strip()
-            api_type = request.form.get("custom_api_type", "").strip().lower()
-            api_endpoint = request.form.get("custom_api_endpoint", "").strip()
-            api_model = request.form.get("custom_api_model", "").strip()
-            api_voice = request.form.get("custom_api_voice", "").strip() or "alloy"
-
-            if not api_name or not api_key:
-                message = "API-এর নাম এবং key—দুটিই দিতে হবে।"
-            elif api_type not in ("script", "voice"):
-                message = "Use for থেকে Script অথবা Voice নির্বাচন করুন।"
-            elif not api_endpoint or not api_model:
-                message = "Custom API-এর endpoint URL এবং model দিতে হবে।"
-            elif len(api_endpoint) > 1000 or not api_endpoint.startswith(("https://", "http://")):
-                message = "সঠিক http:// অথবা https:// endpoint URL দিন।"
-            elif len(api_model) > 200 or len(api_voice) > 100:
-                message = "Model বা voice নাম বেশি দীর্ঘ।"
-            elif len(api_name) > 80:
-                message = "API-এর নাম ৮০ অক্ষরের মধ্যে রাখুন।"
-            elif len(api_key) > 4096:
-                message = "API key অস্বাভাবিক দীর্ঘ।"
-            else:
-                custom = saved.get("custom_apis", {})
-                if not isinstance(custom, dict):
-                    custom = {}
-
-                custom_id = _admin_secrets.token_hex(12)
-                custom[custom_id] = {
-                    "name": api_name,
-                    "key": api_key,
-                    "type": api_type,
-                    "endpoint": api_endpoint,
-                    "model": api_model,
-                    "voice": api_voice,
-                }
-                saved["custom_apis"] = custom
-                _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
-                _ADMIN_KEYS_FILE.write_text(
-                    _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-                _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
-                message = (
-                    f"{api_name} সংরক্ষণ হয়েছে। "
-                    "এখন সংশ্লিষ্ট Script/Voice Provider dropdown থেকে নির্বাচন করুন।"
-                )
-
-        elif action == "delete_custom_api":
-            custom_id = request.form.get("custom_api_id", "").strip()
-            custom = saved.get("custom_apis", {})
-            if not isinstance(custom, dict):
-                custom = {}
-
-            if custom_id in custom:
-                deleted_name = str(custom[custom_id].get("name", "API"))[:80]
-                custom.pop(custom_id, None)
-                saved["custom_apis"] = custom
-                _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
-                _ADMIN_KEYS_FILE.write_text(
-                    _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-                _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
-                message = f"{deleted_name} মুছে ফেলা হয়েছে।"
-            else:
-                message = "Custom API পাওয়া যায়নি বা আগেই মুছে ফেলা হয়েছে।"
 
         elif action == "save_gemini_key":
             # GEMINI_VOICE_SLOTS_V1: save one Gemini voice slot (1-8) from the
@@ -5906,39 +4817,10 @@ def _admin_panel():
                         else:
                             _admin_os.environ[env_name] = previous
 
-        elif action == "upload_google_json":
-            upload = request.files.get("google_json")
-            if not upload or not upload.filename:
-                message = "আগে Google Cloud service-account JSON ফাইল নির্বাচন করুন।"
-            else:
-                raw = upload.read(1024 * 1024 + 1)
-                if len(raw) > 1024 * 1024:
-                    message = "JSON ফাইল ১ MB-এর বেশি হতে পারবে না।"
-                else:
-                    try:
-                        data = _admin_json.loads(raw.decode("utf-8"))
-                        required = ("project_id", "client_email", "private_key", "token_uri")
-                        if data.get("type") != "service_account" or not all(data.get(k) for k in required):
-                            raise ValueError("এটি সঠিক Google Cloud service-account JSON নয়।")
-
-                        _admin_backup_local(_ADMIN_GOOGLE_JSON, "google-credentials")
-                        _ADMIN_GOOGLE_JSON.write_bytes(raw)
-                        _admin_os.chmod(_ADMIN_GOOGLE_JSON, 0o600)
-                        saved["GOOGLE_APPLICATION_CREDENTIALS"] = str(_ADMIN_GOOGLE_JSON)
-                        _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
-                        _ADMIN_KEYS_FILE.write_text(
-                            _admin_json.dumps(saved, ensure_ascii=False, indent=2) + "\n",
-                            encoding="utf-8",
-                        )
-                        _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
-                        _load_admin_api_keys()
-                        message = "Google Cloud credentials সংরক্ষণ হয়েছে।"
-                    except (ValueError, UnicodeDecodeError) as exc:
-                        message = "JSON যাচাই ব্যর্থ: " + str(exc)[:200]
         else:
             abort(400)
 
-    _load_script_api_env()
+    _load_app_env()
     rows = [
         {
             "name": name,
@@ -5949,23 +4831,7 @@ def _admin_panel():
         }
         for name, label in _ADMIN_KEY_FIELDS.items()
     ]
-    cloud_path = _admin_os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
-    cloud_configured = bool(cloud_path and _AdminPath(cloud_path).is_file())
 
-    custom_apis = []
-    custom_data = _admin_read_json(_ADMIN_KEYS_FILE, {})
-    custom_data = custom_data.get("custom_apis", {}) if isinstance(custom_data, dict) else {}
-    if isinstance(custom_data, dict):
-        for custom_id, item in custom_data.items():
-            if not isinstance(item, dict):
-                continue
-            custom_key = str(item.get("key", ""))
-            custom_apis.append({
-                "id": str(custom_id),
-                "name": str(item.get("name", "Custom API"))[:80],
-                "type_label": {"script": "Script API", "voice": "Voice API"}.get(item.get("type"), "Type not selected"),
-                "masked_key": ("••••••" + custom_key[-4:]) if custom_key else "Not set",
-            })
 
     # GEMINI_VOICE_SLOTS_V1: the 8 Gemini voice slots, in order, for the panel.
     gemini_slots = []
@@ -5984,8 +4850,6 @@ def _admin_panel():
         "admin_panel.html",
         keys=rows,
         gemini_slots=gemini_slots,
-        custom_apis=custom_apis,
-        cloud_configured=cloud_configured,
         settings_cloudflare_enabled=(str(_admin_os.environ.get("CLOUDFLARE_AI_ENABLED", "0")).lower() in ("1", "true", "yes", "on")),
         settings_cloudflare_model=_admin_os.environ.get("CLOUDFLARE_AI_MODEL", "@cf/black-forest-labs/flux-2-klein-4b"),
         csrf=_admin_csrf(),
@@ -6004,27 +4868,13 @@ from werkzeug.security import generate_password_hash as _admin_generate_password
 _ADMIN_SETTINGS_FILE = _ADMIN_ROOT / ".admin_settings.json"
 
 _ADMIN_MODEL_FIELDS = {
-    "GEMINI_MODEL": ("Gemini Script Model", "gemini-2.5-flash"),
-    "GROQ_MODEL": ("Groq Script Model", "llama-3.3-70b-versatile"),
-    "OPENROUTER_MODEL": ("OpenRouter Model", "openrouter/free"),
-    "CEREBRAS_MODEL": ("Cerebras Model", "llama-3.3-70b"),
     "GEMINI_TTS_MODEL": ("Gemini TTS Model", "gemini-2.5-flash-preview-tts"),
     "GEMINI_TTS_VOICE": ("Gemini TTS Voice", "Kore"),
-    "ELEVENLABS_MODEL": ("ElevenLabs Model", "eleven_v3"),
-    "ELEVENLABS_VOICE_ID": ("ElevenLabs Voice ID", ""),
-    "GOOGLE_TTS_LANGUAGE": ("Google Cloud TTS Language", "bn-IN"),
-    "GOOGLE_TTS_VOICE": ("Google Cloud TTS Voice", "bn-IN-Standard-B"),
-    "SCRIPT_API_TIMEOUT": ("Script API Timeout (seconds)", "35"),
     "GEMINI_TTS_MAX_WAIT": ("Gemini TTS Max Wait (seconds)", "60"),
-    "SCRIPT_API_ORDER": ("Auto Script Fallback Order", "gemini,groq,openrouter,cerebras"),
-    "AD_TTS_ORDER": ("Auto Voice Fallback Order", "gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,edge,vexyl,googlecloud,elevenlabs"),
+    "AD_TTS_ORDER": ("Auto Voice Fallback Order", "gemini,gemini2,gemini3,gemini4,gemini5,gemini6,gemini7,gemini8,edge"),
     "EDGE_TTS_VOICE_BN": ("Edge TTS Bangla Voice", "bn-BD-NabanitaNeural"),
-    "VIDEO_ASPECT_RATIO": ("Video Aspect Ratio", "9:16"),
-    "VIDEO_RESOLUTION": ("Video Resolution", "720"),
     "VIDEO_FPS": ("Video FPS", "24"),
-    "AD_BACKGROUND": ("Video Background", "blur"),
     "BGM_VOLUME": ("Background Music Volume (0-1)", "0.12"),
-    "SCRIPT_COST_PER_1K_CHARS_USD": ("Estimated Script cost per 1K chars (USD)", "0"),
     "VOICE_COST_PER_1K_CHARS_USD": ("Estimated Voice cost per 1K chars (USD)", "0"),
 }
 
@@ -6077,7 +4927,6 @@ def _admin_control_data():
                 "status": str(job.get("status", "")),
                 "progress": int(job.get("progress", 0) or 0),
                 "stage": str(job.get("stage", ""))[:160],
-                "script_provider": str(job.get("script_provider", "—")),
                 "voice_provider": str(job.get("voice_provider", "—")),
                 "variation": job.get("variation") if isinstance(job.get("variation"), dict) else {},
                 "error": _admin_clean_log(str(job.get("error", "")))[:350],
@@ -6127,11 +4976,8 @@ def _admin_control_center():
             settings = {}
 
         if action == "save_settings":
-            script_default = request.form.get("default_script_provider", settings.get("default_script_provider", "auto")).strip().lower()
             voice_default = request.form.get("default_voice_provider", settings.get("default_voice_provider", "auto")).strip().lower()
-            if script_default not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
-                message = "Invalid Script Provider."
-            elif voice_default not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
+            if voice_default not in (("auto", "edge") + GEMINI_VOICE_PROVIDERS):
                 message = "Invalid Voice Provider."
             else:
                 models = settings.get("models", {})
@@ -6147,7 +4993,7 @@ def _admin_control_center():
                         message = f"{key} value too long."
                         valid = False
                         break
-                    if key in ("SCRIPT_API_TIMEOUT", "GEMINI_TTS_MAX_WAIT"):
+                    if key == "GEMINI_TTS_MAX_WAIT":
                         try:
                             number = int(value)
                             if number < 1 or number > 600:
@@ -6156,28 +5002,8 @@ def _admin_control_center():
                             message = f"{key} must be an integer between 1 and 600."
                             valid = False
                             break
-                    if key == "SCRIPT_API_ORDER":
-                        values = [part.strip().lower() for part in value.split(",") if part.strip()]
-                        allowed = {"gemini", "groq", "openrouter", "cerebras"}
-                        if not values or any(part not in allowed for part in values):
-                            message = "Script fallback order accepts gemini, groq, openrouter, cerebras."
-                            valid = False
-                            break
-                        value = ",".join(dict.fromkeys(values))
-                    if key == "VIDEO_ASPECT_RATIO" and value not in ("9:16", "4:5", "1:1", "16:9"):
-                        message = "Aspect ratio must be 9:16, 4:5, 1:1 or 16:9."
-                        valid = False
-                        break
-                    if key == "VIDEO_RESOLUTION" and value not in ("540", "720", "1080"):
-                        message = "Resolution must be 540, 720 or 1080."
-                        valid = False
-                        break
                     if key == "VIDEO_FPS" and value not in ("24", "30"):
                         message = "FPS must be 24 or 30."
-                        valid = False
-                        break
-                    if key == "AD_BACKGROUND" and value not in ("blur", "black"):
-                        message = "Background must be blur or black."
                         valid = False
                         break
                     if key == "BGM_VOLUME":
@@ -6189,7 +5015,7 @@ def _admin_control_center():
                             message = "BGM volume must be from 0 to 1."
                             valid = False
                             break
-                    if key in ("SCRIPT_COST_PER_1K_CHARS_USD", "VOICE_COST_PER_1K_CHARS_USD"):
+                    if key == "VOICE_COST_PER_1K_CHARS_USD":
                         try:
                             number = float(value)
                             if number < 0 or number > 1000: raise ValueError()
@@ -6200,9 +5026,9 @@ def _admin_control_center():
                             break
                     if key == "AD_TTS_ORDER":
                         values = [part.strip().lower() for part in value.split(",") if part.strip()]
-                        allowed = {"vexyl", "googlecloud", "elevenlabs", "edge"} | set(GEMINI_VOICE_PROVIDERS)
+                        allowed = {"edge"} | set(GEMINI_VOICE_PROVIDERS)
                         if not values or any(part not in allowed for part in values):
-                            message = "Fallback order accepts " + ", ".join(["vexyl"] + list(GEMINI_VOICE_PROVIDERS) + ["googlecloud", "elevenlabs", "edge"]) + "."
+                            message = "Fallback order accepts " + ", ".join(list(GEMINI_VOICE_PROVIDERS) + ["edge"]) + "."
                             valid = False
                             break
                         value = ",".join(dict.fromkeys(values))
@@ -6213,7 +5039,6 @@ def _admin_control_center():
                 if valid:
                     models.update(submitted)
                     settings["models"] = models
-                    settings["default_script_provider"] = script_default
                     settings["default_voice_provider"] = voice_default
                     _admin_backup_local(_ADMIN_SETTINGS_FILE, "settings")
                     _ADMIN_SETTINGS_FILE.write_text(
@@ -6225,23 +5050,10 @@ def _admin_control_center():
                     message = "Settings saved. Refresh the main page to apply provider defaults."
 
         elif action == "test_api":
-            kind = request.form.get("test_kind", "").strip().lower()
             provider = request.form.get("test_provider", "").strip().lower()
             try:
-                _load_script_api_env()
-                if kind == "script" and provider in ("gemini", "groq", "openrouter", "cerebras"):
-                    test_prompt = 'Return only this JSON object and nothing else: {"ok":true}'
-                    started = time.monotonic()
-                    try:
-                        response_text = _script_api_request(provider, test_prompt)
-                        if not response_text.strip():
-                            raise RuntimeError("API returned an empty response.")
-                        _record_api_usage(provider, "script", len(test_prompt) + len(response_text), True, time.monotonic() - started)
-                        message = f"SUCCESS: {provider.upper()} script API responded."
-                    except Exception as test_exc:
-                        _record_api_usage(provider, "script", len(test_prompt), False, time.monotonic() - started, str(test_exc))
-                        raise
-                elif kind == "voice" and provider in (("vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
+                _load_app_env()
+                if provider in (("edge",) + GEMINI_VOICE_PROVIDERS):
                     fd, temp_name = _admin_tempfile.mkstemp(prefix="ai-video-admin-test-", suffix=".mp3")
                     _admin_os.close(fd)
                     try:
@@ -6255,7 +5067,7 @@ def _admin_control_center():
                         except OSError:
                             pass
                 else:
-                    raise RuntimeError("Choose a valid Script or Voice provider.")
+                    raise RuntimeError("Choose a valid Voice provider.")
             except Exception as exc:
                 message = "API TEST FAILED: " + _admin_clean_log(
                     f"{type(exc).__name__}: {str(exc)}"
@@ -6299,15 +5111,13 @@ def _admin_control_center():
                         for k, v in data.get("models", {}).items()
                         if k in _ADMIN_MODEL_FIELDS and isinstance(v, str)
                     }
-                    script_default = data.get("default_script_provider", "auto")
                     voice_default = data.get("default_voice_provider", "auto")
-                    if script_default not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
-                        raise ValueError("Invalid script provider.")
-                    if voice_default not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
-                        raise ValueError("Invalid voice provider.")
+                    if voice_default not in (("auto", "edge") + GEMINI_VOICE_PROVIDERS):
+                        # Old backups may name a removed provider; Auto is
+                        # the same fallback the voice selector applies.
+                        voice_default = "auto"
                     settings = {
                         "models": models,
-                        "default_script_provider": script_default,
                         "default_voice_provider": voice_default,
                     }
                     _admin_backup_local(_ADMIN_SETTINGS_FILE, "settings")
@@ -6327,7 +5137,7 @@ def _admin_control_center():
     if request.method == "POST":
         return_to = request.form.get("return_to", "")
         allowed_returns = {
-            "/admin/control", "/admin/script-settings", "/admin/voice-settings",
+            "/admin/control", "/admin/voice-settings",
             "/admin/api-test", "/admin/jobs", "/admin/video-settings",
             "/admin/backup", "/admin/security", "/admin/usage",
             "/admin/library", "/admin/batch",
@@ -6382,17 +5192,6 @@ def _admin_page_allowed():
         return redirect(url_for("_admin_login"))
     return None
 
-@app.route("/admin/script-settings", methods=["GET"])
-def _admin_script_settings():
-    denied = _admin_page_allowed()
-    if denied:
-        return denied
-    ctx = _admin_page_context()
-    ctx["model_rows"] = [x for x in ctx["model_rows"] if x["name"] in (
-        "GEMINI_MODEL", "GROQ_MODEL", "OPENROUTER_MODEL", "CEREBRAS_MODEL",
-        "SCRIPT_API_TIMEOUT", "SCRIPT_API_ORDER", "SCRIPT_COST_PER_1K_CHARS_USD",
-    )]
-    return render_template("admin_script.html", **ctx)
 
 @app.route("/admin/voice-settings", methods=["GET"])
 def _admin_voice_settings():
@@ -6402,8 +5201,7 @@ def _admin_voice_settings():
     ctx = _admin_page_context()
     ctx["model_rows"] = [x for x in ctx["model_rows"] if x["name"] in (
         "GEMINI_TTS_MODEL", "GEMINI_TTS_VOICE", "GEMINI_TTS_MAX_WAIT",
-        "ELEVENLABS_MODEL", "ELEVENLABS_VOICE_ID",
-        "GOOGLE_TTS_LANGUAGE", "GOOGLE_TTS_VOICE", "AD_TTS_ORDER", "VOICE_COST_PER_1K_CHARS_USD",
+        "AD_TTS_ORDER", "VOICE_COST_PER_1K_CHARS_USD",
     )]
     preview_name = session.get("_admin_voice_preview", "")
     ctx["preview_url"] = url_for("_admin_voice_preview_file", filename=preview_name) if re.fullmatch(r"[a-f0-9]{32}\.mp3", preview_name) else ""
@@ -9673,7 +8471,7 @@ def _admin_video_settings_page():
         return denied
     ctx = _admin_page_context()
     ctx["model_rows"] = [x for x in ctx["model_rows"] if x["name"] in (
-        "VIDEO_ASPECT_RATIO", "VIDEO_RESOLUTION", "VIDEO_FPS", "AD_BACKGROUND", "BGM_VOLUME")]
+        "VIDEO_FPS", "BGM_VOLUME")]
     return render_template("admin_video_settings.html", **ctx)
 
 @app.route("/admin/backup", methods=["GET", "POST"])
@@ -9690,7 +8488,7 @@ def _admin_backup_page():
             _ADMIN_BACKUP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
             made = []
             for path, label in ((_ADMIN_SETTINGS_FILE, "settings"), (_ADMIN_KEYS_FILE, "api_keys"),
-                                (_ADMIN_GOOGLE_JSON, "google-credentials"), (_API_USAGE_FILE, "api_usage"), (_API_QUOTA_FILE, "api_quotas")):
+                                (_API_USAGE_FILE, "api_usage"), (_API_QUOTA_FILE, "api_quotas")):
                 before = set(_ADMIN_BACKUP_DIR.glob(label + "-*.json"))
                 _admin_backup_local(path, label)
                 after = set(_ADMIN_BACKUP_DIR.glob(label + "-*.json"))
@@ -9699,7 +8497,7 @@ def _admin_backup_page():
             message = "Backup created: " + (", ".join(made) if made else "No existing configuration files to back up.")
         elif action == "restore_backup":
             filename = request.form.get("backup_file", "")
-            match = re.fullmatch(r"(settings|api_keys|google-credentials|api_usage|api_quotas)-(\d{8}-\d{6}(?:-\d{6})?)\.json", filename)
+            match = re.fullmatch(r"(settings|api_keys|api_usage|api_quotas)-(\d{8}-\d{6}(?:-\d{6})?)\.json", filename)
             path = (_ADMIN_BACKUP_DIR / filename).resolve()
             if not match or path.parent != _ADMIN_BACKUP_DIR.resolve() or not path.is_file():
                 message = "Invalid backup selection."
@@ -9717,26 +8515,12 @@ def _admin_backup_page():
                     elif label == "api_keys":
                         if not isinstance(data, dict):
                             raise ValueError("Invalid key backup.")
-                        if any(k in data for k in ("custom_apis",)) and not isinstance(data.get("custom_apis", {}), dict):
-                            raise ValueError("Invalid custom API entries.")
                         _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
                         _ADMIN_KEYS_FILE.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                         _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
                         _load_admin_api_keys()
-                    elif label == "google-credentials":
-                        required = ("project_id", "client_email", "private_key", "token_uri")
-                        if not isinstance(data, dict) or data.get("type") != "service_account" or not all(data.get(k) for k in required):
-                            raise ValueError("Not a valid Google service-account backup.")
-                        _admin_backup_local(_ADMIN_GOOGLE_JSON, "google-credentials")
-                        _ADMIN_GOOGLE_JSON.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                        _admin_os.chmod(_ADMIN_GOOGLE_JSON, 0o600)
-                        keys = _admin_read_json(_ADMIN_KEYS_FILE, {})
-                        if not isinstance(keys, dict): keys = {}
-                        keys["GOOGLE_APPLICATION_CREDENTIALS"] = str(_ADMIN_GOOGLE_JSON)
-                        _admin_backup_local(_ADMIN_KEYS_FILE, "api_keys")
-                        _ADMIN_KEYS_FILE.write_text(_admin_json.dumps(keys, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                        _admin_os.chmod(_ADMIN_KEYS_FILE, 0o600)
-                        _load_admin_api_keys()
+
+
                     elif label == "api_usage":
                         if not isinstance(data, dict) or not isinstance(data.get("providers", {}), dict):
                             raise ValueError("Invalid usage backup.")
@@ -9757,7 +8541,7 @@ def _admin_backup_page():
     backups = []
     if _ADMIN_BACKUP_DIR.is_dir():
         for item in sorted(_ADMIN_BACKUP_DIR.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:100]:
-            if re.fullmatch(r"(settings|api_keys|google-credentials|api_usage|api_quotas)-\d{8}-\d{6}(?:-\d{6})?\.json", item.name):
+            if re.fullmatch(r"(settings|api_keys|api_usage|api_quotas)-\d{8}-\d{6}(?:-\d{6})?\.json", item.name):
                 backups.append({"name": item.name, "size_kb": round(item.stat().st_size / 1024, 1),
                                 "updated": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item.stat().st_mtime))})
     ctx = _admin_page_context()
@@ -9787,7 +8571,7 @@ def _admin_voice_preview():
         abort(400)
     provider = request.form.get("preview_provider", "").strip().lower()
     text = request.form.get("preview_text", "").strip()
-    allowed = ("googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS
+    allowed = ("edge",) + GEMINI_VOICE_PROVIDERS
     if provider not in allowed:
         session["_admin_flash_message"] = "Voice provider সঠিকভাবে নির্বাচন করুন।"
         return redirect(url_for("_admin_voice_settings"))
@@ -9797,7 +8581,7 @@ def _admin_voice_preview():
     filename = _admin_secrets.token_hex(16) + ".mp3"
     out = _ADMIN_PREVIEW_DIR / filename
     try:
-        _load_script_api_env()
+        _load_app_env()
         _tts_call(provider, text, str(out))
         if not out.is_file() or out.stat().st_size < 100:
             raise RuntimeError("অডিও ফাইল সঠিকভাবে তৈরি হয়নি।")
@@ -9944,7 +8728,7 @@ def _admin_usage_status_json():
 # BATCH_VISUAL_PROMPT_V1: visual instructions are kept separate from spoken scenes.
 # ADMIN_BATCH_SCENE_MOTION_V1
 def _admin_batch_worker(specs):
-    for _job_pos, (job_id, url, voice, script, edited_scenes, visual_prompt, motion_scenes, visual_directions, video_size, edge_voice, variation) in enumerate(specs):
+    for _job_pos, (job_id, url, voice, edited_scenes, visual_prompt, motion_scenes, visual_directions, video_size, edge_voice, variation) in enumerate(specs):
         _ad_video_job_update(job_id, status="running", progress=1, stage="Queue থেকে কাজ শুরু হয়েছে…")
         # VARIATION_V1: each job in the batch gets its own seed (base + position),
         # so the videos in one batch all look different from each other.
@@ -9955,9 +8739,8 @@ def _admin_batch_worker(specs):
             except (TypeError, ValueError):
                 pass
         _ad_video_worker(
-            job_id, url, True,
+            job_id, url,
             voice_provider=voice,
-            script_provider="manual",
             edited_scenes=edited_scenes,
             visual_prompt=visual_prompt,
             motion_scenes=motion_scenes,
@@ -9976,7 +8759,6 @@ def _admin_batch_page():
         if not _admin_csrf_ok():
             abort(400)
         urls = [x.strip() for x in request.form.get("urls", "").splitlines() if x.strip()]
-        script = "manual"
         # SINGLE_VOICE_SELECTOR_V1: one selector value carries both
         # provider and Edge gender; old separate fields still work.
         voice, edge_voice = _resolve_voice_selection(
@@ -9998,7 +8780,7 @@ def _admin_batch_page():
         })
         # BATCH_VISUAL_REMOVED_V1: the batch visual-prompt / scene-visual
         # inputs were removed from the form — under default settings they
-        # only fed AI-image prompts and the (disabled) NiftyVid prompt, so
+        # only fed AI-image prompts, so
         # they changed nothing in the video. The API still accepts
         # visual_directions for when those features are enabled.
         visual_prompt = ""
@@ -10040,7 +8822,7 @@ def _admin_batch_page():
                     error=str(exc); break
                 job_id=uuid.uuid4().hex; now=time.time()
                 specs.append((
-                    job_id, url, voice, "manual", edited_scenes,
+                    job_id, url, voice, edited_scenes,
                     visual_prompt, motion_scenes, visual_directions,
                     video_size, edge_voice, _batch_variation,
                 ))
@@ -10048,9 +8830,9 @@ def _admin_batch_page():
                 message="Batch শুরু হয়নি: "+error[:240]
             else:
                 with _AD_VIDEO_JOBS_LOCK:
-                    for job_id,url,voice_choice,script_choice,edited_scenes,visual_prompt,motion_scenes,visual_directions,video_size,edge_voice,variation in specs:
+                    for job_id,url,voice_choice,edited_scenes,visual_prompt,motion_scenes,visual_directions,video_size,edge_voice,variation in specs:
                         _AD_VIDEO_JOBS[job_id]={"status":"queued","progress":0,"stage":"Batch queue-তে অপেক্ষা করছে…",
-                            "created_at":now,"updated_at":now,"want_video":True,"script_provider":"manual","voice_provider":voice_choice,
+                            "created_at":now,"updated_at":now,"voice_provider":voice_choice,
                             "product":{"url":url}}
                     _persist_jobs_locked()
                 threading.Thread(target=_admin_batch_worker,args=(specs,),daemon=True).start()
@@ -10422,102 +9204,6 @@ def _admin_bgm_page():
     )
 
 
-@app.route("/admin/images", methods=["GET"])
-def _admin_image_manager_page():
-    if not _admin_logged_in():
-        return redirect(url_for("_admin_login"))
-    rows = []
-    seen = set()
-    with _AD_VIDEO_JOBS_LOCK:
-        jobs = sorted(_AD_VIDEO_JOBS.items(), key=lambda pair: pair[1].get("updated_at", 0), reverse=True)
-        for job_id, job in jobs:
-            product = job.get("product") or {}
-            product_url = str(product.get("url", "") or "").strip()
-            if not product_url or not re.match(r"^https?://", product_url, re.I):
-                continue
-            images = product.get("images") or []
-            if not isinstance(images, list):
-                images = []
-            for idx, raw_url in enumerate(images[:10]):
-                image_url = str(raw_url or "").strip()
-                parsed = urlparse(image_url)
-                if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                    continue
-                unique = (job_id, idx, image_url)
-                if unique in seen:
-                    continue
-                seen.add(unique)
-                rows.append({
-                    "job_id": str(job_id),
-                    "title": str(product.get("title") or "Product")[:140],
-                    "product_url": product_url,
-                    "image_url": image_url,
-                    "index": idx,
-                    "status": str(job.get("status") or ""),
-                    "updated": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(job.get("updated_at", time.time()))),
-                    "script_provider": str(job.get("script_provider", "auto")),
-                    "voice_provider": str(job.get("voice_provider", "auto")),
-                })
-                if len(rows) >= 120:
-                    break
-            if len(rows) >= 120:
-                break
-    settings = _load_admin_settings()
-    return render_template(
-        "admin_images.html",
-        csrf=_admin_csrf(),
-        message=session.pop("_admin_flash_message", ""),
-        images=rows,
-        default_script_provider=settings.get("default_script_provider", "auto"),
-        default_voice_provider=settings.get("default_voice_provider", "auto"),
-    )
-
-@app.route("/admin/images/use", methods=["POST"])
-def _admin_image_manager_use():
-    if not _admin_logged_in():
-        return redirect(url_for("_admin_login"))
-    if not _admin_csrf_ok():
-        abort(400)
-    product_url = clean(request.form.get("product_url", ""))
-    try:
-        image_index = int(request.form.get("image_index", "0"))
-    except (TypeError, ValueError):
-        abort(400)
-    if not 0 <= image_index <= 9 or not re.match(r"^https?://", product_url, re.I):
-        abort(400)
-    try:
-        _check_public_url(product_url)
-    except ValueError as exc:
-        session["_admin_flash_message"] = "Product URL যাচাই ব্যর্থ: " + str(exc)[:200]
-        return redirect(url_for("_admin_image_manager_page"))
-
-    settings = _load_admin_settings()
-    script = str(request.form.get("script_provider") or settings.get("default_script_provider") or "auto").strip().lower()
-    voice = str(request.form.get("voice_provider") or settings.get("default_voice_provider") or "auto").strip().lower()
-    if script not in ("auto", "gemini", "groq", "openrouter", "cerebras"):
-        abort(400)
-    if voice not in (("auto", "vexyl", "googlecloud", "elevenlabs", "edge") + GEMINI_VOICE_PROVIDERS):
-        abort(400)
-
-    job_id = uuid.uuid4().hex
-    now = time.time()
-    with _AD_VIDEO_JOBS_LOCK:
-        _AD_VIDEO_JOBS[job_id] = {
-            "status": "running", "progress": 1, "stage": "নির্বাচিত ছবি দিয়ে ভিডিও শুরু হচ্ছে…",
-            "created_at": now, "updated_at": now, "want_video": True,
-            "script_provider": script, "voice_provider": voice,
-            "product": {"url": product_url},
-        }
-        _persist_jobs_locked()
-    threading.Thread(
-        target=_ad_video_worker,
-        args=(job_id, product_url, True, voice, script, None, image_index),
-        daemon=True,
-    ).start()
-    session["_admin_flash_message"] = "নির্বাচিত ছবি দিয়ে ভিডিও job শুরু হয়েছে। Jobs & Logs-এ progress দেখো।"
-    return redirect(url_for("_admin_image_manager_page"))
-
-
 if __name__ == "__main__":
     print("\\nAI Product Video Studio: http://127.0.0.1:8787")
     # SOCIAL_SCHEDULE_V1: the in-app scheduler thread (posts
@@ -10526,56 +9212,3 @@ if __name__ == "__main__":
     # LOOP_LIVE_V1: the live monitor thread (watches the FFmpeg child).
     _live_start_worker()
     app.run(host="127.0.0.1", port=8787, debug=False)
-
-
-
-def enhance_product_image(input_image_path, output_image_path=None, bg_color=(255, 255, 255)):
-    from rembg import remove
-    from PIL import Image
-    import os
-
-    if not output_image_path:
-        output_image_path = input_image_path.replace(".", "_enhanced.")
-
-    try:
-        with open(input_image_path, "rb") as i:
-            input_data = i.read()
-
-        output_data = remove(input_data)
-
-        temp_transparent = "temp_trans.png"
-        with open(temp_transparent, "wb") as o:
-            o.write(output_data)
-
-        product_img = Image.open(temp_transparent).convert("RGBA")
-        studio_bg = Image.new("RGBA", product_img.size, bg_color + (255,))
-        final_img = Image.alpha_composite(studio_bg, product_img).convert("RGB")
-        
-        final_img.save(output_image_path, "JPEG", quality=95)
-
-        if os.path.exists(temp_transparent):
-            os.remove(temp_transparent)
-
-        return output_image_path
-    except Exception as e:
-        print(f"Image Enhancement Error: {e}")
-        return input_image_path
-
-
-def run_full_video_pipeline(product_image_path, script_text, output_video_path="output_promo.mp4"):
-    print("Step 1/4: Enhancing product image with AI studio background...")
-    enhanced_img = enhance_product_image(product_image_path)
-    
-    print("Step 2/4: Generating voiceover...")
-    # (Assuming your existing voice generation function or logic hooks here)
-    # e.g., audio_path = generate_voice(script_text)
-    
-    print("Step 3/4: Rendering base video...")
-    # (Assuming your existing MoviePy/FFmpeg video assembly function hooks here)
-    # base_video = make_video(enhanced_img, audio_path, output_video_path)
-    
-    print("Step 4/4: Adding Royalty-Free Background Music...")
-    final_video = output_video_path  # BGM function missing, placeholder
-    
-    print(f"Pipeline Complete! Final Video Ready at: {final_video}")
-    return final_video

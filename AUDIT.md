@@ -2307,3 +2307,126 @@ limit or behaviour removed):
   on the generate page, render the real chopper video, and confirm
   the music is in it; untick the switch once and confirm a render
   has no music.
+
+## §38 — Cleanup: dead files/options removed, AI scene images kept (2026-12-18, user-approved)
+
+- **Approval.** Donal asked whether the many unnecessary files/options
+  in his video generator could be removed. A read-only audit listed
+  them as A (dead/broken/duplicate, no live path) and B (working but
+  unwanted). He approved removing **all of A and B** ("A আর B সব
+  সরাও") with ONE explicit exception: **"AI দৃশ্যের ছবি … eta bade"** —
+  the AI scene-image feature stays. Prime rule, his words from
+  earlier: "ager ta nosto koro na" (do not ruin what exists). Result:
+  `app.py` 10,581 → 9,213 lines (−1,368); `services/vexyl-tts/`
+  (13 files, ~3,396 lines), 2 templates, 2 upgrade scripts and 4
+  stale docs deleted. The social/scheduled/loop-live code (~3,200
+  lines) is untouched — the diff has no hunks in it.
+- **A removed.** (A1) Product Images page (`/admin/images` + `/use`,
+  template, sidebar link) — its "use" action always errored since
+  manual scripts became required. (A2) Script Settings page + the
+  hidden script-provider select on the generate page +
+  `SCRIPT_API_ORDER` (never read). (A3) Variation palette/panel/
+  background: undrawn since FRAME_REEL_V1 (black canvas, gold price),
+  yet the job pages still claimed "রং: {palette}" — constants, plan
+  fields, renderer params and that display are gone; mode/seed/
+  motions/transition/caption_anim/zoom-pan jitter/vary-voice/
+  vary-BGM/BGM on-off all kept. (A4) `VIDEO_ASPECT_RATIO` /
+  `VIDEO_RESOLUTION` Video Profile controls — size presets always
+  overrode them; `_resolve_video_size` is presets-only now (unknown
+  → "reels"); `VIDEO_FPS` + `BGM_VOLUME` kept. (A5) Product research
+  entirely: 3 buttons, 3 routes (`/api/product-research[-v2|-v3]`),
+  `research_reports/` writing, and the `make_video=no` no-video path
+  — the generate flow is video-only, his 5 manual scenes always
+  required. (A6) Dead code after `app.run()`
+  (`enhance_product_image`, `run_full_video_pipeline`; imported
+  `rembg`, not in requirements). (A7) ElevenLabs/Google Cloud options
+  in Voice Settings + result-label maps. (A8)
+  `upgrade_ai_video_studio_v1.py`, `upgrade_free_product_research.py`,
+  `ADMIN_FEATURES.md`, `INSTALL_UPGRADE.md`, `QUOTA_MONITOR_V3.md`,
+  `README.md` (all stale Nov-30 docs; README even claimed the wrong
+  fallback order). `AUDIT.md` and `assets/MUSIC_README.txt` kept.
+- **B removed.** (B1) Dead voice backends: ElevenLabs, Google Cloud
+  TTS, Vexyl (incl. the whole `services/vexyl-tts/` folder, never
+  started by `run.sh`) and the Custom Voice branch. Fallback is now
+  simply **Gemini slots 1–8 → free Edge** (gTTS stays inside the Edge
+  path). Also gone: their API Management sections, quota rows
+  (`voice:googlecloud`, `voice:elevenlabs`), Voice Preview + API
+  Test options, model/settings fields, and `google-auth` from
+  `requirements.txt` (its only use was Google Cloud TTS).
+  `AD_TTS_ORDER` was **kept**: it still meaningfully orders the
+  Gemini slots and where Edge sits; dead names in an old saved value
+  are filtered out. (B2) Script API stack: `_script_api_request`,
+  script key fields (Groq/OpenRouter/Cerebras/Priyo), script model
+  settings, `script:*` quota rows + dead-provider live-refresh
+  (ElevenLabs/OpenRouter blocks), Custom API registry + its admin
+  add/delete UI. API Test is voice-only now. `_load_script_api_env`
+  renamed `_load_app_env` (it loads admin keys/settings/.env
+  generally). (B3) NiftyVid: `_niftyvid_generate_clip` +
+  `make_video` integration + prompt table + `_niftyvid_preset` +
+  `NIFTYVID_*` env + Video Profile info card. It never answered in
+  live testing (5× 60 s timeouts, §-history 2026-12-01). Ken Burns
+  presets are independent and unchanged; the per-scene preset now
+  flows straight to `_ken_burns_exprs`, so the old preset-reset bug
+  `_niftyvid_preset` guarded against cannot return
+  (`MOTION_PRESET_FIX_V1` comment kept at the spot).
+- **Kept — the exception, verified.** AI scene images untouched:
+  `_generate_gemini_ad_scene_image_v1`,
+  `_generate_cloudflare_ad_scene_image_v1`, `make_video`
+  integration, Cloudflare API Management section,
+  `CLOUDFLARE_*`/`AD_AI_SCENE_MODE`/`AD_AI_IMAGE_MAX`. One catch
+  found during the diff review: the Gemini image generator reads
+  **`GEMINI_API_KEY`** — the field the audit had filed under "script
+  keys". Removing it would have broken the kept feature, so the
+  field stays, relabelled "Gemini API Key (AI scene images)" with its
+  own API Management section (03), and it is back in the secret
+  redaction lists. The 8 Gemini **voice** keys
+  (`GEMINI_TTS_API_KEY[_2..8]`) are separate and untouched, as are
+  the voice selector, quota/cooldown system, `/admin/usage` (minus
+  dead rows), BGM + toggle + `/admin/bgm`, FRAME_REEL_V1, motion
+  presets + Motion Off, Batch, Library, Backup & Restore, Security,
+  Voice Preview (Edge/Gemini), and the admin login wall.
+- **Compatibility notes.** Old stored/API voice values naming a
+  removed provider (`elevenlabs`, `googlecloud`, `vexyl`,
+  `custom_voice_*`) still resolve to Auto — nothing 500s. Dead fields
+  in API posts (`script_provider`, `make_video`) are ignored; a
+  `make_video=no` post without scenes now gets the honest 400
+  "পাঁচটি scene-এর নিজের লেখা পূরণ করুন" instead of a research job.
+  Saved script keys / `custom_apis` in `.api_keys.json` become
+  orphaned and unread — the file itself was not deleted or edited,
+  and panel saves preserve unknown keys. Dead keys in
+  `.admin_settings.json` models are ignored on load; a settings
+  backup naming a removed voice provider restores as Auto. Old job
+  history records keep loading (extra keys ignored). **Seed
+  behaviour:** removing the palette/panel/background RNG draws
+  changes what a given variation seed produces vs before — same seed
+  no longer reproduces a pre-cleanup video exactly; from now on it is
+  stable again.
+- **Verification.** Full suite in a scratch copy (no secret files
+  copied): **164 unittest tests PASS — same count as before; no test
+  was deleted.** Palette tests were rewritten as single-reel-look
+  assertions, quota tests retargeted from `script:*`/
+  `voice:elevenlabs` rows to `voice:gemini*` rows (same machinery),
+  worker-args/batch-specs indices updated for the slimmer tuples.
+  `smoke_test.py` (removed function/templates/markers dropped; BGM +
+  Cloudflare markers added) and `test_api_quotas.py` PASS. Boot
+  check via Flask test client, 80/80: every kept page 200 (generate,
+  API Management, control, voice/BGM/usage/library/batch/api-test/
+  jobs/social×4/video-settings/backup/security), removed routes
+  404 (`/admin/images`, `/admin/images/use`,
+  `/admin/script-settings`, `/api/product-research[-v2|-v3]`),
+  sidebar links gone, API Management shows Gemini slots + Cloudflare
+  + Gemini AI-image key and none of the dead sections, voice
+  resolution + `_tts_order` (no keys → `[edge]`; slot 3 key →
+  `[gemini3, edge]`; dead names in `AD_TTS_ORDER` ignored),
+  variation plan has no palette/panel/background and BGM on/off
+  still works in both modes, size presets + unknown→reels, AI image
+  functions present and still called from `make_video`, API scenes
+  validation, voice preview rejects ElevenLabs.
+- NOT live-verified: donal must on his PC `git pull` + restart, then
+  confirm — sidebar no longer shows Product Images / Script
+  Settings, generate page has no research buttons, API Management
+  shows only Voice API Keys + Cloudflare + Gemini AI Scene Images,
+  and a normal render (his 5 scenes, Auto voice, BGM switch ON)
+  still produces the reel-format video with music. If he ever used
+  `AD_AI_SCENE_MODE=gemini`, his saved `GEMINI_API_KEY` should still
+  show as Configured in the new section 03.

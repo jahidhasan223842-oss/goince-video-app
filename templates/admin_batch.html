@@ -165,7 +165,7 @@
 <!-- VARIATION_V1 -->
 <div class="gen-box">
   <h3>ভিন্নতা (Variation) — প্রতিবার আলাদা ভিডিও</h3>
-  <p class="gen-note">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, রং, প্যানেল, ট্রানজিশন নিজে থেকে বদলে যাবে। Seed একই রাখলে একই ভিন্নতা আবার পাবেন। এই Batch-এর প্রতিটি ভিডিও আলাদা seed পাবে।</p>
+  <p class="gen-note">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, ট্রানজিশন নিজে থেকে বদলে যাবে। Seed একই রাখলে একই ভিন্নতা আবার পাবেন। এই Batch-এর প্রতিটি ভিডিও আলাদা seed পাবে।</p>
   <label for="variation-mode">ভিন্নতা</label>
   <select id="variation-mode" name="variation_mode">
     <option value="auto" selected>Auto — প্রতিবার নতুন ভিন্নতা</option>
@@ -182,12 +182,11 @@
   <p class="gen-note">পরামর্শ: একই ভিডিও ফাইল বারবার আপলোড করবেন না, আর একই প্রোডাক্ট পরপর পোস্ট করবেন না — স্ক্রিপ্টের কথাও একটু বদলে নিন। ভিন্নতা ঝুঁকি কমায়, তবে কোনো প্ল্যাটফর্মের সিদ্ধান্তের নিশ্চয়তা দেয় না।</p>
 </div>
 
-<div class="grid"><div style="display:none"><label>Script Provider</label><select name="script_provider" aria-hidden="true" tabindex="-1">{% for v,l in [('auto','Auto'),('gemini','Gemini'),('groq','Groq'),('openrouter','OpenRouter'),('cerebras','Cerebras')] %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
 <div class="gen-row"><button type="submit" class="gen-btn">Queue Batch Jobs</button><a class="gen-btn gen-btn-secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p>
 </form></div>
 
-<div class="card"><h2>Recent jobs</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Progress</th><th>URL</th><th>Providers</th><th>Error</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span></td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.script_provider }} / {{ j.voice_provider }}{% if j.variation and j.variation.seed %}<br><small>ভিন্নতা: seed {{ j.variation.seed }}{% if j.variation.palette_name %} • {{ j.variation.palette_name }}{% endif %}{% if j.variation.bgm_name %} • BGM: {{ j.variation.bgm_name }}{% elif j.variation.bgm_enabled is defined and not j.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">কোনো job নেই।</p>{% endif %}</div>
+<div class="card"><h2>Recent jobs</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">Open Jobs &amp; Logs</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Progress</th><th>URL</th><th>Providers</th><th>Error</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span></td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.voice_provider }}{% if j.variation and j.variation.seed %}<br><small>ভিন্নতা: seed {{ j.variation.seed }}{% if j.variation.bgm_name %} • BGM: {{ j.variation.bgm_name }}{% elif j.variation.bgm_enabled is defined and not j.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">কোনো job নেই।</p>{% endif %}</div>
 
 <script>
 document.addEventListener("DOMContentLoaded", function(){

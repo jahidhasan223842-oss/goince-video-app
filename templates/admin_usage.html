@@ -7,7 +7,6 @@
 <div class="stat"><span class="muted">Successful</span><h2>{{ usage.success }}</h2></div>
 <div class="stat"><span class="muted">Failed</span><h2>{{ usage.failed }}</h2></div>
 <div class="stat"><span class="muted">Characters observed</span><h2>{{ usage.characters }}</h2></div>
-<div class="stat"><span class="muted">Script characters</span><h2>{{ usage.script_chars }}</h2></div>
 <div class="stat"><span class="muted">Voice characters</span><h2>{{ usage.voice_chars }}</h2></div>
 </div>
 <div class="card"><h2>Quota alerts{% if quota_alerts %} ({{ quota_alerts|length }}){% endif %}</h2>
@@ -26,9 +25,9 @@
 </div>
 <div class="card"><h2>Provider-wise API quota monitor</h2>
 <p class="muted">প্রতিটি provider আলাদা দেখানো হয়েছে। “Provider-reported” মানে provider নিজে API response বা usage endpoint-এ যে তথ্য দিয়েছে। “App local cap” তোমার app-এর নিজস্ব safety cap—এটি provider-এর official quota নয়। Gemini-এর request/day/token limits account, project ও model অনুযায়ী হয়; সাধারণ API request দিয়ে exact remaining quota সবসময় পাওয়া যায় না।</p>
-<p class="muted">Provider links: <a href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener">Gemini</a> · <a href="https://console.groq.com/docs/rate-limits" target="_blank" rel="noopener">Groq</a> · <a href="https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key" target="_blank" rel="noopener">OpenRouter</a> · <a href="https://inference-docs.cerebras.ai/" target="_blank" rel="noopener">Cerebras</a> · <a href="https://elevenlabs.io/docs/api-reference/user/subscription/get" target="_blank" rel="noopener">ElevenLabs</a> · <a href="https://cloud.google.com/text-to-speech/quotas" target="_blank" rel="noopener">Google Cloud TTS</a></p>
+<p class="muted">Provider links: <a href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener">Gemini</a></p>
 <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="refresh_provider_quotas"><button type="submit">Refresh official provider usage</button></form>
-<p class="muted">Refresh call itself queries only provider account/usage endpoints where available; it does not generate script or audio. Groq/Cerebras rate-limit values are filled from normal responses, not from a separate generation request. Reset/remaining data may be unavailable for some APIs.</p>
+<p class="muted">Refresh call itself does not generate audio. Gemini rate-limit values are filled from normal responses and 429 events, not from a separate generation request. Reset/remaining data may be unavailable.</p>
 <div style="overflow-x:auto;margin-top:12px"><table><thead><tr><th>API</th><th>Status</th><th>Provider-reported quota / last rate headers</th><th>Provider reset / retry</th><th>Last observation</th></tr></thead><tbody>
 {% for row in quota_rows %}{% set snap = row.snapshot %}
 <tr>
@@ -39,9 +38,6 @@
 <strong>{{ snap.get('character_count', snap.get('used_chars', '—')) }} / {{ snap.get('character_limit', snap.get('limit_chars', '—')) }} characters</strong>
 {% set used = snap.get('character_count', snap.get('used_chars')) %}{% set lim = snap.get('character_limit', snap.get('limit_chars')) %}
 {% if used is not none and lim and lim|float > 0 %}<br>Remaining: {{ [0, lim|float-used|float]|max|round(0)|int }} characters ({{ (100*(used|float/lim|float))|round(1) }}% used){% endif %}
-{% elif snap.status == 'ok' and (snap.get('limit_usd') is not none or snap.get('usage_usd') is not none) %}
-Usage: ${{ snap.get('usage_usd', '—') }}; key limit: {% if snap.get('limit_usd') is not none %}${{ snap.get('limit_usd') }}{% else %}not set / unlimited{% endif %}; remaining: {% if snap.get('remaining_usd') is not none %}${{ snap.get('remaining_usd') }}{% else %}not provided{% endif %}
-<br><span class="muted">Daily usage: ${{ snap.get('usage_daily_usd', '—') }} · Monthly usage: ${{ snap.get('usage_monthly_usd', '—') }}</span>
 {% elif snap.get('metrics') %}
 {% for metric in snap.get('metrics', []) %}<div><strong>{{ metric.label }}:</strong> limit {{ metric.get('limit') if metric.get('limit') is not none else metric.get('raw_limit', '—') }} · remaining {{ metric.get('remaining') if metric.get('remaining') is not none else metric.get('raw_remaining', '—') }}{% if metric.get('used_percent') is not none %} ({{ metric.used_percent }}% used){% endif %}{% if metric.get('reset_at') %} · reset <span data-countdown="{{ metric.reset_at }}">calculating…</span>{% endif %}</div>{% endfor %}
 <span class="muted">Last-response limit headers; not a billing history.</span>
@@ -77,11 +73,11 @@ Usage: ${{ snap.get('usage_usd', '—') }}; key limit: {% if snap.get('limit_usd
 {% endfor %}</tbody></table></div>
 <p class="muted">Daily/monthly timers below refer only to app caps and use the server local timezone. Provider reset times are shown in the provider quota monitor above only when reported or explicitly estimated.</p>
 <button type="submit">Save app daily/monthly caps</button></form></div>
-<div class="card"><h2>Estimated cost</h2>{% if usage.estimated_cost is not none %}<h2>${{ '%.4f'|format(usage.estimated_cost) }} USD</h2>{% else %}<p class="muted">Cost rates এখনও সেট করা হয়নি। Script Settings ও Voice Settings-এ per-1K-character estimate rate দাও।</p>{% endif %}
+<div class="card"><h2>Estimated cost</h2>{% if usage.estimated_cost is not none %}<h2>${{ '%.4f'|format(usage.estimated_cost) }} USD</h2>{% else %}<p class="muted">Cost rate এখনও সেট করা হয়নি। Voice Settings-এ per-1K-character estimate rate দাও।</p>{% endif %}
 <p class="muted">This is an estimate from configured prices, not official provider billing. Usage rows count app-observed characters and calls, not exact billable tokens.</p>
-<div class="actions"><a class="btn secondary" href="/admin/script-settings">Script cost rate</a><a class="btn secondary" href="/admin/voice-settings">Voice cost rate</a></div></div>
+<div class="actions"><a class="btn secondary" href="/admin/voice-settings">Voice cost rate</a></div></div>
 <div class="card"><h2>Provider breakdown</h2>
-{% if usage.rows %}<div style="overflow-x:auto"><table><thead><tr><th>Type / Provider</th><th>Calls</th><th>Success</th><th>Failed</th><th>Characters observed</th><th>Time (s)</th><th>Last activity / error</th></tr></thead><tbody>{% for row in usage.rows %}<tr><td>{{ row.kind }}<br><strong>{{ row.provider }}</strong></td><td>{{ row.calls }}</td><td>{{ row.success }}</td><td>{{ row.failed }}</td><td>{{ row.characters }}</td><td>{{ row.seconds }}</td><td>{{ row.last_time }}<br><span class="muted">{{ row.last_error }}</span></td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">এখনও কোনো API usage record নেই। নতুন script বা voice generate করার পর এখানে data আসবে।</p>{% endif %}</div>
+{% if usage.rows %}<div style="overflow-x:auto"><table><thead><tr><th>Type / Provider</th><th>Calls</th><th>Success</th><th>Failed</th><th>Characters observed</th><th>Time (s)</th><th>Last activity / error</th></tr></thead><tbody>{% for row in usage.rows %}<tr><td>{{ row.kind }}<br><strong>{{ row.provider }}</strong></td><td>{{ row.calls }}</td><td>{{ row.success }}</td><td>{{ row.failed }}</td><td>{{ row.characters }}</td><td>{{ row.seconds }}</td><td>{{ row.last_time }}<br><span class="muted">{{ row.last_error }}</span></td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">এখনও কোনো API usage record নেই। নতুন voice generate করার পর এখানে data আসবে।</p>{% endif %}</div>
 <div class="card"><h2>Reset lifetime totals</h2><p class="muted">Reset করলে aggregate/lifetime totals মুছে যাবে, কিন্তু daily/monthly quota event history ও guard limits থাকবে। আগের aggregate data আগে local backup করা হবে।</p><form method="post" onsubmit="return confirm('Lifetime API usage totals reset করবে? Quota history রাখা হবে।')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="reset_usage"><button class="danger" type="submit">Reset lifetime counters</button></form></div>
 <script>
 function countdownText(seconds){if(seconds<=0)return 'Reset/expiry reached';let d=Math.floor(seconds/86400);seconds%=86400;let h=Math.floor(seconds/3600);seconds%=3600;let m=Math.floor(seconds/60);let s=Math.floor(seconds%60);let parts=[];if(d)parts.push(d+'d');if(h||d)parts.push(h+'h');if(m||h||d)parts.push(m+'m');parts.push(s+'s');return parts.join(' ')}

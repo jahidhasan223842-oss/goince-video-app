@@ -26,7 +26,6 @@ __pycache__/
 
 # User data / state
 job_state/
-research_reports/
 server.log
 .server.pid
 
@@ -42,4 +41,3 @@ backup_archive/
 # Venvs - never push
 .venv/
 venv/
-services/vexyl-tts/venv/

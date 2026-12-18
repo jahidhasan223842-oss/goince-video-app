@@ -40,10 +40,6 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 {% with messages = get_flashed_messages() %}{% if messages %}{% for msg in messages %}<div class="error">{{msg}}</div>{% endfor %}{% endif %}{% endwith %}
 <p style="text-align:right;margin:8px 0"><a href="/admin">Admin Panel</a></p>
 <section class="panel"><form method="post"><label for="url">Product URL</label><input id="url" type="url" name="url" placeholder="https://example.com/product" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-<div class="row" style="margin-top:8px"><button type="button" id="product-research-preview" class="secondary">প্রোডাক্টের তথ্য আগে যাচাই করুন</button><button type="button" id="product-research-v2" class="secondary">বাইরের উৎসসহ বিস্তারিত রিসার্চ</button></div>
-<!-- PRODUCT_RESEARCH_V3_UI --><div class="row" style="margin-top:8px"><button type="button" id="product-research-v3" class="secondary">বাইরের উৎসসহ বিস্তারিত রিসার্চ</button></div><div id="product-research-v3-result" class="scene" style="display:none" aria-live="polite"></div>
-<div id="product-research-result" class="scene" style="display:none" aria-live="polite"></div>
-<div id="product-research-v2-result" class="scene" style="display:none" aria-live="polite"></div>
 <!-- VIDEO_SIZE_PRESETS_V1: ভিডিও কোথায় পোস্ট করবেন, সেটা বেছে নিলেই সাইজ ঠিক হয়ে যাবে -->
 <div style="margin:18px 0;padding:16px;border:1px solid #36516f;border-radius:12px;background:#101b2c">
   <h3 style="margin:0 0 6px">ভিডিও সাইজ ও ভয়েস</h3>
@@ -80,20 +76,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
   </select>
   <small class="muted">নির্দিষ্ট ভয়েস ব্যর্থ হলে পরেরটি চেষ্টা করা হবে — Gemini অ্যাকাউন্ট ১–৮ ক্রমে, তারপর ফ্রি Edge।</small>
 </div>
-<div id="script-provider-choice" style="display:none;margin:14px 0">
-  <label for="script-provider"><strong>Script Provider</strong></label>
-  <select id="script-provider" name="script_provider" style="display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px">
-    <option value="auto" {% if script_default_provider == "auto" %}selected{% endif %}>Auto — বর্তমান fallback</option>
-    <option value="gemini" {% if script_default_provider == "gemini" %}selected{% endif %}>Gemini</option>
-    <option value="groq" {% if script_default_provider == "groq" %}selected{% endif %}>Groq</option>
-    <option value="openrouter" {% if script_default_provider == "openrouter" %}selected{% endif %}>OpenRouter</option>
-    <option value="cerebras" {% if script_default_provider == "cerebras" %}selected{% endif %}>Cerebras</option>
-    {% for provider in custom_script_providers %}
-    <option value="{{ provider.id }}" {% if script_default_provider == provider.id %}selected{% endif %}>{{ provider.name }} (Custom Script API)</option>
-    {% endfor %}
-  </select>
-  <small>নির্দিষ্ট API ব্যর্থ হলে error দেখাবে; অন্য API ব্যবহার করবে না।</small>
-</div>
+
 
 <div id="manual-script-fields" style="margin:18px 0">
   <h3>নিজের বিজ্ঞাপনের স্ক্রিপ্ট লিখুন</h3>
@@ -242,7 +225,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
   <!-- VARIATION_V1 -->
   <div style="margin:18px 0;padding:16px;border:1px solid #36516f;border-radius:12px;background:#101b2c;color:#f5f8fc">
     <h3 style="margin:0 0 6px">ভিন্নতা (Variation) — প্রতিবার আলাদা ভিডিও</h3>
-    <p style="margin:0 0 12px;color:#b7c7da">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, রং, প্যানেল, ট্রানজিশন নিজে থেকে বদলে যাবে। Seed একই রাখলে একই ভিন্নতা আবার পাবেন।</p>
+    <p style="margin:0 0 12px;color:#b7c7da">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, ট্রানজিশন নিজে থেকে বদলে যাবে। Seed একই রাখলে একই ভিন্নতা আবার পাবেন।</p>
     <label for="variation-mode" style="display:block;margin-top:9px">ভিন্নতা</label>
     <select id="variation-mode" name="variation_mode" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
       <option value="auto" selected>Auto — প্রতিবার নতুন ভিন্নতা</option>
@@ -284,7 +267,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 
 
 </div>
-<div class="row"><button name="make_video" value="no" type="submit">প্রোডাক্ট রিসার্চ ও স্ক্রিপ্ট</button><button class="secondary" name="make_video" value="yes" type="submit">স্ক্রিপ্ট + MP4 ভিডিও তৈরি</button></div>
+<div class="row"><button name="make_video" value="yes" type="submit">স্ক্রিপ্ট + MP4 ভিডিও তৈরি</button></div>
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p></form></section>
 {% if product %}<section class="panel"><h2>প্রোডাক্ট তথ্য</h2>
 {% if product.image %}<img class="productimg" src="{{product.preview_image or product.image}}" alt="Product image" onerror="this.style.display='none'">{% endif %}
@@ -293,7 +276,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
 <h2>Marketing script / Scene plan</h2>
 {% for label,caption in scenes %}<div class="scene"><div class="accent"><b>{{label}}</b></div>{{caption}}</div>{% endfor %}
 {% if video %}<h2>ভিডিও তৈরি হয়েছে</h2><video controls style="width:min(100%,360px);border-radius:14px" src="{{url_for('output_file',filename=video)}}"></video><br><a class="button" href="{{url_for('output_file',filename=video)}}">MP4 ডাউনলোড</a>{% if voice_provider_label %}<p class="muted">ভয়েস তৈরি করেছে: {{ voice_provider_label }}</p>{% endif %}{% endif %}
-{% if variation %}<p class="muted">ভিন্নতা: seed {{ variation.seed }}{% if variation.palette_name %} • রং: {{ variation.palette_name }}{% endif %}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}{% if variation.bgm_name %} • BGM: {{ variation.bgm_name }}{% elif variation.bgm_enabled is defined and not variation.bgm_enabled %} • BGM বন্ধ{% endif %}</p>{% endif %}
+{% if variation %}<p class="muted">ভিন্নতা: seed {{ variation.seed }}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}{% if variation.bgm_name %} • BGM: {{ variation.bgm_name }}{% elif variation.bgm_enabled is defined and not variation.bgm_enabled %} • BGM বন্ধ{% endif %}</p>{% endif %}
 </section>{% endif %}
 <section class="panel"><h3>আরও বাস্তব বিজ্ঞাপনের জন্য</h3><p>নিজের লাইসেন্সপ্রাপ্ত ব্যাকগ্রাউন্ড মিউজিক <code>assets/background.mp3</code> নামে রাখলে ভিডিওতে কম ভলিউমে মিশবে। বাস্তব AI presenter, পণ্য হাতে নিয়ে অভিনয়, এবং lip-sync-এর জন্য আলাদা AI video service বা নিজের ভিডিও ফুটেজ প্রয়োজন।</p></section>
 </main>
@@ -414,7 +397,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
         result.style.display='none';displayed=1;reported=1;stage='';ended=false;startedAt=Date.now();
         headingEl.textContent='সম্পাদিত স্ক্রিপ্ট দিয়ে ভিডিও তৈরি হচ্ছে';stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
         try{
-          const body={url:p.url,make_video:'yes',voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:editedScenes,product_image_index:Number(result.dataset.productImageIndex||0),motion_scenes:window.collectMotionScenes?window.collectMotionScenes():[],variation:window.collectVariation?window.collectVariation():{mode:'auto'}};
+          const body={url:p.url,voice_provider:document.getElementById('tts-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:editedScenes,product_image_index:Number(result.dataset.productImageIndex||0),motion_scenes:window.collectMotionScenes?window.collectMotionScenes():[],variation:window.collectVariation?window.collectVariation():{mode:'auto'}};
           const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),cache:'no-store'});
           const out=await response.json();if(!response.ok)throw new Error(out.error||'ভিডিও তৈরি শুরু করা যায়নি।');poll(out.job_id);
         }catch(err){ended=true;hideProgress();restoreButtons();renderError(err.message||String(err));}
@@ -423,16 +406,9 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     }
     if(data.video_url){
       const vh=document.createElement('h3'); vh.textContent='ভিডিও তৈরি হয়েছে'; result.appendChild(vh);
-      if(data.script_provider){
-        const sp=document.createElement('p');
-        const scriptNames={gemini:'Gemini',groq:'Groq',openrouter:'OpenRouter',cerebras:'Cerebras',offline:'Offline fallback'};
-        sp.textContent='স্ক্রিপ্ট তৈরি করেছে: '+(scriptNames[data.script_provider]||data.script_provider);
-        sp.className='async-result-muted';
-        result.appendChild(sp);
-      }
       if(data.voice_provider){
         const vp=document.createElement('p');
-        const names={vexyl:'Vexyl',gemini:'Gemini (Account 1)',gemini2:'Gemini (Account 2)',gemini3:'Gemini (Account 3)',gemini4:'Gemini (Account 4)',gemini5:'Gemini (Account 5)',gemini6:'Gemini (Account 6)',gemini7:'Gemini (Account 7)',gemini8:'Gemini (Account 8)',googlecloud:'Google Cloud TTS',elevenlabs:'ElevenLabs',edge:'Edge TTS'};
+        const names={gemini:'Gemini (Account 1)',gemini2:'Gemini (Account 2)',gemini3:'Gemini (Account 3)',gemini4:'Gemini (Account 4)',gemini5:'Gemini (Account 5)',gemini6:'Gemini (Account 6)',gemini7:'Gemini (Account 7)',gemini8:'Gemini (Account 8)',edge:'Edge TTS'};
         vp.textContent='ভয়েস তৈরি করেছে: '+(names[data.voice_provider]||data.voice_provider);
         vp.className='async-result-muted';
         result.appendChild(vp);
@@ -441,7 +417,6 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
         const vp2=document.createElement('p');
         vp2.className='async-result-muted';
         var vtxt='ভিন্নতা: seed '+(data.variation.seed||'—');
-        if(data.variation.palette_name) vtxt+=' • রং: '+data.variation.palette_name;
         if(data.variation.transition) vtxt+=' • ট্রানজিশন: '+data.variation.transition;
         if(Array.isArray(data.variation.motions)&&data.variation.motions.length) vtxt+=' • মোশন: '+data.variation.motions.join(', ');
         if(data.variation.bgm_name) vtxt+=' • BGM: '+data.variation.bgm_name; else if(data.variation.bgm_enabled===false) vtxt+=' • BGM বন্ধ';
@@ -473,7 +448,7 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
       reported=Math.max(reported,Number(d.progress)||1);
       stage=d.stage||stage;
       stageEl.textContent=stage;
-      headingEl.textContent=(d.want_video===false)?'প্রোডাক্ট রিসার্চ চলছে':'ভিডিও তৈরি হচ্ছে';
+      headingEl.textContent='ভিডিও তৈরি হচ্ছে';
       const ceiling=currentCeiling();
       setProgress(Math.min(ceiling,Math.max(reported,displayed+0.85)));
       if(d.status==='done'){
@@ -498,17 +473,15 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
     if(ended===false && overlay.style.display==='flex') return;
     const url=(urlInput.value||'').trim();
     if(!url){urlInput.reportValidity();return;}
-    const submitter=ev.submitter;
-    const action=submitter && submitter.name==='make_video' ? submitter.value : 'yes';
     lastButtons=Array.from(form.querySelectorAll('button[type="submit"],input[type="submit"]'));
     lastButtons.forEach(b=>{if(b.tagName==='BUTTON'){b.dataset.oldText=b.textContent;b.disabled=true;b.textContent='অপেক্ষা করুন…';}else{b.disabled=true;}});
     form.setAttribute('aria-busy','true');
     result.style.display='none'; result.replaceChildren();
     displayed=1;reported=1;stage='';ended=false;startedAt=Date.now();
-    headingEl.textContent=action==='no'?'প্রোডাক্ট রিসার্চ চলছে':'ভিডিও তৈরি হচ্ছে';
+    headingEl.textContent='ভিডিও তৈরি হচ্ছে';
     stageEl.textContent='কাজ শুরু হচ্ছে…';smallEl.textContent='পেজ রিলোড হবে না';setProgress(1);showProgress();
     try{
-      const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,make_video:action,voice_provider:document.getElementById('tts-provider').value,script_provider:document.getElementById('script-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:action==='no'?undefined:['HOOK','PRODUCT','DETAILS','PRICE','CTA'].map(label=>({label:label,text:(document.getElementById('manual-scene-'+label).value||'').trim()})),motion_scenes:action==='no'?undefined:(window.collectMotionScenes?window.collectMotionScenes():[]),variation:window.collectVariation?window.collectVariation():{mode:'auto'}}),cache:'no-store'});
+      const response=await fetch('/api/ad-generate',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url,voice_provider:document.getElementById('tts-provider').value,video_size:document.getElementById('video-size').value,edited_scenes:['HOOK','PRODUCT','DETAILS','PRICE','CTA'].map(label=>({label:label,text:(document.getElementById('manual-scene-'+label).value||'').trim()})),motion_scenes:(window.collectMotionScenes?window.collectMotionScenes():[]),variation:window.collectVariation?window.collectVariation():{mode:'auto'}}),cache:'no-store'});
       const data=await response.json();
       if(!response.ok) throw new Error(data.error||'কাজ শুরু করা যায়নি।');
       poll(data.job_id);
@@ -516,127 +489,8 @@ button,.button{display:inline-block;margin-top:14px;border:0;border-radius:12px;
   });
 })();
 
-(function(){
-  const btn=document.getElementById('product-research-preview');
-  const url=document.querySelector('input[name="url"]');
-  const box=document.getElementById('product-research-result');
-  if(!btn||!url||!box)return;
-  btn.addEventListener('click',async()=>{
-    if(!url.value.trim()){url.focus();return;}
-    btn.disabled=true;btn.textContent='তথ্য যাচাই হচ্ছে…';box.style.display='block';box.textContent='প্রোডাক্ট পৃষ্ঠা থেকে তথ্য সংগ্রহ হচ্ছে…';
-    try{
-      const r=await fetch('/api/product-research',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:url.value.trim()}),cache:'no-store'});
-      const d=await r.json();box.replaceChildren();
-      if(!r.ok||!d.ok)throw new Error(d.error||'তথ্য সংগ্রহ করা যায়নি।');
-      const title=document.createElement('h3');title.textContent=d.title||'প্রোডাক্ট তথ্য';box.appendChild(title);
-      (d.facts||[]).forEach(f=>{const p=document.createElement('p');const b=document.createElement('strong');b.textContent=f.label+': ';p.appendChild(b);p.appendChild(document.createTextNode(f.value));box.appendChild(p);});
-      const imgs=Array.isArray(d.images)?d.images:[];if(imgs.length){const p=document.createElement('p');p.textContent='শনাক্ত করা পণ্যের ছবি: '+imgs.length;box.appendChild(p);const gal=document.createElement('div');gal.className='product-gallery';imgs.slice(0,6).forEach(src=>{const im=document.createElement('img');im.className='productthumb';im.src=src;im.alt='Product image';im.loading='lazy';im.referrerPolicy='no-referrer';im.onerror=()=>im.remove();gal.appendChild(im);});box.appendChild(gal);}
-      const note=document.createElement('p');note.className='muted';note.textContent=d.source_note||'';box.appendChild(note);
-      if(d.fetch_note){const warn=document.createElement('p');warn.className='muted';warn.textContent='নোট: '+d.fetch_note;box.appendChild(warn);}
-    }catch(e){box.textContent='তথ্য সংগ্রহে সমস্যা: '+(e.message||String(e));}
-    finally{btn.disabled=false;btn.textContent='প্রোডাক্টের তথ্য আগে যাচাই করুন';}
-  });
-})();
 </script>
 <!-- /ASYNC_AD_PROGRESS_UI_V1 -->
 
 
-
-<!-- PRODUCT_RESEARCH_V2_UI_V1 -->
-<script>
-(() => {
-  const button = document.getElementById('product-research-v2');
-  const box = document.getElementById('product-research-v2-result');
-  const urlInput = document.getElementById('url');
-  if (!button || !box || !urlInput) return;
-  const el = (tag, text, cls) => {
-    const node = document.createElement(tag);
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    if (cls) node.className = cls;
-    return node;
-  };
-  button.addEventListener('click', async () => {
-    const url = urlInput.value.trim();
-    box.replaceChildren(); box.style.display = 'block';
-    if (!url) { box.append(el('p', 'আগে প্রোডাক্ট URL দিন।', 'error')); return; }
-    button.disabled = true;
-    const oldText = button.textContent;
-    button.textContent = 'রিসার্চ হচ্ছে…';
-    box.append(el('p', 'প্রোডাক্ট পেজ পড়া ও বাইরের সার্চ ফলাফল সংগ্রহ করা হচ্ছে…'));
-    try {
-      const name = document.getElementById('product-name');
-      const response = await fetch('/api/product-research-v2', {
-        method: 'POST', headers: {'Content-Type':'application/json','Accept':'application/json'},
-        body: JSON.stringify({url, product_name: name ? name.value.trim() : ''}), cache: 'no-store'
-      });
-      const data = await response.json();
-      if (!response.ok || data.ok === false) throw new Error(data.error || 'রিসার্চ করা যায়নি।');
-      box.replaceChildren();
-      box.append(el('h3', 'প্রোডাক্ট রিসার্চ রিপোর্ট'));
-      const p = data.product_page || {};
-      const facts = [['পণ্যের নাম', p.title], ['দাম (প্রোডাক্ট পেজ)', p.price], ['বিবরণ', p.description], ['সার্চ কুয়েরি', data.search_query]];
-      for (const [label, value] of facts) {
-        const section = el('div'); section.style.margin = '10px 0';
-        section.append(el('strong', label + ': '));
-        section.append(el('span', value || 'পাওয়া যায়নি / শনাক্ত হয়নি'));
-        box.append(section);
-      }
-      const images = Array.isArray(p.images) ? p.images : [];
-      if (images.length) {
-        box.append(el('h4', `প্রোডাক্ট ছবির লিংক (${images.length})`));
-        images.forEach((src, i) => {
-          const a = el('a', `ছবি ${i+1}`); a.href = String(src); a.target = '_blank'; a.rel = 'noopener noreferrer';
-          a.style.marginRight = '12px'; box.append(a);
-        });
-      }
-      const sources = Array.isArray(data.sources) ? data.sources : [];
-      box.append(el('h4', `বাইরের সার্চ ফলাফল (${sources.length})`));
-      if (!sources.length) box.append(el('p', 'ব্যবহারযোগ্য বাইরের উৎস পাওয়া যায়নি।'));
-      sources.forEach((source, i) => {
-        const card = el('div', null, 'scene');
-        card.append(el('strong', `${i+1}. ${source.title || 'শিরোনাম নেই'}`));
-        if (source.snippet) card.append(el('p', source.snippet));
-        if (source.url && /^https?:\/\//i.test(source.url)) {
-          const a = el('a', 'উৎস খুলুন'); a.href = source.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; card.append(a);
-        }
-        box.append(card);
-      });
-      (Array.isArray(data.research_notes) ? data.research_notes : []).forEach(note => box.append(el('p', note, 'muted')));
-      (Array.isArray(data.limitations) ? data.limitations : []).forEach(note => box.append(el('p', 'সতর্কতা: ' + note, 'muted')));
-      if (data.saved_report) box.append(el('p', 'রিপোর্ট সংরক্ষিত: ' + data.saved_report, 'muted'));
-      box.scrollIntoView({behavior:'smooth', block:'nearest'});
-    } catch (error) {
-      box.replaceChildren(el('p', error.message || String(error), 'error'));
-    } finally {
-      button.disabled = false; button.textContent = oldText;
-    }
-  });
-})();
-</script>
-<!-- /PRODUCT_RESEARCH_V2_UI_V1 -->
-
-<script>
-/* PRODUCT_RESEARCH_V3_UI */
-(() => {
- const btn=document.getElementById('product-research-v3'), box=document.getElementById('product-research-v3-result');
- if(!btn||!box||btn.dataset.bound==='1') return; btn.dataset.bound='1';
- const add=(parent,tag,text)=>{const n=document.createElement(tag);n.textContent=text==null?'':String(text);parent.appendChild(n);return n;};
- btn.addEventListener('click',async()=>{
-  const input=document.querySelector('input[name="url"],input#url,input[type="url"]');
-  if(!input||!input.value.trim()){box.style.display='block';box.replaceChildren();add(box,'p','আগে প্রোডাক্ট URL দিন।');return;}
-  btn.disabled=true;btn.textContent='রিসার্চ হচ্ছে…';box.style.display='block';box.replaceChildren();add(box,'p','প্রোডাক্ট পৃষ্ঠা ও বাইরের সার্চ সূত্র সংগ্রহ করা হচ্ছে…');
-  try{
-   const response=await fetch('/api/product-research-v3',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({url:input.value.trim()}),cache:'no-store'});
-   const data=await response.json();box.replaceChildren();if(!response.ok||!data.ok){add(box,'p',data.error||'রিসার্চ করা যায়নি।');return;}
-   const p=data.product_page||{};add(box,'h3','প্রোডাক্ট পৃষ্ঠা থেকে পাওয়া তথ্য');add(box,'p','নাম: '+(p.title||'পাওয়া যায়নি'));add(box,'p','দাম: '+(p.price||'পৃষ্ঠায় শনাক্ত হয়নি—অনুমান করা হয়নি'));add(box,'p','বিবরণ: '+(p.description||'পাওয়া যায়নি'));add(box,'p','পণ্যের ছবি: '+((p.images||[]).length)+'টি');
-   if((p.images||[]).length){const gallery=add(box,'div','');gallery.style.display='flex';gallery.style.flexWrap='wrap';gallery.style.gap='8px';(p.images||[]).slice(0,8).forEach(u=>{const a=document.createElement('a');a.href=u;a.target='_blank';a.rel='noopener noreferrer';a.textContent='ছবি খুলুন';gallery.appendChild(a);});}
-   add(box,'h3','বাইরের উৎসের সম্ভাব্য সূত্র');add(box,'p','এগুলো সার্চ-লিড; প্রকাশের আগে লিংক খুলে যাচাই করুন।');
-   if((data.sources||[]).length){const list=add(box,'ul','');data.sources.forEach(s=>{const li=add(list,'li','');const a=document.createElement('a');a.href=s.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=s.title||s.domain||s.url;li.appendChild(a);if(s.domain)add(li,'small',' ('+s.domain+')');if(s.snippet)add(li,'p',s.snippet);});}
-   else add(box,'p',(data.research_notes||[]).join(' ')||'বাইরের সার্চ থেকে ফল পাওয়া যায়নি।');
-   if(data.search_query)add(box,'p','সার্চ কুয়েরি: '+data.search_query);add(box,'h3','সীমাবদ্ধতা');(data.limitations||[]).forEach(t=>add(box,'p','• '+t));if(data.saved_report)add(box,'p','রিপোর্ট সেভ হয়েছে: '+data.saved_report);
-  }catch(e){box.replaceChildren();add(box,'p','রিসার্চ ব্যর্থ হয়েছে। সার্ভার চালু আছে কি না দেখুন।');}
-  finally{btn.disabled=false;btn.textContent='বাইরের উৎসসহ বিস্তারিত রিসার্চ';}
- });
-})();
-</script>
 </body></html>

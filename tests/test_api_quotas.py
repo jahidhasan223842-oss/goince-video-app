@@ -58,22 +58,22 @@ with tempfile.TemporaryDirectory(prefix="api-quota-test-") as td:
         print("PASS:", text)
 
     # Local cap uses per-provider timestamped events.
-    env["_record_api_usage"]("gemini", "script", 9, True, 0.1)
+    env["_record_api_usage"]("gemini", "voice", 9, True, 0.1)
     state = env["_api_quota_load"]()
-    state["limits"]["script:gemini"] = {
+    state["limits"]["voice:gemini"] = {
         "daily_characters": 10, "monthly_characters": 100,
         "daily_requests": 5, "monthly_requests": 50,
     }
     env["_api_quota_save"](state)
     try:
-        env["_api_quota_guard"]("gemini", "script", 2)
+        env["_api_quota_guard"]("gemini", "voice", 2)
     except env["_APIQuotaBlocked"]:
         blocked = True
     else:
         blocked = False
     ok(blocked, "local daily character cap blocks the next over-cap request")
 
-    row = next(r for r in env["_api_quota_dashboard_rows"]() if r["id"] == "script:gemini")
+    row = next(r for r in env["_api_quota_dashboard_rows"]() if r["id"] == "voice:gemini")
     ok(row["daily_chars"] == 9 and row["daily_char_remaining"] == 1,
        "dashboard reports daily observed characters and remaining local cap")
 
@@ -83,28 +83,28 @@ with tempfile.TemporaryDirectory(prefix="api-quota-test-") as td:
             self.headers = headers or {}
             self.text = text
 
-    env["_api_quota_handle_response"]("cerebras", "script", Response(429, text="rate limit"))
-    cool = env["_api_quota_load"]()["cooldowns"].get("script:cerebras", {})
+    env["_api_quota_handle_response"]("gemini2", "voice", Response(429, text="rate limit"))
+    cool = env["_api_quota_load"]()["cooldowns"].get("voice:gemini2", {})
     ok(cool.get("until", 0) > time.time() and "estimated" in cool.get("source", ""),
        "429 without reset headers records a clearly estimated cooldown")
     try:
-        env["_api_quota_guard"]("cerebras", "script", 1)
+        env["_api_quota_guard"]("gemini2", "voice", 1)
     except env["_APIQuotaBlocked"]:
         blocked = True
     else:
         blocked = False
     ok(blocked, "active 429 cooldown blocks another request")
-    row = next(r for r in env["_api_quota_dashboard_rows"]() if r["id"] == "script:cerebras")
+    row = next(r for r in env["_api_quota_dashboard_rows"]() if r["id"] == "voice:gemini2")
     ok(row["cooldown_until"] is not None and row["provider_reset_at"] is None,
        "estimated internal retry cooldown is not misrepresented as an official provider reset")
 
-    env["_api_quota_handle_response"]("cerebras", "script", Response(200))
-    ok("script:cerebras" not in env["_api_quota_load"]()["cooldowns"],
+    env["_api_quota_handle_response"]("gemini2", "voice", Response(200))
+    ok("voice:gemini2" not in env["_api_quota_load"]()["cooldowns"],
        "successful response clears transient cooldown")
 
     before = time.time()
-    env["_api_quota_handle_response"]("groq", "script", Response(429, {"Retry-After": "12"}, "slow down"))
-    groq = env["_api_quota_load"]()["cooldowns"]["script:groq"]
+    env["_api_quota_handle_response"]("gemini3", "voice", Response(429, {"Retry-After": "12"}, "slow down"))
+    groq = env["_api_quota_load"]()["cooldowns"]["voice:gemini3"]
     ok(10 <= groq["until"] - before <= 13 and groq["source"] == "Retry-After response header",
        "Retry-After header becomes a reset countdown")
 
@@ -117,35 +117,35 @@ with tempfile.TemporaryDirectory(prefix="api-quota-test-") as td:
     ok(len(metrics) == 2 and metrics[0]["used_percent"] == 80.0 and metrics[1]["remaining"] == 5000.0,
        "official rate headers normalize daily requests and token windows")
 
-    env["_api_quota_handle_response"]("groq", "script", Response(200, {
+    env["_api_quota_handle_response"]("gemini3", "voice", Response(200, {
         "x-ratelimit-limit-requests": "100", "x-ratelimit-remaining-requests": "10",
         "x-ratelimit-reset-requests": "1h"
     }))
-    snap = env["_api_quota_load"]()["snapshots"]["script:groq"]
+    snap = env["_api_quota_load"]()["snapshots"]["voice:gemini3"]
     ok(snap["status"] == "ok" and snap["metrics"][0]["remaining"] == 10.0,
-       "last Groq response persists provider-reported remaining limit")
+       "last provider response persists provider-reported remaining limit")
 
-    env["_api_quota_handle_response"]("gemini", "script", Response(429, text='{"error":{"message":"Daily quota exceeded"}}'))
+    env["_api_quota_handle_response"]("gemini", "voice", Response(429, text='{"error":{"message":"Daily quota exceeded"}}'))
     state = env["_api_quota_load"]()
-    ok(state["snapshots"]["script:gemini"]["status"] == "quota_exhausted" and
-       state["cooldowns"]["script:gemini"]["quota_state"] == "quota_exhausted",
+    ok(state["snapshots"]["voice:gemini"]["status"] == "quota_exhausted" and
+       state["cooldowns"]["voice:gemini"]["quota_state"] == "quota_exhausted",
        "daily quota error is explicitly marked as exhausted")
 
     # Alerts distinguish provider-declared usage from app-local caps.
     state = env["_api_quota_load"]()
-    state["snapshots"]["voice:elevenlabs"] = {
-        "status": "ok", "source": "ElevenLabs subscription API",
+    state["snapshots"]["voice:gemini4"] = {
+        "status": "ok", "source": "Provider usage API",
         "used_chars": 800, "limit_chars": 1000
     }
     state["alert_threshold_percent"] = 80
     env["_api_quota_save"](state)
-    row = next(r for r in env["_api_quota_dashboard_rows"]() if r["id"] == "voice:elevenlabs")
+    row = next(r for r in env["_api_quota_dashboard_rows"]() if r["id"] == "voice:gemini4")
     ok(row["alert_level"] == "warning" and row["provider_used_percent"] == 80.0,
        "provider usage at alert threshold produces a warning")
     state = env["_api_quota_load"]()
-    state["snapshots"]["voice:elevenlabs"]["used_chars"] = 1000
+    state["snapshots"]["voice:gemini4"]["used_chars"] = 1000
     env["_api_quota_save"](state)
-    row = next(r for r in env["_api_quota_dashboard_rows"]() if r["id"] == "voice:elevenlabs")
+    row = next(r for r in env["_api_quota_dashboard_rows"]() if r["id"] == "voice:gemini4")
     ok(row["provider_status"] == "quota_exhausted" and row["alert_level"] == "critical",
        "provider-reported 100% usage is shown as limit exhausted")
 

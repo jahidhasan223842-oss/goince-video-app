@@ -33,11 +33,11 @@ REEL_GOLD = (232, 162, 11)   # measured from the reel's "Tk 999"
 REEL_BLACK = (0, 0, 0)
 
 
-def _layout(W, H, end_card=False, panel="panel", title=TITLE,
+def _layout(W, H, end_card=False, title=TITLE,
             body=CAPTION, price=PRICE, host=HOST):
     import app as m
     return m._frame_layout_reel(W, H, title, body, price, host,
-                                end_card=end_card, panel_style=panel)
+                                end_card=end_card)
 
 
 class FrameReelTests(unittest.TestCase):
@@ -50,16 +50,12 @@ class FrameReelTests(unittest.TestCase):
         print("\n[FRAME-CONTRAST] " + ", ".join(
             f"{k}={v:.2f}:1" for k, v in lay["contrast"].items()))
 
-    def test_canvas_is_pure_black_all_palettes(self):
-        # The reel's canvas is black; no palette may tint it.
-        import app as m
-        for _name, top, _bottom, accent in m.VARIATION_PALETTES:
-            for (W, H) in SIZES.values():
-                lay = m._frame_layout_reel(
-                    W, H, TITLE, CAPTION, PRICE, HOST,
-                    palette=top, accent=accent)
-                self.assertEqual(lay["canvas"], REEL_BLACK, (_name, W, H))
-                self.assertEqual(lay["tint"], REEL_BLACK, (_name, W, H))
+    def test_canvas_is_pure_black_all_sizes(self):
+        # The reel's canvas is black on every size.
+        for (W, H) in SIZES.values():
+            lay = _layout(W, H)
+            self.assertEqual(lay["canvas"], REEL_BLACK, (W, H))
+            self.assertEqual(lay["tint"], REEL_BLACK, (W, H))
 
     def test_photo_spans_full_width_and_dominates(self):
         # Measured off the reel (9:16): photo 0.219H -> 0.78H, full width.
@@ -141,20 +137,16 @@ class FrameReelTests(unittest.TestCase):
     def test_contrast_all_elements_aaa(self):
         # White title/CTA, gold price, muted-gold brand, grey COD — all on
         # pure black. Everything holds AAA (>= 7:1) on every size, both
-        # scenes, every palette.
-        import app as m
-        for _name, top, _bottom, accent in m.VARIATION_PALETTES:
-            for (W, H) in SIZES.values():
-                for end_card in (False, True):
-                    lay = m._frame_layout_reel(
-                        W, H, TITLE, CAPTION, PRICE, HOST,
-                        end_card=end_card, palette=top, accent=accent)
-                    c = lay["contrast"]
-                    self.assertGreaterEqual(c["title"], 7.0, (_name, W, H))
-                    self.assertGreaterEqual(c["price"], 7.0, (_name, W, H))
-                    self.assertGreaterEqual(c["brand"], 7.0, (_name, W, H))
-                    self.assertGreaterEqual(c["cta"], 7.0, (_name, W, H))
-                    self.assertGreaterEqual(c["cod"], 7.0, (_name, W, H))
+        # scenes.
+        for (W, H) in SIZES.values():
+            for end_card in (False, True):
+                lay = _layout(W, H, end_card=end_card)
+                c = lay["contrast"]
+                self.assertGreaterEqual(c["title"], 7.0, (W, H))
+                self.assertGreaterEqual(c["price"], 7.0, (W, H))
+                self.assertGreaterEqual(c["brand"], 7.0, (W, H))
+                self.assertGreaterEqual(c["cta"], 7.0, (W, H))
+                self.assertGreaterEqual(c["cod"], 7.0, (W, H))
 
     def test_safe_zone_conflict_is_reported_not_hidden(self):
         # Honest, not silent: on 9:16 the whole band sits below the safe
@@ -234,8 +226,7 @@ class FrameReelTests(unittest.TestCase):
                 fp = Path(tmp) / f"{name}.png"
                 self.m._render_ad_scene(
                     p, scenes, 0, photo, str(fp), canvas=(W, H),
-                    palette_offset=0, panel_style="panel",
-                    background="blur", end_card=False)
+                    end_card=False)
                 self.assertTrue(fp.is_file())
                 with Image.open(fp) as im:
                     self.assertEqual(im.size, (W, H))
@@ -274,8 +265,7 @@ class FrameReelTests(unittest.TestCase):
             fp = Path(tmp) / "endcard.png"
             self.m._render_ad_scene(
                 p, scenes, 4, photo, str(fp), canvas=(1080, 1920),
-                palette_offset=0, panel_style="panel",
-                background="blur", end_card=True)
+                end_card=True)
             self.assertTrue(fp.is_file())
             with Image.open(fp) as im:
                 self.assertEqual(im.size, (1080, 1920))
@@ -293,17 +283,13 @@ class FrameReelTests(unittest.TestCase):
                 self.assertEqual(ov.convert("RGBA").getpixel(
                     (540, (py1 + py2) // 2))[3], 0)
 
-    def test_all_palettes_same_reel_look(self):
-        # No palette may produce a light canvas or a non-gold price.
-        import app as m
-        for _name, top, _bottom, accent in m.VARIATION_PALETTES:
-            for (W, H) in SIZES.values():
-                lay = m._frame_layout_reel(
-                    W, H, TITLE, CAPTION, PRICE, HOST,
-                    palette=top, accent=accent)
-                self.assertEqual(lay["canvas"], REEL_BLACK, _name)
-                self.assertEqual(lay["price_color"], REEL_GOLD, _name)
-                self.assertGreaterEqual(lay["contrast"]["price"], 7.0, _name)
+    def test_reel_look_all_sizes(self):
+        # Black canvas + gold price on every size — never a light card.
+        for (W, H) in SIZES.values():
+            lay = _layout(W, H)
+            self.assertEqual(lay["canvas"], REEL_BLACK, (W, H))
+            self.assertEqual(lay["price_color"], REEL_GOLD, (W, H))
+            self.assertGreaterEqual(lay["contrast"]["price"], 7.0, (W, H))
 
 
 if __name__ == "__main__":

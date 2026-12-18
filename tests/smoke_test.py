@@ -19,7 +19,7 @@ tree = ast.parse(source)
 functions = {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 required_functions = {
     "make_video", "_record_api_usage", "_api_quota_guard", "_api_quota_dashboard_rows", "_api_quota_extract_metrics", "_api_quota_status_signature", "_api_quota_refresh_live", "_admin_usage_status_json", "_admin_voice_preview",
-    "_admin_usage_page", "_admin_library_page", "_admin_image_manager_page",
+    "_admin_usage_page", "_admin_library_page",
     "_admin_batch_page", "_admin_api_test_page", "_admin_backup_page",
     "_admin_security_page", "_admin_control_center",
     "_resolve_variation", "_ken_burns_exprs", "_collect_bgm_tracks",
@@ -29,9 +29,9 @@ if missing:
     raise SystemExit("FAIL: missing backend features: " + ", ".join(missing))
 
 required_templates = {
-    "admin_base.html", "admin_control.html", "admin_panel.html", "admin_script.html",
+    "admin_base.html", "admin_control.html", "admin_panel.html",
     "admin_voice.html", "admin_api_test.html", "admin_usage.html", "admin_jobs.html",
-    "admin_video_settings.html", "admin_library.html", "admin_images.html", "admin_batch.html",
+    "admin_video_settings.html", "admin_library.html", "admin_batch.html",
     "admin_backup.html", "admin_security.html", "admin_login.html", "index.html",
     "admin_social.html", "admin_social_post.html", "admin_social_scheduled.html",
     "admin_social_live.html",
@@ -51,12 +51,12 @@ else:
 
 required_markers = [
     "API_USAGE_TRACKING_V1", "API_QUOTA_TRACKING_V1", "API_QUOTA_MONITOR_V3", "ADMIN_VOICE_PREVIEW_V1", "ADMIN_VIDEO_LIBRARY_V2",
-    "ADMIN_BATCH_GENERATOR_V1", "SCRIPT_API_ORDER",
-    "VIDEO_ASPECT_RATIO", "VIDEO_RESOLUTION", "VIDEO_FPS", "_admin_backup_local",
-    "VIDEO_SIZE_PRESETS", "EDGE_BANGLA_VOICES", "_admin_image_manager_page",
+    "ADMIN_BATCH_GENERATOR_V1",
+    "VIDEO_FPS", "_admin_backup_local",
+    "VIDEO_SIZE_PRESETS", "EDGE_BANGLA_VOICES",
     "BUNDLED_FONTS_V1", "WORKDIR_CLEANUP_V1", "MANUAL_ONLY_V1",
     "CANVAS_PROPORTIONAL_LAYOUT_V1",
-    "PLAIN_POST_SIZE_V1", "NIFTYVID_ENABLED_V1", "MOTION_PRESET_TO_KEN_BURNS_V1",
+    "PLAIN_POST_SIZE_V1", "MOTION_PRESET_TO_KEN_BURNS_V1",
     "OVERLAY_SCALE_FIX_V1", "STRICT_SCENES_API_V1", "NARRATION_FAIL_LOUD_V1",
     "PRO_FRAME_PRICE_BADGE_V1", "GEMINI_VOICE_SLOTS_V1", "GEMINI_CHAIN_FIRST_V1",
     "MOTION_LABELS_HONEST_V1", "LIGHT_CAPTION_PANEL_V1",
@@ -69,6 +69,7 @@ required_markers = [
     "FACEBOOK_TOKEN_PASTE_V1", "SOCIAL_REMOVE_SAFETY_V1",
     "SOCIAL_DESIGN_V1", "SOCIAL_FIXES_V1", "SOCIAL_FRAMEPICK_V1",
     "SOCIAL_FB_THUMB_V1", "FRAME_REEL_V1", "SOCIAL_SCHEDULE_V1", "LOOP_LIVE_V1",
+    "BGM_TOGGLE_V1", "BGM_ADMIN_V1", "CLOUDFLARE_WORKERS_AI_INTEGRATION_V1",
 ]
 missing_markers = [item for item in required_markers if item not in source]
 if missing_markers:

@@ -234,7 +234,7 @@ class VoiceSelectionTests(unittest.TestCase):
                 "edited_scenes": self._api_scenes(),
             })
         self.assertEqual(resp.status_code, 202)
-        self.assertEqual(captured["args"][3], "auto")
+        self.assertEqual(captured["args"][2], "auto")
         self.assertEqual(captured["kwargs"]["edge_voice"], "male")
 
     def test_api_merged_edge_male_resolves(self):
@@ -253,7 +253,7 @@ class VoiceSelectionTests(unittest.TestCase):
                 "edited_scenes": self._api_scenes(),
             })
         self.assertEqual(resp.status_code, 202)
-        self.assertEqual(captured["args"][3], "edge")
+        self.assertEqual(captured["args"][2], "edge")
         self.assertEqual(captured["kwargs"]["edge_voice"], "male")
 
     def test_api_unknown_voice_still_400(self):
@@ -315,7 +315,7 @@ class VoiceSelectionTests(unittest.TestCase):
         specs = captured.get("specs") or []
         self.assertEqual(len(specs), 1)
         self.assertEqual(specs[0][2], "gemini3")  # voice_provider
-        self.assertEqual(specs[0][9], "female")   # edge_voice (fallback)
+        self.assertEqual(specs[0][8], "female")   # edge_voice (fallback)
 
 
 if __name__ == "__main__":
