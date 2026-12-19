@@ -1,0 +1,341 @@
+{# DEMO1_UI_V1: chip <-> select sync, live preview, step state,
+   per-scene duration, voice listen, product photo preview.
+   Existing selects/inputs stay the source of truth. #}
+<script>
+(function(){
+  var preview = document.getElementById('demo1-preview');
+  if(!preview) return;
+  var MODE = preview.dataset.mode || 'generate';
+  var HOOK_ID = preview.dataset.hookId || 'manual-scene-HOOK';
+  var PREFIX = preview.dataset.scenePrefix || 'manual-scene-';
+  var URL_ID = preview.dataset.urlId || 'url';
+  var BGM_COUNT = parseInt(preview.dataset.bgmCount || '0', 10) || 0;
+  var LABELS = ['HOOK','PRODUCT','DETAILS','PRICE','CTA'];
+  function $(id){ return document.getElementById(id); }
+  function bn(n){ return String(n).replace(/[0-9]/g, function(d){ return '০১২৩৪৫৬৭৮৯'[+d]; }); }
+  function sceneSeconds(text){
+    var words = String(text||'').trim().split(/\s+/).filter(Boolean);
+    if(!words.length) return 0;
+    var pauses = 0;
+    ['।','.','!','?'].forEach(function(m){ pauses += (String(text).split(m).length-1)*0.35; });
+    [',',';',':','—'].forEach(function(m){ pauses += (String(text).split(m).length-1)*0.15; });
+    return words.length/2.2 + pauses;
+  }
+  function fmtDur(sec){
+    if(sec < 60) return bn(Math.round(sec)) + ' সেকেন্ড';
+    var m = Math.floor(sec/60), r = Math.round(sec - m*60);
+    return bn(m) + ' মিনিট' + (r ? ' ' + bn(r) + ' সেকেন্ড' : '');
+  }
+  var SIZE_LABEL = {reels:'Reels 9:16', feed_square:'Facebook 1:1',
+    feed_vertical:'Facebook 4:5', website:'ওয়েবসাইট 16:9'};
+  var SIZE_RATIO = {reels:'9 / 16', feed_square:'1 / 1',
+    feed_vertical:'4 / 5', website:'16 / 9'};
+  var VOICE_LABEL = {auto:'স্বয়ংক্রিয় (মেয়ে)', auto_male:'স্বয়ংক্রিয় (ছেলে)',
+    edge_female:'মেয়ে — নবনীতা', edge_male:'ছেলে — প্রদীপ',
+    gemini:'Gemini ১', gemini2:'Gemini ২', gemini3:'Gemini ৩',
+    gemini4:'Gemini ৪', gemini5:'Gemini ৫', gemini6:'Gemini ৬',
+    gemini7:'Gemini ৭', gemini8:'Gemini ৮'};
+
+  // --- chips <-> existing select/input (source of truth) ---
+  function syncChips(targetId){
+    var el = $(targetId);
+    if(!el) return;
+    document.querySelectorAll('[data-chip-target="' + targetId + '"]')
+      .forEach(function(chip){
+        var on = String(chip.dataset.chipValue) === String(el.value);
+        chip.classList.toggle('on', on);
+        chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+  }
+  document.querySelectorAll('[data-chip-target]').forEach(function(chip){
+    chip.addEventListener('click', function(){
+      var el = $(chip.dataset.chipTarget);
+      if(!el) return;
+      el.value = chip.dataset.chipValue;
+      el.dispatchEvent(new Event('input', {bubbles:true}));
+      el.dispatchEvent(new Event('change', {bubbles:true}));
+      syncChips(chip.dataset.chipTarget);
+      update();
+    });
+  });
+  ['video-size','tts-provider','photo-interval'].forEach(function(id){
+    var el = $(id);
+    if(el){
+      el.addEventListener('change', function(){ syncChips(id); update(); });
+      el.addEventListener('input', function(){ syncChips(id); });
+      syncChips(id);
+    }
+  });
+
+  function urlLines(){
+    var el = $(URL_ID);
+    if(!el) return [];
+    return el.value.split(/\r?\n/).map(function(s){ return s.trim(); })
+      .filter(Boolean);
+  }
+  function validUrl(u){
+    try{
+      var parsed = new URL(u);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    }catch(e){ return false; }
+  }
+
+  function updateSteps(productOk, scriptOk){
+    var states;
+    if(!productOk) states = ['on','','',''];
+    else if(!scriptOk) states = ['done','on','',''];
+    else states = ['done','done','done','on'];
+    document.querySelectorAll('.demo1-step').forEach(function(step, i){
+      step.classList.toggle('done', states[i] === 'done');
+      step.classList.toggle('on', states[i] === 'on');
+      var badge = step.querySelector('b');
+      if(badge) badge.textContent = states[i] === 'done' ? '✓' : bn(i+1);
+    });
+    var ready = $('demo1-ready');
+    if(ready){
+      ready.textContent = (productOk && scriptOk)
+        ? 'সব ঠিক আছে ✓'
+        : (!productOk ? 'আগে প্রোডাক্ট লিংক দিন'
+           : '৫টি স্ক্রিপ্টের ঘর পূরণ করুন');
+    }
+  }
+
+  function update(){
+    var sizeEl = $('video-size'), voiceEl = $('tts-provider');
+    var reel = $('demo1-reel');
+    if(sizeEl && reel){
+      reel.dataset.size = sizeEl.value;
+      reel.style.aspectRatio = SIZE_RATIO[sizeEl.value] || '9 / 16';
+      reel.style.maxWidth = sizeEl.value === 'website' ? '100%' : '';
+    }
+    var sumSize = $('demo1-sum-size');
+    if(sumSize && sizeEl) sumSize.textContent = SIZE_LABEL[sizeEl.value] || sizeEl.value;
+    var sumVoice = $('demo1-sum-voice');
+    if(sumVoice && voiceEl) sumVoice.textContent = VOICE_LABEL[voiceEl.value] || voiceEl.value;
+
+    var total = 0, filled = 0;
+    LABELS.forEach(function(label){
+      var el = $(PREFIX + label);
+      var sec = sceneSeconds(el ? el.value : '');
+      total += sec;
+      if(el && el.value.trim()) filled++;
+      var dur = document.querySelector('[data-demo1-scene-dur="' + label + '"]');
+      if(dur) dur.textContent = sec > 0 ? '≈ ' + fmtDur(sec) : 'খালি';
+    });
+    var sumDur = $('demo1-sum-duration');
+    if(sumDur) sumDur.textContent = total > 0 ? '≈ ' + fmtDur(total) : 'স্ক্রিপ্ট লিখুন';
+
+    // Subtitle sample: HOOK first words, last words gold.
+    var hookEl = $(HOOK_ID);
+    var subs = $('demo1-subs');
+    var subTick = $('subtitles-enabled');
+    if(subs){
+      var words = hookEl ? hookEl.value.trim().split(/\s+/).filter(Boolean) : [];
+      subs.replaceChildren();
+      if(!words.length){
+        subs.textContent = 'HOOK লিখলেই সাবটাইটেল এখানে দেখাবে';
+      } else {
+        var shown = words.slice(0, 9);
+        var goldFrom = Math.max(0, shown.length - 2);
+        shown.forEach(function(word, i){
+          if(i) subs.appendChild(document.createTextNode(' '));
+          if(i >= goldFrom){
+            var span = document.createElement('span');
+            span.className = 'gold';
+            span.textContent = word;
+            subs.appendChild(span);
+          } else {
+            subs.appendChild(document.createTextNode(word));
+          }
+        });
+        if(words.length > shown.length) subs.appendChild(document.createTextNode('…'));
+      }
+      subs.style.display = (!subTick || subTick.checked) ? '' : 'none';
+    }
+    var sumSub = $('demo1-sum-subtitles');
+    if(sumSub) sumSub.textContent = (!subTick || subTick.checked) ? 'চালু' : 'বন্ধ';
+    var motionTick = $('motion-enabled');
+    var sumMotion = $('demo1-sum-motion');
+    if(sumMotion) sumMotion.textContent = (!motionTick || motionTick.checked) ? 'চালু' : 'বন্ধ';
+    var photoEl = $('photo-interval');
+    var sumPhoto = $('demo1-sum-photo');
+    if(sumPhoto && photoEl) sumPhoto.textContent = bn(photoEl.value || '3') + ' সেকেন্ড';
+    var bgmTick = $('bgm-enabled');
+    var sumMusic = $('demo1-sum-music');
+    if(sumMusic){
+      if(bgmTick && !bgmTick.checked){
+        sumMusic.textContent = 'বন্ধ'; sumMusic.classList.remove('warn');
+      } else if(BGM_COUNT > 0){
+        sumMusic.textContent = 'চালু (' + bn(BGM_COUNT) + 'টি গান)';
+        sumMusic.classList.remove('warn');
+      } else {
+        sumMusic.textContent = 'গান নেই'; sumMusic.classList.add('warn');
+      }
+    }
+    var lines = urlLines();
+    var productOk = MODE === 'batch'
+      ? lines.some(validUrl)
+      : (lines.length > 0 && validUrl(lines[0]));
+    if(MODE === 'batch'){
+      var sumLinks = $('demo1-sum-links');
+      if(sumLinks) sumLinks.textContent = bn(lines.length) + 'টি';
+      var sumVarB = $('demo1-sum-variation');
+      var modeElB = $('variation-mode');
+      if(sumVarB && modeElB) sumVarB.textContent =
+        modeElB.value === 'off' ? 'বন্ধ' : 'স্বয়ংক্রিয়';
+    } else {
+      var sumVar = $('demo1-sum-variation');
+      if(sumVar){
+        var seedEl = $('variation-seed');
+        var countEl = $('product-video-count');
+        var next = '';
+        if(countEl){
+          var m = countEl.textContent.match(/ভিন্নতা নম্বর\s*([0-9০-৯]+)/);
+          if(m) next = bn(m[1]);
+        }
+        sumVar.textContent = (seedEl && seedEl.value)
+          ? bn(seedEl.value)
+          : (next || 'স্বয়ংক্রিয়');
+      }
+    }
+    updateSteps(productOk, filled === LABELS.length);
+  }
+
+  LABELS.forEach(function(label){
+    var el = $(PREFIX + label);
+    if(el) el.addEventListener('input', update);
+  });
+  ['subtitles-enabled','motion-enabled','bgm-enabled','photo-interval',
+   'variation-seed','variation-mode'].forEach(function(id){
+    var el = $(id);
+    if(el){
+      el.addEventListener('change', update);
+      el.addEventListener('input', update);
+    }
+  });
+  var reroll = $('variation-reroll');
+  if(reroll) reroll.addEventListener('click', function(){ setTimeout(update, 0); });
+  var countEl2 = $('product-video-count');
+  if(countEl2 && window.MutationObserver){
+    new MutationObserver(update).observe(countEl2,
+      {childList:true, characterData:true, subtree:true});
+  }
+
+  // --- product photo/name preview (generate only, never blocks) ---
+  var urlEl = $(URL_ID);
+  if(urlEl) urlEl.addEventListener('input', update);
+  if(MODE === 'generate' && urlEl){
+    var note = $('demo1-preview-note');
+    var img = $('demo1-prod-img');
+    var placeholder = $('demo1-prod-placeholder');
+    var nameEl = $('demo1-prod-name');
+    var timer = null, seq = 0, lastUrl = '';
+    function clearPhoto(msg, isErr){
+      if(img){ img.hidden = true; img.removeAttribute('src'); }
+      if(placeholder) placeholder.style.display = '';
+      if(nameEl) nameEl.textContent = '';
+      if(note){ note.textContent = msg || ''; note.classList.toggle('err', !!isErr); }
+    }
+    function fetchPreview(){
+      var url = urlEl.value.trim();
+      if(url === lastUrl) return;
+      lastUrl = url;
+      var mySeq = ++seq;
+      if(!url){ clearPhoto(''); return; }
+      if(!validUrl(url)){
+        clearPhoto('সঠিক http:// বা https:// লিংক দিলে ছবি দেখাবে।', true);
+        return;
+      }
+      if(note){ note.textContent = 'প্রোডাক্টের ছবি আনা হচ্ছে…'; note.classList.remove('err'); }
+      fetch('/api/product-preview?url=' + encodeURIComponent(url),
+            {headers:{'Accept':'application/json'}, cache:'no-store'})
+        .then(function(r){ return r.json().then(function(d){
+          return {ok:r.ok, d:d}; }); })
+        .then(function(res){
+          if(mySeq !== seq) return;
+          if(!res.ok || !res.d || res.d.ok === false){
+            clearPhoto('প্রোডাক্টের ছবি আনা যায়নি — লিংক ঠিক থাকলে ভিডিও তৈরির সময় আবার চেষ্টা হবে।', true);
+            return;
+          }
+          var d = res.d;
+          if(nameEl) nameEl.textContent = d.title || '';
+          if(img && d.image){
+            img.src = d.image;
+            img.alt = d.title || 'প্রোডাক্টের ছবি';
+            img.hidden = false;
+            if(placeholder) placeholder.style.display = 'none';
+            img.onerror = function(){
+              img.hidden = true;
+              if(placeholder) placeholder.style.display = '';
+            };
+          } else {
+            if(img) img.hidden = true;
+            if(placeholder) placeholder.style.display = '';
+          }
+          if(note){
+            note.textContent = [d.title, d.price].filter(Boolean).join(' · ');
+            note.classList.remove('err');
+          }
+          if(window.refreshMotionPreviews) window.refreshMotionPreviews();
+        })
+        .catch(function(){
+          if(mySeq !== seq) return;
+          clearPhoto('প্রোডাক্টের ছবি আনা যায়নি — লিংক ঠিক থাকলে ভিডিও তৈরির সময় আবার চেষ্টা হবে।', true);
+        });
+    }
+    urlEl.addEventListener('input', function(){
+      clearTimeout(timer);
+      timer = setTimeout(fetchPreview, 700);
+    });
+    urlEl.addEventListener('blur', fetchPreview);
+    if(urlEl.value.trim()) timer = setTimeout(fetchPreview, 400);
+  }
+
+  // --- voice listen chip ---
+  var listenBtn = $('demo1-voice-listen');
+  if(listenBtn){
+    var status = $('demo1-voice-status');
+    var audio = $('demo1-voice-audio');
+    listenBtn.addEventListener('click', function(){
+      var voiceEl = $('tts-provider');
+      var hookEl = $(HOOK_ID);
+      var text = hookEl ? hookEl.value.trim().slice(0, 700) : '';
+      var csrfEl = document.querySelector('input[name="csrf_token"]');
+      var fd = new FormData();
+      fd.append('csrf_token', csrfEl ? csrfEl.value : '');
+      fd.append('preview_provider', voiceEl ? voiceEl.value : 'auto');
+      fd.append('preview_text', text);
+      fd.append('ajax', '1');
+      listenBtn.disabled = true;
+      if(status){ status.textContent = 'ভয়েস শোনানো হচ্ছে…'; status.classList.remove('err'); }
+      fetch('/admin/voice-preview', {method:'POST', body:fd, cache:'no-store',
+            headers:{'Accept':'application/json',
+                     'X-Requested-With':'XMLHttpRequest'}})
+        .then(function(r){ return r.json().then(function(d){
+          return {ok:r.ok, d:d}; }); })
+        .then(function(res){
+          if(!res.ok || !res.d || !res.d.audio_url){
+            throw new Error((res.d && (res.d.error || res.d.message)) ||
+              'ভয়েস শোনানো যায়নি।');
+          }
+          if(audio){
+            audio.src = res.d.audio_url;
+            audio.hidden = false;
+            audio.play().catch(function(){});
+          }
+          if(status) status.textContent = 'ভয়েস বাজছে — আবার শুনতে ▶ শুনুন চাপুন।';
+        })
+        .catch(function(err){
+          if(status){
+            status.textContent = 'ভয়েস শোনানো যায়নি: ' +
+              (err && err.message ? err.message : 'আবার চেষ্টা করুন।');
+            status.classList.add('err');
+          }
+        })
+        .finally(function(){ listenBtn.disabled = false; });
+    });
+  }
+
+  update();
+})();
+</script>

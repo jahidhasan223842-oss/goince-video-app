@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ভিডিও বানান · AI Video Studio</title>
 {% include "_admin_ui_style.html" %}
+{% include "_demo1_style.html" %}
 <style>
 /* ADMIN_UI_FIX_V1: generate page uses the shared admin shell (sidebar +
    style includes); its own form ids/names/JS below are unchanged. */
@@ -60,14 +61,24 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 <div class="shell">
 {% include "_admin_sidebar.html" %}
 <main class="main">
-<div class="top"><div><h1>ভিডিও বানান</h1><div class="muted">প্রোডাক্টের লিংক আর নিজের স্ক্রিপ্ট দিন — বাংলা ভয়েস, মোশন আর সাবটাইটেলসহ বিজ্ঞাপনের ভিডিও তৈরি হবে।</div></div></div>
+<div class="top"><div><h1>ভিডিও বানান</h1><div class="muted">প্রোডাক্টের লিংক আর নিজের স্ক্রিপ্ট দিন — ডানদিকে লাইভ প্রিভিউতে দেখুন ভিডিওটা কেমন হবে।</div></div></div>
 {% with messages = get_flashed_messages() %}{% if messages %}{% for msg in messages %}<div class="error">{{msg}}</div>{% endfor %}{% endif %}{% endwith %}
-<section class="panel"><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}"><label for="url" style="margin-top:0">প্রোডাক্ট লিংক</label><input id="url" type="url" name="url" placeholder="https://example.com/product" autocomplete="off" autocapitalize="none" spellcheck="false" required><p class="muted" id="product-video-count" style="margin:6px 0 0"></p>
+<div class="demo1-steps" aria-label="ধাপ">
+<span class="demo1-step on"><b>১</b>প্রোডাক্ট</span><span class="demo1-step"><b>২</b>স্ক্রিপ্ট</span><span class="demo1-step"><b>৩</b>মোশন ও ভিন্নতা</span><span class="demo1-step"><b>৪</b>তৈরি করুন</span>
+</div>
+<section class="panel" style="background:transparent;border:0;box-shadow:none;padding:0;backdrop-filter:none"><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+<div class="demo1-grid"><div class="demo1-composer">
+<div class="gen-box"><h3>১ · প্রোডাক্ট</h3><p class="muted" style="margin:0 0 6px">লিংক বসালেই প্রোডাক্টের ছবি ও নাম লাইভ প্রিভিউতে দেখাবে।</p><label for="url">প্রোডাক্ট লিংক</label><input id="url" type="url" name="url" placeholder="https://example.com/product" autocomplete="off" autocapitalize="none" spellcheck="false" required><p class="muted" id="product-video-count" style="margin:6px 0 0"></p>
 <!-- VIDEO_SIZE_PRESETS_V1: ভিডিও কোথায় পোস্ট করবেন, সেটা বেছে নিলেই সাইজ ঠিক হয়ে যাবে -->
-<div class="gen-box">
-  <h3 style="margin:0 0 6px">ভিডিও সাইজ ও ভয়েস</h3>
   <p class="muted" style="margin:0 0 12px">কোথায় পোস্ট করবেন, সেটা বেছে নিন — ভিডিওর সাইজ নিজে থেকে ঠিক হয়ে যাবে।</p>
-  <label for="video-size">ভিডিও সাইজ — কোথায় পোস্ট করবেন?</label>
+  <label for="video-size">কোথায় পোস্ট করবেন?</label>
+<div class="demo1-chips" role="group" aria-label="ভিডিও সাইজ বাছুন">
+<button type="button" class="demo1-chip" data-chip-target="video-size" data-chip-value="reels">Reels 9:16</button>
+<button type="button" class="demo1-chip" data-chip-target="video-size" data-chip-value="feed_square">Facebook 1:1</button>
+<button type="button" class="demo1-chip" data-chip-target="video-size" data-chip-value="feed_vertical">Facebook 4:5</button>
+<button type="button" class="demo1-chip" data-chip-target="video-size" data-chip-value="website">ওয়েবসাইট 16:9</button>
+</div>
+
   <select id="video-size" name="video_size" style="display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px">
     <option value="reels" selected>Reels — 9:16 খাড়া</option>
     <option value="feed_square">Facebook — 1:1 বর্গ</option>
@@ -76,7 +87,18 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
   </select>
   <!-- SINGLE_VOICE_SELECTOR_V1: one voice selector — provider + Edge
        gender together. No separate Edge-voice dropdown anymore. -->
-  <label for="tts-provider" style="margin-top:14px">ভয়েস — কেমন শোনাবে?</label>
+  <label for="tts-provider" style="margin-top:14px">ভয়েস</label>
+<div class="demo1-chips" role="group" aria-label="ভয়েস বাছুন">
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="auto">স্বয়ংক্রিয় (মেয়ে)</button>
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="auto_male">স্বয়ংক্রিয় (ছেলে)</button>
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="edge_female">মেয়ে — নবনীতা</button>
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="edge_male">ছেলে — প্রদীপ</button>
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="gemini">Gemini ১</button>
+<button type="button" class="demo1-chip listen" id="demo1-voice-listen">▶ শুনুন</button>
+</div>
+<p class="demo1-voice-status" id="demo1-voice-status" aria-live="polite"></p>
+<audio id="demo1-voice-audio" controls hidden style="width:100%;margin-top:8px"></audio>
+<label for="tts-provider" style="margin-top:10px">সব ভয়েস (Gemini ১–৮সহ)</label>
   <select id="tts-provider" name="voice_provider" style="display:block;width:100%;padding:11px;margin-top:7px;border-radius:8px">
     <optgroup label="স্বয়ংক্রিয় (Auto)">
       <option value="auto" {% if voice_default_provider == "auto" %}selected{% endif %}>স্বয়ংক্রিয় (মেয়ে ভয়েস)</option>
@@ -102,19 +124,29 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 
 
 <div id="manual-script-fields" class="gen-box">
-  <h3>নিজের বিজ্ঞাপনের স্ক্রিপ্ট লিখুন</h3>
-  <p class="muted">প্রতিটি ঘরে নিজের লেখা দিন। ভিডিও তৈরির সময় AI স্বয়ংক্রিয়ভাবে স্ক্রিপ্ট তৈরি করবে না।</p>
+  <h3>২ · নিজের স্ক্রিপ্ট</h3>
+  <p class="muted">৫টি দৃশ্য — প্রতিটির আনুমানিক সময় পাশে দেখাবে। খসড়া নিজে থেকে সেভ হয়। ভিডিও তৈরির সময় AI স্বয়ংক্রিয়ভাবে স্ক্রিপ্ট তৈরি করবে না।</p>
   
-  <label for="manual-scene-HOOK">HOOK — শুরুতে আকর্ষণীয় কথা</label>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="manual-scene-HOOK">HOOK — শুরুতে আকর্ষণীয় কথা</label><span class="demo1-scene-dur" data-demo1-scene-dur="HOOK">খালি</span></div>
   <textarea id="manual-scene-HOOK" name="manual-scene-HOOK" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:rgba(8,12,32,.85);color:white;border:1px solid rgba(129,140,248,.35);font:inherit"></textarea>
-  <label for="manual-scene-PRODUCT">PRODUCT — পণ্যের পরিচয়</label>
+  </div>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="manual-scene-PRODUCT">PRODUCT — পণ্যের পরিচয়</label><span class="demo1-scene-dur" data-demo1-scene-dur="PRODUCT">খালি</span></div>
   <textarea id="manual-scene-PRODUCT" name="manual-scene-PRODUCT" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:rgba(8,12,32,.85);color:white;border:1px solid rgba(129,140,248,.35);font:inherit"></textarea>
-  <label for="manual-scene-DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label>
+  </div>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="manual-scene-DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label><span class="demo1-scene-dur" data-demo1-scene-dur="DETAILS">খালি</span></div>
   <textarea id="manual-scene-DETAILS" name="manual-scene-DETAILS" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:rgba(8,12,32,.85);color:white;border:1px solid rgba(129,140,248,.35);font:inherit"></textarea>
-  <label for="manual-scene-PRICE">PRICE — দাম</label>
+  </div>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="manual-scene-PRICE">PRICE — দাম</label><span class="demo1-scene-dur" data-demo1-scene-dur="PRICE">খালি</span></div>
   <textarea id="manual-scene-PRICE" name="manual-scene-PRICE" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:rgba(8,12,32,.85);color:white;border:1px solid rgba(129,140,248,.35);font:inherit"></textarea>
-  <label for="manual-scene-CTA">CTA — অর্ডারের আহ্বান</label>
+  </div>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="manual-scene-CTA">CTA — অর্ডারের আহ্বান</label><span class="demo1-scene-dur" data-demo1-scene-dur="CTA">খালি</span></div>
   <textarea id="manual-scene-CTA" name="manual-scene-CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:rgba(8,12,32,.85);color:white;border:1px solid rgba(129,140,248,.35);font:inherit"></textarea>
+  </div>
 {% set duration_prefix = "manual-scene-" %}{% include "_script_duration.html" %}
   <div id="gen-draft-row"><span id="gen-draft-status"></span><button type="button" id="gen-draft-clear" class="secondary">খসড়া মুছুন</button></div>
 </div>
@@ -123,7 +155,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 
   <!-- SCENE_MOTION_UI_V1 --><!-- MOTION_LABELS_HONEST_V1 -->
   <div class="gen-box">
-    <h3>দৃশ্যের মোশন</h3>
+    <h3>৩ · মোশন ও ভিন্নতা</h3>
     <p class="muted" style="margin:0 0 10px">প্রথম চারটি দৃশ্যের জন্য আলাদা মোশন বাছুন — ছবির জুম / প্যান বদলাবে (ছবি নিজে নড়ে না)।</p>
     <!-- MOTION_TOGGLE_V1: donal's tick mark — ON = motion in the video,
          OFF = photos stay still (photo-change transitions still happen).
@@ -207,6 +239,8 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
       'zoom_out_pan':['mp-zout-pan','4s'],'static':['none','0s'],'off':['none','0s'],'auto':['mp-zoom-in','4s']
     };
     function motionPreviewPhoto(){
+      var demoImg = document.getElementById('demo1-prod-img');
+      if(demoImg && !demoImg.hidden && demoImg.src) return demoImg.src;
       var gallery = document.querySelector('#async-result .async-product-images');
       if(gallery){
         var labels = gallery.querySelectorAll('label');
@@ -281,6 +315,13 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     <label class="switch-row"><input type="checkbox" id="subtitles-enabled" name="subtitles_enabled" checked> সাবটাইটেল চালু রাখুন (ভয়েসের সাথে সাথে লেখা ভেসে উঠবে)</label>
     <label for="photo-interval" style="display:block;margin-top:12px">প্রতি ছবি কত সেকেন্ড (ছবি বদলানোর সময়)</label>
     <input id="photo-interval" name="photo_interval" type="number" min="1" max="10" step="0.5" value="3" style="display:block;width:100%;padding:9px;margin:5px 0 4px;border-radius:7px">
+<div class="demo1-chips" role="group" aria-label="প্রতি ছবি কত সেকেন্ড বাছুন">
+<button type="button" class="demo1-chip" data-chip-target="photo-interval" data-chip-value="2">২</button>
+<button type="button" class="demo1-chip" data-chip-target="photo-interval" data-chip-value="3">৩</button>
+<button type="button" class="demo1-chip" data-chip-target="photo-interval" data-chip-value="4">৪</button>
+<button type="button" class="demo1-chip" data-chip-target="photo-interval" data-chip-value="5">৫</button>
+</div>
+
     <p class="muted" style="margin:0">ডিফল্ট ৩ সেকেন্ড। কমালে বেশি ছবি দেখাবে, বাড়ালে কম ছবি বেশিক্ষণ থাকবে। শেষের (CTA) ছবিটা পুরো শেষ দৃশ্য ধরে থাকবে।</p>
     <p class="muted" style="margin:12px 0 0">পরামর্শ: একই ভিডিও ফাইল বারবার আপলোড করবেন না, আর একই প্রোডাক্ট পরপর পোস্ট করবেন না — স্ক্রিপ্টের কথাও একটু বদলে নিন। ভিন্নতা ঝুঁকি কমায়, তবে কোনো প্ল্যাটফর্মের সিদ্ধান্তের নিশ্চয়তা দেয় না।</p>
   </div>
@@ -630,7 +671,11 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
   </script>
 <script>window.GEN_DRAFT = {key: 'goince_generate_draft', fields: ['url','manual-scene-HOOK','manual-scene-PRODUCT','manual-scene-DETAILS','manual-scene-PRICE','manual-scene-CTA']};</script>
 {% include "_gen_controls.html" %}
-<div class="gen-sticky"><button name="make_video" value="yes" type="submit" class="primary">ভিডিও তৈরি করুন</button><span class="muted">প্রোডাক্ট লিংক আর ৫টি স্ক্রিপ্টের ঘর পূরণ করে চাপুন।</span></div>
+</div>
+{% set demo1_mode = "generate" %}{% set demo1_hook_id = "manual-scene-HOOK" %}{% set demo1_scene_prefix = "manual-scene-" %}{% set demo1_url_id = "url" %}{% include "_demo1_preview.html" %}
+</div>
+<div class="gen-sticky"><span class="muted" id="demo1-ready">আগে প্রোডাক্ট লিংক দিন</span><button name="make_video" value="yes" type="submit" class="primary">ভিডিও তৈরি করুন</button><span class="muted">প্রোডাক্ট লিংক আর ৫টি স্ক্রিপ্টের ঘর পূরণ করে চাপুন।</span></div>
+{% include "_demo1_script.html" %}
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p></form></section>
 {% if product %}<section class="panel"><h2>প্রোডাক্ট তথ্য</h2>
 {% if product.image %}<img class="productimg" src="{{product.preview_image or product.image}}" alt="Product image" onerror="this.style.display='none'">{% endif %}

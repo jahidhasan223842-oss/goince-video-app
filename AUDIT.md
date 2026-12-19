@@ -3632,3 +3632,71 @@ path (post-now, scheduled, bulk, history retry all identical):
   confirm photos move; type a script, refresh, confirm draft
   returns; batch with a blank scene and confirm the error keeps the
   form; scheduled page message once + delete a cancelled post.
+
+## 54. Demo 1 UI applied (DEMO1_UI_V1, 2026-12-19, donal picked "Demo ১ লাগাও — ধাপ + লাইভ প্রিভিউ")
+
+- **Generate = Demo 1:** step row on top (প্রোডাক্ট / স্ক্রিপ্ট /
+  মোশন ও ভিন্নতা / তৈরি করুন, state from link + 5-scene
+  completeness, ready text in the sticky bar); two-column desktop
+  with composer cards left (১ প্রোডাক্ট incl. size/voice, ২ নিজের
+  স্ক্রিপ্ট, ৩ মোশন ও ভিন্নতা, variation/supplier-clip/AI-photo
+  cards preserved) and a sticky Reel live preview right (gold G
+  logo, real product photo/name/price, HOOK subtitle sample with
+  gold ending, like/comment/share marks) plus a settings summary
+  (size, estimated duration, voice, variation number, motion,
+  subtitles, photo seconds, music state). Size/voice/photo-seconds
+  chips sync both ways with the existing selects/input, which stay
+  visible as the source of truth (full Gemini 1–8 list). Preview
+  reacts to size aspect, subtitle toggle and HOOK text. Per-scene
+  duration + char counters + total estimate kept. Mobile is
+  composer-first, preview after the composer.
+- **New small endpoints:** admin-only `GET /api/product-preview?url=`
+  (existing `fetch_product`; debounced, failure leaves placeholder
+  + honest note, never blocks the form) and AJAX JSON mode on
+  `POST /admin/voice-preview` for the "▶ শুনুন" chip (old redirect
+  flow preserved; auto/Edge choices preview via Edge, Gemini chips
+  preview that exact slot; CSRF required; honest error state, no
+  silent fallback).
+- **Batch:** same design language — step row, composer cards,
+  chips, sticky preview + summary (link count, variation mode;
+  placeholder photo, no per-link preview by design), listen chip.
+  All batch functions/ids/names/form_state/draft/jobs table kept.
+- **Scheduled = scheduled demo:** 4 stat cards computed from the
+  existing posts data (অপেক্ষায়, পরের পোস্ট day + Dhaka time,
+  এই সপ্তাহে পাঠানো = sent/partial with recorded `sent_at` in the
+  current Dhaka Mon–Sun week, ব্যর্থ = failed+partial+processing);
+  today-marked week strip restyled; status tabs (অপেক্ষায় /
+  পাঠানো হয়েছে / ব্যর্থ / সব + bulk toggle) filtering client-side
+  combined with the existing search (partial rows under both sent
+  and failed; cancelled/skipped only under সব); bulk schedule
+  folded in `<details>` at the bottom, open on duplicate warning
+  or preserved selections; grouped upcoming + done rows restyled.
+  All actions preserved: send-now, edit time/caption, cancel,
+  delete finished, retry-only-failed incl. processing confirm tick,
+  bulk create incl. duplicate override / first comment / thumbnail
+  choice, search, auto-refresh, caption counters, account chips.
+- **Preserved:** every existing generate/batch id, name and JS hook
+  (counter line, draft autosave, motion tick + auto default +
+  per-scene selects/previews/apply-all, variation
+  mode/strength/seed/reroll/vary-voice/vary-bgm, subtitles, BGM
+  status, supplier clip, AI extra photos, async progress/result/
+  post/remake, plain-form result). Shared partials:
+  `_demo1_style.html`, `_demo1_preview.html`, `_demo1_script.html`.
+- **Tests:** 8 new in `tests/test_demo1_ui.py` (product-preview
+  auth/validation/success/honest errors; voice-preview AJAX mapping
+  + CSRF + errors + old redirect preserved; scheduled stats/tabs/
+  bulk fold; generate/batch markup + preserved hooks). No older
+  tests changed. Full suite **367 PASS** (359 + 8), `py_compile`
+  clean. Headless-Chromium click-tests 27/27 (chips↔selects, aspect,
+  subtitle toggle, HOOK→preview, product/variation in preview,
+  steps, listen status, batch link count, scheduled tabs+search,
+  bulk fold, mobile composer-first); 0px horizontal overflow at
+  1440 and 390 on all three pages. Screenshots:
+  `frame-samples/generate-ui/real_{generate,batch,scheduled}_{desktop,mobile}.png`
+  (dummy data; product/count/voice responses intercepted).
+- **Honest limits:** selects remain visible under the chips, so
+  card ১ is taller than the demo; batch preview photo is a
+  placeholder by design; product preview can be slow on hard sites.
+  Not live-verified on donal's PC/phone or against a real product
+  URL / real TTS key — `git pull` + restart, then check generate
+  preview with a real link, শুনুন, batch, and scheduled tabs/bulk.

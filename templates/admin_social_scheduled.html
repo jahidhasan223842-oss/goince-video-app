@@ -1,7 +1,7 @@
 {% extends "admin_base.html" %}
 {% block title %}শিডিউল করা পোস্ট{% endblock %}
 {% block heading %}শিডিউল করা পোস্ট{% endblock %}
-{% block subtitle %}সময় ঠিক করে রাখা ভিডিও পোস্ট — সময় হলে এই অ্যাপ নিজে পোস্ট করবে (Facebook/YouTube-এর নিজের Schedule নয়){% endblock %}
+{% block subtitle %}সময় হলে অ্যাপ নিজে পোস্ট করবে — ওই সময় অ্যাপ চালু রাখুন।{% endblock %}
 {% block content %}
 {% from "_social_brand.html" import brand_logo, avatar, account_chip, bulb_icon, help_icon, result_rows %}
 {# SOCIAL_SCHEDULE_V1: the in-app schedule list — upcoming first, then
@@ -41,20 +41,136 @@
 .bulk-thumb{width:40px;aspect-ratio:9/16;object-fit:cover;border-radius:7px;background:#000;border:1px solid var(--line);flex-shrink:0}
 .bulk-main{flex:1;min-width:0}.bulk-title{font-weight:650;overflow-wrap:anywhere}
 @media(max-width:760px){.week-strip{grid-template-columns:repeat(2,1fr)}.sched-thumb,.sched-thumb-wrap .thumb-placeholder{width:50px}}
+/* DEMO1_UI_V1: stat cards, status tabs, folded bulk, demo rows */
+.demo1-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:0 0 16px}
+.demo1-stat{background:rgba(13,18,44,.82);border:1px solid rgba(129,140,248,.3);border-radius:16px;padding:16px 10px;text-align:center;min-width:0}
+.demo1-stat b{font-size:clamp(19px,2.6vw,28px);display:block;line-height:1.25;overflow-wrap:anywhere}
+.demo1-stat span{color:#9aa7cf;font-size:13.5px}
+.demo1-stat.fail b{color:#fca5a5}
+.demo1-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+button.demo1-tab{padding:10px 18px;min-height:42px;border-radius:99px;border:1px solid rgba(129,140,248,.4);background:rgba(17,23,52,.6);color:#eef2ff;font-size:14.5px;box-shadow:none}
+button.demo1-tab:hover{background:rgba(139,92,246,.22);color:#fff}
+button.demo1-tab.on{background:linear-gradient(90deg,#06b6d4,#8b5cf6);border-color:transparent;font-weight:800;color:#fff}
+.week-strip{gap:9px}
+.week-day{border-radius:14px;padding:13px 8px;background:rgba(13,18,44,.82)}
+.week-day .week-times{color:#f0c35c}
+.sched-row{border-radius:17px;padding:15px;background:rgba(13,18,44,.82);align-items:flex-start}
+.sched-thumb{width:66px;border-radius:11px;border-color:rgba(217,164,65,.4)}
+.sched-thumb-wrap .thumb-placeholder{width:66px;border-radius:11px;color:#d9a441;font-weight:900;font-size:22px;background:linear-gradient(160deg,#1e2a63,#0a0f2c);border:1px solid rgba(217,164,65,.4)}
+.demo1-bulk{border:1.5px dashed rgba(103,232,249,.45);border-radius:17px;padding:6px 18px 18px;background:rgba(9,13,34,.6);margin:16px 0}
+.demo1-bulk>summary{list-style:none;cursor:pointer;text-align:center;padding:14px 6px 4px;color:#c7d2fe}
+.demo1-bulk>summary::-webkit-details-marker{display:none}
+.demo1-bulk>summary .demo1-bulk-btn{display:inline-flex;margin-top:12px;padding:11px 22px;border-radius:12px;background:linear-gradient(90deg,#06b6d4,#8b5cf6);color:#fff;font-weight:800}
+.demo1-bulk[open]>summary .demo1-bulk-btn{display:none}
+@media(max-width:800px){.demo1-stats{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){.sched-thumb,.sched-thumb-wrap .thumb-placeholder{width:50px}.sp-sched-actions{flex-direction:row;align-items:center}}
+
 </style>
-<div class="card sp-sched">
+<div class="demo1-stats" aria-label="শিডিউলের সারাংশ">
+<div class="demo1-stat"><b>{{ scheduled_stats.waiting_bn }}টি</b><span>অপেক্ষায়</span></div>
+<div class="demo1-stat"><b>{{ scheduled_stats.next_label }}</b><span>পরের পোস্ট</span></div>
+<div class="demo1-stat"><b>{{ scheduled_stats.sent_week_bn }}টি</b><span>এই সপ্তাহে পাঠানো</span></div>
+<div class="demo1-stat fail"><b>{{ scheduled_stats.failed_bn }}টি</b><span>ব্যর্থ — আবার পাঠানো যাবে</span></div>
+</div>
+<h2>আগামী ৭ দিন</h2>
+<div class="week-strip">
+{% for d in week %}<div class="week-day{% if d.is_today %} today{% endif %}">{% if d.is_today %}<span class="week-today">আজ</span><br>{% endif %}<span class="muted nowrap">{{ d.weekday }}</span><span class="week-date">{{ d.date_text }}</span><b>{{ d.count_bn }}টি</b><span class="week-times">{% if d.times %}{{ d.times|join(", ") }}{% else %}কিছু নেই{% endif %}</span></div>{% endfor %}
+</div>
 <p class="muted"><b>ওই সময় অ্যাপটি চালু থাকতে হবে।</b></p>
 <details class="section"><summary>{{ help_icon() }} বিস্তারিত</summary><div class="content">
 <p class="muted">সময়সূচি শুধু এই অ্যাপের নিজের — Facebook/YouTube-এর নিজের Schedule ব্যবহার হয় না। সময় হলে অ্যাপটি নিজে পোস্ট করবে। অ্যাপ বন্ধ থাকলে চালু করার পরেই পোস্ট যাবে — তখন "দেরিতে পাঠানো" লেখা থাকবে, পোস্ট হারাবে না।</p>
 </div></details>
 <p class="actions"><a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a> <a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a> <a class="btn secondary" href="/admin/social/history">পোস্ট হিস্ট্রি</a></p>
-<h2>আগামী ৭ দিন</h2>
-<div class="week-strip">
-{% for d in week %}<div class="week-day{% if d.is_today %} today{% endif %}">{% if d.is_today %}<span class="week-today">আজ</span><br>{% endif %}<span class="muted nowrap">{{ d.weekday }}</span><span class="week-date">{{ d.date_text }}</span><b>{{ d.count_bn }}টি</b><span class="week-times">{% if d.times %}{{ d.times|join(", ") }}{% else %}কিছু নেই{% endif %}</span></div>{% endfor %}
+<div class="demo1-tabs" role="group" aria-label="পোস্টের অবস্থা অনুযায়ী দেখুন">
+<button type="button" class="demo1-tab on" data-demo1-tab="waiting" aria-pressed="true">অপেক্ষায় ({{ scheduled_stats.waiting_bn }})</button>
+<button type="button" class="demo1-tab" data-demo1-tab="sent" aria-pressed="false">পাঠানো হয়েছে{% if scheduled_stats.sent %} ({{ scheduled_stats.sent_bn }}){% endif %}</button>
+<button type="button" class="demo1-tab" data-demo1-tab="failed" aria-pressed="false">ব্যর্থ ({{ scheduled_stats.failed_bn }})</button>
+<button type="button" class="demo1-tab" data-demo1-tab="all" aria-pressed="false">সব</button>
+<button type="button" class="demo1-tab" id="demo1-bulk-toggle">＋ সাপ্তাহিক বাল্ক শিডিউল</button>
 </div>
+<label for="schedSearch" class="muted">পোস্ট খুঁজুন</label>
+<input type="search" id="schedSearch" placeholder="ভিডিওর নাম বা ক্যাপশন খুঁজুন…" style="width:100%;padding:13px 16px;border-radius:13px;margin:6px 0 4px">
+<p class="muted" id="schedSearchNone" hidden>এই অবস্থায় খোঁজার সাথে মিলে এমন পোস্ট নেই।</p>
+<div data-demo1-section="waiting">
+<h2 data-demo1-heading>অপেক্ষায় ({{ upcoming|length|bn }}টি)</h2>
+{% if not upcoming %}<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div><p>এখনো কোনো শিডিউল করা পোস্ট নেই।</p><a class="btn primary" href="/admin/social/post">পোস্ট শিডিউল করুন</a></div>{% endif %}
+{% for g in grouped_upcoming %}
+<h3 data-demo1-group>{{ g.day_label }}</h3>
+{% for p in g.posts %}
+<div class="sched-row" data-search="{{ (p.title or p.video)|lower }} {{ (p.caption or "")|lower }}" data-status="{{ p.status }}" data-demo1-tabs="waiting">
+<div class="sched-thumb-wrap"><img class="sched-thumb" src="/admin/social/frame/{{ p.video }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="thumb-placeholder" style="display:none" aria-hidden="true">G</span></div>
+<div class="sched-main">
+<p class="sched-title">{{ p.title or p.video }} <span class="sp-badge scheduled">অপেক্ষায়</span>{% if p.late %} <span class="sp-badge late">দেরিতে পাঠানো হবে</span>{% endif %} <span class="muted">{{ p.relative_text }}</span></p>
+{% if p.title %}<p class="sched-file">{{ p.video }}</p>{% endif %}
+<p class="muted">সময়: <b class="nowrap">{{ p.scheduled_display }}</b> (ঢাকা সময়)</p>
+<p>{% for a in p.account_chips %}{{ account_chip(a) }}{% endfor %}</p>
+{% if p.caption %}<p class="muted" style="white-space:pre-wrap">{{ p.caption }}</p>{% endif %}
+{% if p.note %}<p class="muted">{{ p.note }}</p>{% endif %}
+<div class="sp-sched-actions">
+<form method="post" action="/admin/social/scheduled" onsubmit="return confirm('শিডিউল করা সময়ের আগেই এখনই পাঠাবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="send_now"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="primary">এখনই পাঠান</button></form>
+<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="edit_time"><input type="hidden" name="post_id" value="{{ p.id }}"><input type="datetime-local" name="schedule_at" value="{{ p.scheduled_at_text[:10] }}T{{ p.scheduled_at_text[11:] }}" min="{{ schedule_min_text }}" required aria-label="নতুন সময় (ঢাকা সময়)"><button type="submit" class="secondary">সময় বদলান</button></form>
+<form method="post" action="/admin/social/scheduled" onsubmit="return confirm('এই পোস্টের সময়সূচি বাতিল করবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="danger">বাতিল করুন</button></form>
+</div>
+<details class="section"><summary>{{ help_icon() }} ক্যাপশন বদলান</summary><div class="content">
+<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="edit_caption"><input type="hidden" name="post_id" value="{{ p.id }}">
+<textarea name="caption" rows="4" maxlength="5000" data-caption-counter aria-label="ক্যাপশন" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit">{{ p.caption }}</textarea>
+<p class="actions"><button type="submit" class="secondary">ক্যাপশন সংরক্ষণ করুন</button></p></form>
+</div></details>
+</div>
+</div>
+{% endfor %}
+{% endfor %}
 </div>
 
-<div class="card sp-sched">
+<div data-demo1-section="done">
+<h2 data-demo1-heading>আগের পোস্টগুলো ({{ done|length|bn }}টি)</h2>
+{% if not done %}<p class="muted">এখনো কিছু পাঠানো হয়নি।</p>{% endif %}
+{% for p in done %}
+<div class="sched-row" data-search="{{ (p.title or p.video)|lower }} {{ (p.caption or "")|lower }}" data-status="{{ p.status }}" data-demo1-tabs="{% if p.status == 'sent' %}sent{% elif p.status == 'partial' %}sent failed{% elif p.status in ('failed','processing') %}failed{% elif p.status == 'sending' %}waiting{% else %}other{% endif %}">
+<div class="sched-thumb-wrap"><img class="sched-thumb" src="/admin/social/frame/{{ p.video }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="thumb-placeholder" style="display:none" aria-hidden="true">G</span></div>
+<div class="sched-main">
+<p class="sched-title">{{ p.title or p.video }} —
+{% if p.status == "sent" %}<span class="sp-badge sent">পাঠানো হয়েছে</span>
+{% elif p.status == "partial" %}<span class="sp-badge partial">আংশিক পাঠানো হয়েছে</span>
+{% elif p.status == "failed" %}<span class="sp-badge failed">ব্যর্থ হয়েছে</span>
+{% elif p.status == "sending" %}<span class="sp-badge scheduled">পাঠানো হচ্ছে…</span>
+{% elif p.status == "processing" %}<span class="sp-badge processing">প্রসেস হচ্ছে — নিশ্চিত নয়</span>
+{% elif p.status == "skipped" %}<span class="sp-badge skipped">পাঠানো হয়নি — আগেই পোস্ট করা</span>
+{% elif p.status == "cancelled" %}<span class="sp-badge cancelled">বাতিল করা হয়েছে</span>
+{% else %}<span class="sp-badge">{{ p.status }}</span>{% endif %}
+{% if p.late %} <span class="sp-badge late">দেরিতে পাঠানো</span>{% endif %}</p>
+{% if p.title %}<p class="sched-file">{{ p.video }}</p>{% endif %}
+<p class="muted">সময় ছিল: <span class="nowrap">{{ p.scheduled_display }}</span> (ঢাকা সময়)</p>
+<p>{% for a in p.account_chips %}{{ account_chip(a) }}{% endfor %}</p>
+{% if p.error %}<p><span class="badge bad">✕ হয়নি</span> <span class="result-error">{{ p.error_bn }}</span></p>
+<details class="raw-error"><summary>আসল error দেখুন</summary><code>{{ p.error }}</code></details>{% endif %}
+{% if p.note %}<p class="muted">{{ p.note }}</p>{% endif %}
+{% if p.results_display %}{{ result_rows(p.results_display) }}{% endif %}
+{% if p.status in ("sent", "partial", "failed", "cancelled", "skipped") %}
+<div class="sp-sched-actions">
+<form method="post" action="/admin/social/scheduled" onsubmit="return confirm('এই পোস্টটি তালিকা থেকে মুছে ফেলবেন? প্ল্যাটফর্মে পোস্ট হয়ে থাকলে সেটা মুছবে না।');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="delete_done"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="danger">তালিকা থেকে মুছুন</button></form>
+</div>
+{% endif %}
+{% if p.status in ("failed", "partial", "processing") %}
+{% if p.retry_count %}
+<p class="muted">আবার পাঠালে <b>শুধু ব্যর্থ {{ p.retry_count|bn }}টি অ্যাকাউন্টে</b> যাবে: {{ p.retry_labels|join(", ") }}।{% if p.succeeded_labels %} যেগুলো আগেই পোস্ট হয়েছে ({{ p.succeeded_labels|join(", ") }}) সেগুলোতে আবার যাবে না।{% endif %}</p>
+{% endif %}
+{% if p.processing_labels %}<p class="muted">⚠️ প্রসেস হচ্ছে কিনা নিশ্চিত নয়: {{ p.processing_labels|join(", ") }} — আগে প্ল্যাটফর্মে গিয়ে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার পাঠালে দুইবার পোস্ট হয়ে যেতে পারে।</p>{% endif %}
+{% if p.uncertain %}<p class="muted">⚠️ পাঠানোর সময় অ্যাপ বন্ধ হয়ে গিয়েছিল — পোস্টটি প্ল্যাটফর্মে গেছে কিনা নিশ্চিত নয়। আগে প্ল্যাটফর্মে দেখে নিন।</p>{% endif %}
+{% if p.retry_count or p.processing_labels or p.uncertain %}
+<div class="sp-sched-actions">
+<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="send_now"><input type="hidden" name="post_id" value="{{ p.id }}">
+{% if p.processing_labels or p.uncertain %}<label class="switch-row"><input type="checkbox" name="confirm_processing" value="1"> প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি — তবুও আবার পাঠান</label>{% endif %}
+<button type="submit">{% if p.retry_count %}আবার পাঠান (শুধু ব্যর্থ {{ p.retry_count|bn }}টি: {{ p.retry_labels|join(", ") }}){% else %}আবার পাঠান{% endif %}</button></form>
+</div>
+{% endif %}
+{% endif %}
+</div>
+</div>
+{% endfor %}
+</div>
+<details class="demo1-bulk" id="demo1-bulk"{% if bulk_state.duplicate_warning or bulk_state.videos or bulk_state.accounts %} open{% endif %}>
+<summary><b>সাপ্তাহিক বাল্ক শিডিউল</b> — একবারে ৭ দিনের পোস্ট সাজিয়ে রাখুন<br><span class="demo1-bulk-btn">বাল্ক শিডিউল খুলুন</span></summary>
 <h2>সাপ্তাহিক বাল্ক শিডিউল — একবারে ৭ দিনের পোস্ট</h2>
 <p class="muted">সর্বোচ্চ ৭টি ভিডিও বাছুন — প্রতিদিন একটা করে যাবে। {{ bulb_icon() }} ভালো সময়: রাত ৮–১০টা।</p>
 <form method="post" action="/admin/social/scheduled" id="bulkForm">
@@ -97,89 +213,8 @@ var fc=document.getElementById('bulkFirstCommentText');
 if(fc){if(!fc.value){try{fc.value=localStorage.getItem("goince_first_comment_template")||"";}catch(e){}}
 fc.addEventListener('input',function(){try{if(fc.value.trim())localStorage.setItem("goince_first_comment_template",fc.value.trim());}catch(e){}});}})();
 </script>
-</div>
+</details>
 
-<div class="card sp-sched">
-<label for="schedSearch">পোস্ট খুঁজুন</label>
-<input type="search" id="schedSearch" placeholder="ভিডিওর নাম বা ক্যাপশন লিখুন…" style="width:100%;padding:11px;border-radius:10px;margin:6px 0 4px">
-<p class="muted" id="schedSearchNone" hidden>খোঁজার সাথে মিলে এমন পোস্ট নেই।</p>
-<h2>অপেক্ষায় ({{ upcoming|length|bn }}টি)</h2>
-{% if not upcoming %}<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div><p>এখনো কোনো শিডিউল করা পোস্ট নেই।</p><a class="btn primary" href="/admin/social/post">পোস্ট শিডিউল করুন</a></div>{% endif %}
-{% for g in grouped_upcoming %}
-<h3>{{ g.day_label }}</h3>
-{% for p in g.posts %}
-<div class="sched-row" data-search="{{ (p.title or p.video)|lower }} {{ (p.caption or "")|lower }}" data-status="{{ p.status }}">
-<div class="sched-thumb-wrap"><img class="sched-thumb" src="/admin/social/frame/{{ p.video }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="thumb-placeholder" style="display:none" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg></span></div>
-<div class="sched-main">
-<p class="sched-title">{{ p.title or p.video }} <span class="sp-badge scheduled">অপেক্ষায়</span>{% if p.late %} <span class="sp-badge late">দেরিতে পাঠানো হবে</span>{% endif %} <span class="muted">{{ p.relative_text }}</span></p>
-{% if p.title %}<p class="sched-file">{{ p.video }}</p>{% endif %}
-<p class="muted">সময়: <b class="nowrap">{{ p.scheduled_display }}</b> (ঢাকা সময়)</p>
-<p>{% for a in p.account_chips %}{{ account_chip(a) }}{% endfor %}</p>
-{% if p.caption %}<p class="muted" style="white-space:pre-wrap">{{ p.caption }}</p>{% endif %}
-{% if p.note %}<p class="muted">{{ p.note }}</p>{% endif %}
-<div class="sp-sched-actions">
-<form method="post" action="/admin/social/scheduled" onsubmit="return confirm('শিডিউল করা সময়ের আগেই এখনই পাঠাবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="send_now"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="quiet">এখনই পাঠান</button></form>
-<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="edit_time"><input type="hidden" name="post_id" value="{{ p.id }}"><input type="datetime-local" name="schedule_at" value="{{ p.scheduled_at_text[:10] }}T{{ p.scheduled_at_text[11:] }}" min="{{ schedule_min_text }}" required aria-label="নতুন সময় (ঢাকা সময়)"><button type="submit" class="secondary">সময় বদলান</button></form>
-<form method="post" action="/admin/social/scheduled" onsubmit="return confirm('এই পোস্টের সময়সূচি বাতিল করবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="danger">বাতিল করুন</button></form>
-</div>
-<details class="section"><summary>{{ help_icon() }} ক্যাপশন বদলান</summary><div class="content">
-<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="edit_caption"><input type="hidden" name="post_id" value="{{ p.id }}">
-<textarea name="caption" rows="4" maxlength="5000" data-caption-counter aria-label="ক্যাপশন" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit">{{ p.caption }}</textarea>
-<p class="actions"><button type="submit" class="secondary">ক্যাপশন সংরক্ষণ করুন</button></p></form>
-</div></details>
-</div>
-</div>
-{% endfor %}
-{% endfor %}
-</div>
-
-<div class="card sp-sched">
-<h2>আগের পোস্টগুলো ({{ done|length|bn }}টি)</h2>
-{% if not done %}<p class="muted">এখনো কিছু পাঠানো হয়নি।</p>{% endif %}
-{% for p in done %}
-<div class="sched-row" data-search="{{ (p.title or p.video)|lower }} {{ (p.caption or "")|lower }}" data-status="{{ p.status }}">
-<div class="sched-thumb-wrap"><img class="sched-thumb" src="/admin/social/frame/{{ p.video }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="thumb-placeholder" style="display:none" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg></span></div>
-<div class="sched-main">
-<p class="sched-title">{{ p.title or p.video }} —
-{% if p.status == "sent" %}<span class="sp-badge sent">পাঠানো হয়েছে</span>
-{% elif p.status == "partial" %}<span class="sp-badge partial">আংশিক পাঠানো হয়েছে</span>
-{% elif p.status == "failed" %}<span class="sp-badge failed">ব্যর্থ হয়েছে</span>
-{% elif p.status == "sending" %}<span class="sp-badge scheduled">পাঠানো হচ্ছে…</span>
-{% elif p.status == "processing" %}<span class="sp-badge processing">প্রসেস হচ্ছে — নিশ্চিত নয়</span>
-{% elif p.status == "skipped" %}<span class="sp-badge skipped">পাঠানো হয়নি — আগেই পোস্ট করা</span>
-{% elif p.status == "cancelled" %}<span class="sp-badge cancelled">বাতিল করা হয়েছে</span>
-{% else %}<span class="sp-badge">{{ p.status }}</span>{% endif %}
-{% if p.late %} <span class="sp-badge late">দেরিতে পাঠানো</span>{% endif %}</p>
-{% if p.title %}<p class="sched-file">{{ p.video }}</p>{% endif %}
-<p class="muted">সময় ছিল: <span class="nowrap">{{ p.scheduled_display }}</span> (ঢাকা সময়)</p>
-<p>{% for a in p.account_chips %}{{ account_chip(a) }}{% endfor %}</p>
-{% if p.error %}<p><span class="badge bad">✕ হয়নি</span> <span class="result-error">{{ p.error_bn }}</span></p>
-<details class="raw-error"><summary>আসল error দেখুন</summary><code>{{ p.error }}</code></details>{% endif %}
-{% if p.note %}<p class="muted">{{ p.note }}</p>{% endif %}
-{% if p.results_display %}{{ result_rows(p.results_display) }}{% endif %}
-{% if p.status in ("sent", "partial", "failed", "cancelled", "skipped") %}
-<div class="sp-sched-actions">
-<form method="post" action="/admin/social/scheduled" onsubmit="return confirm('এই পোস্টটি তালিকা থেকে মুছে ফেলবেন? প্ল্যাটফর্মে পোস্ট হয়ে থাকলে সেটা মুছবে না।');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="delete_done"><input type="hidden" name="post_id" value="{{ p.id }}"><button type="submit" class="danger">তালিকা থেকে মুছুন</button></form>
-</div>
-{% endif %}
-{% if p.status in ("failed", "partial", "processing") %}
-{% if p.retry_count %}
-<p class="muted">আবার পাঠালে <b>শুধু ব্যর্থ {{ p.retry_count|bn }}টি অ্যাকাউন্টে</b> যাবে: {{ p.retry_labels|join(", ") }}।{% if p.succeeded_labels %} যেগুলো আগেই পোস্ট হয়েছে ({{ p.succeeded_labels|join(", ") }}) সেগুলোতে আবার যাবে না।{% endif %}</p>
-{% endif %}
-{% if p.processing_labels %}<p class="muted">⚠️ প্রসেস হচ্ছে কিনা নিশ্চিত নয়: {{ p.processing_labels|join(", ") }} — আগে প্ল্যাটফর্মে গিয়ে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার পাঠালে দুইবার পোস্ট হয়ে যেতে পারে।</p>{% endif %}
-{% if p.uncertain %}<p class="muted">⚠️ পাঠানোর সময় অ্যাপ বন্ধ হয়ে গিয়েছিল — পোস্টটি প্ল্যাটফর্মে গেছে কিনা নিশ্চিত নয়। আগে প্ল্যাটফর্মে দেখে নিন।</p>{% endif %}
-{% if p.retry_count or p.processing_labels or p.uncertain %}
-<div class="sp-sched-actions">
-<form method="post" action="/admin/social/scheduled"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="send_now"><input type="hidden" name="post_id" value="{{ p.id }}">
-{% if p.processing_labels or p.uncertain %}<label class="switch-row"><input type="checkbox" name="confirm_processing" value="1"> প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি — তবুও আবার পাঠান</label>{% endif %}
-<button type="submit">{% if p.retry_count %}আবার পাঠান (শুধু ব্যর্থ {{ p.retry_count|bn }}টি: {{ p.retry_labels|join(", ") }}){% else %}আবার পাঠান{% endif %}</button></form>
-</div>
-{% endif %}
-{% endif %}
-</div>
-</div>
-{% endfor %}
-</div>
 <script>
 (function(){
   var BN = function(n){ return String(n).replace(/[0-9]/g, function(d){ return '০১২৩৪৫৬৭৮৯'[+d]; }); };
@@ -213,21 +248,67 @@ fc.addEventListener('input',function(){try{if(fc.value.trim())localStorage.setIt
   var fcText = document.getElementById('bulkFirstCommentText');
   function syncFc(){ if(fcTick && fcText) fcText.disabled = !fcTick.checked; }
   if(fcTick){ fcTick.addEventListener('change', syncFc); syncFc(); }
-  // Search filter across upcoming + done rows.
+  // DEMO1_UI_V1: status tabs + search filter combined.
+  // Partial posts sit in both "পাঠানো হয়েছে" and "ব্যর্থ" (part sent,
+  // part failed); cancelled/skipped show under "সব" only.
   var search = document.getElementById('schedSearch');
   var none = document.getElementById('schedSearchNone');
-  if(search){
-    search.addEventListener('input', function(){
-      var q = search.value.trim().toLowerCase();
-      var visible = 0;
-      document.querySelectorAll('.sched-row').forEach(function(row){
-        var show = !q || (row.dataset.search || '').indexOf(q) >= 0;
-        row.style.display = show ? '' : 'none';
-        if(show) visible++;
+  var activeTab = 'waiting';
+  function applyFilter(){
+    var q = search ? search.value.trim().toLowerCase() : '';
+    var visible = 0;
+    document.querySelectorAll('.sched-row').forEach(function(row){
+      var tabs = (row.dataset.demo1Tabs || '').split(/\s+/);
+      var tabOk = activeTab === 'all' || tabs.indexOf(activeTab) >= 0;
+      var show = tabOk && (!q || (row.dataset.search || '').indexOf(q) >= 0);
+      row.style.display = show ? '' : 'none';
+      if(show) visible++;
+    });
+    // Hide group/section headings with no visible rows under them.
+    document.querySelectorAll('[data-demo1-group]').forEach(function(h){
+      var el = h.nextElementSibling, any = false;
+      while(el && !el.hasAttribute('data-demo1-group')){
+        if(el.classList && el.classList.contains('sched-row') &&
+           el.style.display !== 'none') any = true;
+        el = el.nextElementSibling;
+      }
+      h.style.display = any ? '' : 'none';
+    });
+    document.querySelectorAll('[data-demo1-section]').forEach(function(sec){
+      var any = false;
+      sec.querySelectorAll('.sched-row').forEach(function(row){
+        if(row.style.display !== 'none') any = true;
       });
-      if(none) none.hidden = visible !== 0;
+      var heading = sec.querySelector('[data-demo1-heading]');
+      if(heading) heading.style.display = any ? '' : 'none';
+      var empty = sec.querySelector('.empty-state');
+      if(empty) empty.style.display =
+        (activeTab === 'waiting' || activeTab === 'all') && !q ? '' : 'none';
+    });
+    if(none) none.hidden = visible !== 0;
+  }
+  window.demo1SchedFilter = applyFilter;
+  document.querySelectorAll('[data-demo1-tab]').forEach(function(tab){
+    tab.addEventListener('click', function(){
+      activeTab = tab.dataset.demo1Tab;
+      document.querySelectorAll('[data-demo1-tab]').forEach(function(t){
+        var on = t === tab;
+        t.classList.toggle('on', on);
+        t.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      applyFilter();
+    });
+  });
+  if(search) search.addEventListener('input', applyFilter);
+  var bulkToggle = document.getElementById('demo1-bulk-toggle');
+  var bulkBox = document.getElementById('demo1-bulk');
+  if(bulkToggle && bulkBox){
+    bulkToggle.addEventListener('click', function(){
+      bulkBox.open = !bulkBox.open;
+      if(bulkBox.open) bulkBox.scrollIntoView({behavior:'smooth', block:'start'});
     });
   }
+  applyFilter();
   // While a post is sending/processing, refresh so the state updates
   // without donal reloading — never while he is editing a field.
   if(document.querySelector('.sp-badge.processing') ||

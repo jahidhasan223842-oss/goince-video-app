@@ -6696,6 +6696,12 @@ def _admin_login_required():
     if path == "/admin/login" or path == "/health" or path.startswith("/static/"):
         return None
     if not _admin_logged_in():
+        # DEMO1_UI_V1: the generate page's AJAX helpers need honest JSON,
+        # not a login HTML page they cannot parse. Still admin-only.
+        if path in ("/api/product-preview", "/admin/voice-preview") and (
+                request.headers.get("X-Requested-With") == "XMLHttpRequest"
+                or "application/json" in (request.headers.get("Accept") or "")):
+            return jsonify({"ok": False, "error": "আগে লগইন করুন।"}), 401
         return redirect(url_for("_admin_login"))
     return None
 
@@ -13219,8 +13225,60 @@ def _admin_social_scheduled_page():
                          int(str(p.get("scheduled_at_text") or "00:00")[14:16] or 0))
                          for p in day_posts
                          if len(str(p.get("scheduled_at_text") or "")) >= 16]})
+    # DEMO1_UI_V1: honest stat cards from the same posts data.
+    # "এই সপ্তাহে পাঠানো" counts sent/partial posts whose sent_at falls
+    # in the current Dhaka calendar week (Mon-Sun); posts without a
+    # recorded sent_at are never invented into the count.
+    _today_dt = _sched_dt.datetime.fromtimestamp(now, tz=_SCHEDULED_TZ)
+    _week_start = (_today_dt - _sched_dt.timedelta(
+        days=_today_dt.weekday())).replace(hour=0, minute=0, second=0,
+                                           microsecond=0)
+    _week_end = _week_start + _sched_dt.timedelta(days=7)
+    _sent_this_week = 0
+    for _p in posts:
+        if _p.get("status") not in ("sent", "partial"):
+            continue
+        try:
+            _sent_at = float(_p.get("sent_at") or 0)
+        except (TypeError, ValueError):
+            _sent_at = 0
+        if _sent_at and _week_start.timestamp() <= _sent_at < _week_end.timestamp():
+            _sent_this_week += 1
+    _failed_posts = [p for p in posts if p.get("status") in
+                     ("failed", "partial", "processing")]
+    _sent_posts = [p for p in posts if p.get("status") in ("sent", "partial")]
+    if upcoming:
+        _next = upcoming[0]
+        _next_text = str(_next.get("scheduled_at_text") or "")
+        _next_time = ""
+        if len(_next_text) >= 16:
+            try:
+                _next_time = _bn_time_text(int(_next_text[11:13]),
+                                           int(_next_text[14:16]))
+            except ValueError:
+                _next_time = ""
+            if _next_time.endswith(":০০"):
+                _next_time = _next_time[:-3] + "টা"
+        _next_label = (_next.get("day_label") or "") + (
+            " " + _next_time if _next_time else "")
+    else:
+        _next_label = "কিছু নেই"
+    scheduled_stats = {
+        "waiting": len(upcoming),
+        "waiting_bn": _bn_digits(len(upcoming)),
+        "next_label": _next_label.strip(),
+        "sent_week": _sent_this_week,
+        "sent_week_bn": _bn_digits(_sent_this_week),
+        "failed": len(_failed_posts),
+        "failed_bn": _bn_digits(len(_failed_posts)),
+        "sent": len(_sent_posts),
+        "sent_bn": _bn_digits(len(_sent_posts)),
+        "all": len(posts),
+        "all_bn": _bn_digits(len(posts)),
+    }
     return render_template(
         "admin_social_scheduled.html", csrf=_admin_csrf(), message=message,
+        scheduled_stats=scheduled_stats,
         upcoming=upcoming, grouped_upcoming=grouped, week=week,
         done=done, accounts=account_labels,
         videos=_social_finished_videos(),
@@ -13444,19 +13502,54 @@ _ADMIN_PREVIEW_DIR = _ADMIN_ROOT / ".admin_voice_previews"
 _ADMIN_PREVIEW_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 os.chmod(_ADMIN_PREVIEW_DIR, 0o700)
 
+# DEMO1_UI_V1: generate-page voice choices -> preview providers.
+# auto / Edge gender choices preview with Edge; Gemini slots preview
+# with that same slot. The voice-settings page keeps sending
+# edge / gemini..gemini8 exactly as before.
+_DEMO1_VOICE_PREVIEW_MAP = {
+    "auto": "edge", "auto_male": "edge",
+    "edge_female": "edge", "edge_male": "edge", "edge": "edge",
+}
+_DEMO1_VOICE_PREVIEW_MAP.update({p: p for p in GEMINI_VOICE_PROVIDERS})
+
+
+def _demo1_wants_json():
+    return (request.form.get("ajax") == "1"
+            or request.form.get("format") == "json"
+            or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or "application/json" in (request.headers.get("Accept") or ""))
+
+
 @app.route("/admin/voice-preview", methods=["POST"])
 def _admin_voice_preview():
+    wants_json = _demo1_wants_json()
     if not _admin_logged_in():
+        if wants_json:
+            return jsonify({"ok": False, "error": "আগে লগইন করুন।"}), 401
         return redirect(url_for("_admin_login"))
     if not _admin_csrf_ok():
+        if wants_json:
+            return jsonify({"ok": False,
+                            "error": "নিরাপত্তা যাচাই ব্যর্থ — পেজ রিফ্রেশ করে আবার চেষ্টা করুন।"}), 400
         abort(400)
-    provider = request.form.get("preview_provider", "").strip().lower()
-    text = request.form.get("preview_text", "").strip()
+    raw_provider = (request.form.get("preview_provider", "")
+                    or request.form.get("voice_provider", "")).strip().lower()
+    provider = _DEMO1_VOICE_PREVIEW_MAP.get(raw_provider, "")
+    text = (request.form.get("preview_text", "")
+            or request.form.get("text", "")).strip()
+    if wants_json and not text:
+        text = "আসসালামু আলাইকুম, Goince-এ স্বাগতম।"
     allowed = ("edge",) + GEMINI_VOICE_PROVIDERS
     if provider not in allowed:
+        if wants_json:
+            return jsonify({"ok": False,
+                            "error": "Voice provider সঠিকভাবে নির্বাচন করুন।"}), 400
         session["_admin_flash_message"] = "Voice provider সঠিকভাবে নির্বাচন করুন।"
         return redirect(url_for("_admin_voice_settings"))
     if not text or len(text) > 700:
+        if wants_json:
+            return jsonify({"ok": False,
+                            "error": "Voice preview-এর text ১–৭০০ অক্ষরের মধ্যে দিন।"}), 400
         session["_admin_flash_message"] = "Voice preview-এর text ১–৭০০ অক্ষরের মধ্যে দিন।"
         return redirect(url_for("_admin_voice_settings"))
     filename = _admin_secrets.token_hex(16) + ".mp3"
@@ -13472,9 +13565,20 @@ def _admin_voice_preview():
             old.unlink(missing_ok=True)
         session["_admin_voice_preview"] = filename
         session["_admin_flash_message"] = f"{provider.upper()} voice preview তৈরি হয়েছে।"
+        if wants_json:
+            return jsonify({
+                "ok": True, "provider": provider,
+                "requested_provider": raw_provider,
+                "audio_url": url_for("_admin_voice_preview_file",
+                                     filename=filename),
+            })
     except Exception as exc:
         out.unlink(missing_ok=True)
-        session["_admin_flash_message"] = "Voice preview failed: " + _admin_clean_log(f"{type(exc).__name__}: {exc}")[:300]
+        _err = "Voice preview failed: " + _admin_clean_log(f"{type(exc).__name__}: {exc}")[:300]
+        if wants_json:
+            return jsonify({"ok": False, "provider": provider,
+                            "error": _err}), 502
+        session["_admin_flash_message"] = _err
     return redirect(url_for("_admin_voice_settings"))
 
 @app.route("/admin/voice-preview/<filename>", methods=["GET"])
@@ -13883,6 +13987,51 @@ def _admin_library_rows():
     rows.sort(key=lambda x: x["updated"], reverse=True)
     totals["size_mb"] = round(totals["bytes"] / 1048576, 2)
     return rows, totals
+
+
+@app.route("/api/product-preview", methods=["GET"])
+def _api_product_preview():
+    """DEMO1_UI_V1: title/image/price for the generate-page live
+    preview. Admin-only (global login guard + explicit check),
+    http/https public URLs only, honest JSON errors, no secrets."""
+    if not _admin_logged_in():
+        return jsonify({"ok": False, "error": "আগে লগইন করুন।"}), 401
+    url = clean(request.args.get("url") or "")
+    if not url:
+        return jsonify({"ok": False,
+                        "error": "আগে প্রোডাক্ট লিংক দিন।"}), 400
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return jsonify({"ok": False,
+                        "error": "সঠিক http:// বা https:// প্রোডাক্ট URL দিন।"}), 400
+    try:
+        _check_public_url(url)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)[:300]}), 400
+    try:
+        product = fetch_product(url)
+    except Exception as exc:
+        return jsonify({"ok": False,
+                        "error": "প্রোডাক্টের তথ্য আনা যায়নি: "
+                                 + str(exc)[:200]}), 502
+    if not isinstance(product, dict):
+        return jsonify({"ok": False,
+                        "error": "প্রোডাক্টের তথ্য আনা যায়নি।"}), 502
+    images = [str(u) for u in (product.get("images") or [])
+              if isinstance(u, str) and u.strip()][:8]
+    image = str(product.get("image") or "").strip()
+    if image and image not in images:
+        images.insert(0, image)
+    if not image and images:
+        image = images[0]
+    title = clean(str(product.get("title") or ""))[:300]
+    price = clean(str(product.get("price") or ""))[:120]
+    if not title and not image:
+        return jsonify({"ok": False, "url": url, "title": "",
+                        "image": "", "images": [], "price": price,
+                        "error": "এই লিংক থেকে প্রোডাক্টের নাম বা ছবি পাওয়া যায়নি।"}), 404
+    return jsonify({"ok": True, "url": url, "title": title,
+                    "image": image, "images": images, "price": price})
 
 
 @app.route("/api/product-video-count", methods=["GET"])

@@ -53,25 +53,31 @@
 @keyframes mp-drift{from{transform:scale(1) translateY(0)}to{transform:scale(1.12) translateY(3%)}}
 </style>
 
+{% include "_demo1_style.html" %}
+<div class="demo1-steps" aria-label="ধাপ">
+<span class="demo1-step on"><b>১</b>প্রোডাক্ট</span><span class="demo1-step"><b>২</b>স্ক্রিপ্ট</span><span class="demo1-step"><b>৩</b>মোশন ও ভিন্নতা</span><span class="demo1-step"><b>৪</b>তৈরি করুন</span>
+</div>
 <p class="muted" style="margin:0 0 14px">প্রতিটি ভিডিও “ভিডিও বানান” পেজের মতোই তৈরি হবে — নিজের লেখা স্ক্রিপ্ট, ভিডিও সাইজ, বাংলা ভয়েস আর মোশনসহ। সবগুলোতে একই সেটিংস ব্যবহার হবে।</p>
 
-<div class="card">
 <form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}">
-
+<div class="demo1-grid"><div class="demo1-composer">
 <div class="gen-box">
-  <h3>প্রোডাক্ট লিংক</h3>
+  <h3>১ · প্রোডাক্ট লিংক</h3>
   <p class="gen-note">প্রতি লাইনে একটি লিংক দিন — একবারে ১–১০টি।</p>
   <label for="urls">প্রোডাক্ট লিংক (প্রতি লাইনে একটি; ১–১০টি)</label>
   <textarea id="urls" name="urls" rows="8" maxlength="12000" required placeholder="https://example.com/product-1&#10;https://example.com/product-2">{{ (form_state or {}).urls or "" }}</textarea>
   <div class="gen-count" id="urls-count">০টি লিংক</div>
   <div class="gen-note" id="urls-video-counts"></div>
+<!-- VIDEO_SIZE_PRESETS_V1 (batch): same size + voice box as /admin/generate -->
+  <p class="gen-note">কোথায় পোস্ট করবেন, সেটা বেছে নিন — ভিডিওর সাইজ নিজে থেকে ঠিক হয়ে যাবে। এই ব্যাচের সব ভিডিওতে একই সাইজ ও ভয়েস ব্যবহার হবে।</p>
+  <label for="video-size">কোথায় পোস্ট করবেন?</label>
+<div class="demo1-chips" role="group" aria-label="ভিডিও সাইজ বাছুন">
+<button type="button" class="demo1-chip" data-chip-target="video-size" data-chip-value="reels">Reels 9:16</button>
+<button type="button" class="demo1-chip" data-chip-target="video-size" data-chip-value="feed_square">Facebook 1:1</button>
+<button type="button" class="demo1-chip" data-chip-target="video-size" data-chip-value="feed_vertical">Facebook 4:5</button>
+<button type="button" class="demo1-chip" data-chip-target="video-size" data-chip-value="website">ওয়েবসাইট 16:9</button>
 </div>
 
-<!-- VIDEO_SIZE_PRESETS_V1 (batch): same size + voice box as /admin/generate -->
-<div class="gen-box">
-  <h3>ভিডিও সাইজ ও ভয়েস</h3>
-  <p class="gen-note">কোথায় পোস্ট করবেন, সেটা বেছে নিন — ভিডিওর সাইজ নিজে থেকে ঠিক হয়ে যাবে। এই ব্যাচের সব ভিডিওতে একই সাইজ ও ভয়েস ব্যবহার হবে।</p>
-  <label for="video-size">ভিডিও সাইজ — কোথায় পোস্ট করবেন?</label>
   <select id="video-size" name="video_size">
     <option value="reels"{% if (form_state or {}).video_size == "reels" or (not (form_state or {}).video_size and "reels" == "reels") %} selected{% endif %}>Reels — 9:16 খাড়া</option>
     <option value="feed_square"{% if (form_state or {}).video_size == "feed_square" or (not (form_state or {}).video_size and "feed_square" == "reels") %} selected{% endif %}>Facebook — 1:1 বর্গ</option>
@@ -80,7 +86,18 @@
   </select>
   <!-- SINGLE_VOICE_SELECTOR_V1: one voice selector — provider + Edge
        gender together. No separate Edge-voice dropdown anymore. -->
-  <label for="tts-provider" style="margin-top:14px">ভয়েস — কেমন শোনাবে?</label>
+  <label for="tts-provider" style="margin-top:14px">ভয়েস</label>
+<div class="demo1-chips" role="group" aria-label="ভয়েস বাছুন">
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="auto">স্বয়ংক্রিয় (মেয়ে)</button>
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="auto_male">স্বয়ংক্রিয় (ছেলে)</button>
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="edge_female">মেয়ে — নবনীতা</button>
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="edge_male">ছেলে — প্রদীপ</button>
+<button type="button" class="demo1-chip" data-chip-target="tts-provider" data-chip-value="gemini">Gemini ১</button>
+<button type="button" class="demo1-chip listen" id="demo1-voice-listen">▶ শুনুন</button>
+</div>
+<p class="demo1-voice-status" id="demo1-voice-status" aria-live="polite"></p>
+<audio id="demo1-voice-audio" controls hidden style="width:100%;margin-top:8px"></audio>
+<label for="tts-provider" style="margin-top:10px">সব ভয়েস (Gemini ১–৮সহ)</label>
   <select id="tts-provider" name="voice_provider">
     <optgroup label="স্বয়ংক্রিয় (Auto)">
       <option value="auto"{% if (form_state or {}).voice_provider == "auto" or (not (form_state or {}).voice_provider and "auto" == "auto") %} selected{% endif %}>স্বয়ংক্রিয় (মেয়ে ভয়েস)</option>
@@ -105,25 +122,35 @@
 </div>
 
 <div class="gen-box" id="manual-script-fields">
-  <h3>নিজের বিজ্ঞাপনের স্ক্রিপ্ট লিখুন</h3>
+  <h3>২ · নিজের স্ক্রিপ্ট</h3>
   <p class="gen-note">৫টি ঘরেই নিজের লেখা দিন — ভিডিও বানান পেজের মতোই সবগুলো লাগবে। একই স্ক্রিপ্ট এই ব্যাচের সব প্রোডাক্টে ব্যবহার হবে। প্রতিটি অংশ সর্বোচ্চ ৯০০ অক্ষর। ভিডিও তৈরির সময় AI স্বয়ংক্রিয়ভাবে স্ক্রিপ্ট তৈরি করবে না।</p>
-  <label for="scene_HOOK">HOOK — শুরুতে আকর্ষণীয় কথা</label>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="scene_HOOK">HOOK — শুরুতে আকর্ষণীয় কথা</label><span class="demo1-scene-dur" data-demo1-scene-dur="HOOK">খালি</span></div>
   <textarea id="scene_HOOK" name="scene_HOOK" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_HOOK or "" }}</textarea>
-  <label for="scene_PRODUCT">PRODUCT — পণ্যের পরিচয়</label>
+  </div>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="scene_PRODUCT">PRODUCT — পণ্যের পরিচয়</label><span class="demo1-scene-dur" data-demo1-scene-dur="PRODUCT">খালি</span></div>
   <textarea id="scene_PRODUCT" name="scene_PRODUCT" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_PRODUCT or "" }}</textarea>
-  <label for="scene_DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label>
+  </div>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="scene_DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label><span class="demo1-scene-dur" data-demo1-scene-dur="DETAILS">খালি</span></div>
   <textarea id="scene_DETAILS" name="scene_DETAILS" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_DETAILS or "" }}</textarea>
-  <label for="scene_PRICE">PRICE — দাম</label>
+  </div>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="scene_PRICE">PRICE — দাম</label><span class="demo1-scene-dur" data-demo1-scene-dur="PRICE">খালি</span></div>
   <textarea id="scene_PRICE" name="scene_PRICE" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_PRICE or "" }}</textarea>
-  <label for="scene_CTA">CTA — অর্ডারের আহ্বান</label>
+  </div>
+  <div class="demo1-scene">
+  <div class="demo1-scene-head"><label for="scene_CTA">CTA — অর্ডারের আহ্বান</label><span class="demo1-scene-dur" data-demo1-scene-dur="CTA">খালি</span></div>
   <textarea id="scene_CTA" name="scene_CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_CTA or "" }}</textarea>
+  </div>
   {% set duration_prefix = "scene_" %}{% include "_script_duration.html" %}
   <div id="gen-draft-row"><span id="gen-draft-status"></span><button type="button" id="gen-draft-clear" class="gen-btn gen-btn-secondary">খসড়া মুছুন</button></div>
 </div>
 
 <!-- ADMIN_BATCH_SCENE_MOTION_UI_V1: same flex-card layout as /admin/generate --><!-- MOTION_LABELS_HONEST_V1 -->
 <div class="gen-box" id="batch-scene-motion">
-  <h3>দৃশ্যের মোশন (১–৪)</h3>
+  <h3>৩ · মোশন ও ভিন্নতা</h3>
   <p class="gen-note">প্রতিটি দৃশ্যের জন্য আলাদা মোশন বাছুন — ছবির জুম / প্যান বদলাবে (ছবি নিজে নড়ে না)। একই সেটিংস এই ব্যাচের সব ভিডিওতে ব্যবহার হবে।</p>
   <!-- MOTION_TOGGLE_V1: donal's tick mark — ON = motion in the video,
        OFF = photos stay still (photo-change transitions still happen).
@@ -195,6 +222,13 @@
   {% if bgm_track_count %}<p class="gen-note">{{ bgm_track_count }}টি গান যোগ করা আছে — ভিডিওতে বাজবে।</p>{% else %}<p class="gen-note" style="color:#fbbf24">এখনো কোনো গান যোগ করা হয়নি — এই অবস্থায় ভিডিওতে মিউজিক বাজবে না। <a href="/admin/bgm">BGM পেজে গান যোগ করুন</a>।</p>{% endif %}
   <label for="photo-interval">প্রতি ছবি কত সেকেন্ড (ছবি বদলানোর সময়)</label>
   <input id="photo-interval" name="photo_interval" type="number" min="1" max="10" step="0.5" value="{{ (form_state or {}).photo_interval or 3 }}">
+<div class="demo1-chips" role="group" aria-label="প্রতি ছবি কত সেকেন্ড বাছুন">
+<button type="button" class="demo1-chip" data-chip-target="photo-interval" data-chip-value="2">২</button>
+<button type="button" class="demo1-chip" data-chip-target="photo-interval" data-chip-value="3">৩</button>
+<button type="button" class="demo1-chip" data-chip-target="photo-interval" data-chip-value="4">৪</button>
+<button type="button" class="demo1-chip" data-chip-target="photo-interval" data-chip-value="5">৫</button>
+</div>
+
   <p class="gen-note">ডিফল্ট ৩ সেকেন্ড। কমালে বেশি ছবি দেখাবে, বাড়ালে কম ছবি বেশিক্ষণ থাকবে। শেষের (CTA) ছবিটা পুরো শেষ দৃশ্য ধরে থাকবে।</p>
   <script>
   (function(){
@@ -328,11 +362,14 @@
     });
   })();
   </script>
-<div class="gen-row"><button type="submit" class="gen-btn primary">সব ভিডিও বানানো শুরু করুন</button><a class="gen-btn gen-btn-secondary" href="/admin/jobs">কাজ ও লগ দেখুন</a></div>
+</div>
+{% set demo1_mode = "batch" %}{% set demo1_hook_id = "scene_HOOK" %}{% set demo1_scene_prefix = "scene_" %}{% set demo1_url_id = "urls" %}{% include "_demo1_preview.html" %}
+</div>
+<div class="gen-row" style="position:sticky;bottom:14px;z-index:40;background:rgba(10,14,36,.92);border:1px solid var(--line);border-radius:16px;padding:13px 16px;box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18px"><span class="muted" id="demo1-ready">আগে প্রোডাক্ট লিংক দিন</span><button type="submit" class="gen-btn primary" style="margin-top:0">সব ভিডিও বানানো শুরু করুন</button><a class="gen-btn gen-btn-secondary" href="/admin/jobs">কাজ ও লগ দেখুন</a></div>
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p>
-</form></div>
+</form>
 
-<div class="card"><h2>সাম্প্রতিক কাজ</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">কাজ ও লগ দেখুন</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>অবস্থা</th><th>অগ্রগতি</th><th>লিংক</th><th>ভয়েস</th><th>সমস্যা</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span><br><small class="j-step" style="color:#67e8f9">{{ j.current_step or '' }}</small>{% if j.video %}<br><a class="j-post" href="/admin/social/post?video={{ j.video }}&job_id={{ j.job_id }}">পোস্ট করুন</a>{% endif %}</td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.voice_provider }}{% if j.variation and j.variation.seed %}<br><small>ভিন্নতা:{% if j.variation.variation_number %} নম্বর {{ j.variation.variation_number }} •{% endif %} seed {{ j.variation.seed }}{% if j.variation.bgm_name %} • BGM: {{ j.variation.bgm_name }}{% elif j.variation.bgm_enabled is defined and not j.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">এখনো কোনো কাজ নেই।</p>{% endif %}</div>
+<div class="card"><h2>সাম্প্রতিক কাজ</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">কাজ ও লগ দেখুন</a></div>{% if jobs %}<div style="overflow-x:auto"><table style="min-width:640px"><thead><tr><th>অবস্থা</th><th>অগ্রগতি</th><th>লিংক</th><th>ভয়েস</th><th>সমস্যা</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span><br><small class="j-step" style="color:#67e8f9">{{ j.current_step or '' }}</small>{% if j.video %}<br><a class="j-post" href="/admin/social/post?video={{ j.video }}&job_id={{ j.job_id }}">পোস্ট করুন</a>{% endif %}</td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.voice_provider }}{% if j.variation and j.variation.seed %}<br><small>ভিন্নতা:{% if j.variation.variation_number %} নম্বর {{ j.variation.variation_number }} •{% endif %} seed {{ j.variation.seed }}{% if j.variation.bgm_name %} • BGM: {{ j.variation.bgm_name }}{% elif j.variation.bgm_enabled is defined and not j.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">এখনো কোনো কাজ নেই।</p>{% endif %}</div>
 
 <script>
 document.addEventListener("DOMContentLoaded", function(){
@@ -495,4 +532,5 @@ document.addEventListener("DOMContentLoaded", function(){
 
 <script>window.GEN_DRAFT = {key: 'goince_batch_draft', fields: ['urls','scene_HOOK','scene_PRODUCT','scene_DETAILS','scene_PRICE','scene_CTA']};</script>
 {% include "_gen_controls.html" %}
+{% include "_demo1_script.html" %}
 {% endblock %}

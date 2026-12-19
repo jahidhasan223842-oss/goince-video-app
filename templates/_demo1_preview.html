@@ -1,0 +1,39 @@
+{# DEMO1_UI_V1: sticky Reel live preview + settings summary.
+   Set before including: demo1_mode ("generate"|"batch"),
+   demo1_hook_id, demo1_scene_prefix, demo1_url_id.
+   Pure preview: no form fields, never blocks submit. #}
+<aside class="demo1-preview" id="demo1-preview" aria-label="লাইভ প্রিভিউ"
+  data-mode="{{ demo1_mode or 'generate' }}"
+  data-hook-id="{{ demo1_hook_id or 'manual-scene-HOOK' }}"
+  data-scene-prefix="{{ demo1_scene_prefix or 'manual-scene-' }}"
+  data-url-id="{{ demo1_url_id or 'url' }}"
+  data-bgm-count="{{ bgm_track_count or 0 }}">
+<h2>লাইভ প্রিভিউ</h2>
+<div class="demo1-reel" id="demo1-reel" data-size="reels">
+<span class="demo1-logo" aria-hidden="true">G</span>
+<div class="demo1-prod" id="demo1-prod"><img id="demo1-prod-img" alt="" hidden><span id="demo1-prod-placeholder">প্রোডাক্টের ছবি</span></div>
+<div class="demo1-prod-name" id="demo1-prod-name"></div>
+<div class="demo1-subs" id="demo1-subs">HOOK লিখলেই সাবটাইটেল এখানে দেখাবে</div>
+<div class="demo1-acts" aria-hidden="true">
+<span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>লাইক</span>
+<span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>কমেন্ট</span>
+<span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>শেয়ার</span>
+</div>
+</div>
+<p class="demo1-note" id="demo1-preview-note"></p>
+<div class="demo1-summary" aria-label="সেটিংসের সারাংশ">
+<div><span>সাইজ</span><b id="demo1-sum-size">Reels 9:16</b></div>
+<div><span>আনুমানিক সময়</span><b id="demo1-sum-duration">স্ক্রিপ্ট লিখুন</b></div>
+<div><span>ভয়েস</span><b id="demo1-sum-voice">স্বয়ংক্রিয় (মেয়ে)</b></div>
+{% if demo1_mode == "batch" %}
+<div><span>লিংক সংখ্যা</span><b id="demo1-sum-links">০টি</b></div>
+<div><span>ভিন্নতা</span><b id="demo1-sum-variation">স্বয়ংক্রিয়</b></div>
+{% else %}
+<div><span>ভিন্নতা নম্বর</span><b id="demo1-sum-variation">স্বয়ংক্রিয়</b></div>
+{% endif %}
+<div><span>মোশন</span><b id="demo1-sum-motion">চালু</b></div>
+<div><span>সাবটাইটেল</span><b id="demo1-sum-subtitles">চালু</b></div>
+<div><span>প্রতি ছবি</span><b id="demo1-sum-photo">৩ সেকেন্ড</b></div>
+<div><span>মিউজিক</span><b id="demo1-sum-music">—</b></div>
+</div>
+</aside>

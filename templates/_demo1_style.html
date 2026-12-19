@@ -1,0 +1,59 @@
+{# DEMO1_UI_V1: Demo 1 design language shared by generate + batch.
+   Composer cards left, sticky Reel live preview right (desktop);
+   composer first, preview after it (mobile). Midnight Neon. #}
+<style>
+.demo1-steps{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
+.demo1-step{display:inline-flex;align-items:center;gap:8px;padding:7px 14px 7px 8px;border:1px solid rgba(129,140,248,.35);border-radius:99px;color:#9aa7cf;font-size:14px;background:rgba(17,23,52,.55)}
+.demo1-step b{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:rgba(129,140,248,.25);color:#c7d2fe;font-size:13px;flex-shrink:0}
+.demo1-step.on{color:#fff;border-color:#22d3ee}
+.demo1-step.on b{background:linear-gradient(135deg,#06b6d4,#8b5cf6);color:#fff}
+.demo1-step.done{color:#a7f3d0}
+.demo1-step.done b{background:rgba(16,185,129,.3);color:#a7f3d0}
+.demo1-grid{display:grid;grid-template-columns:minmax(0,1fr) 318px;gap:18px;align-items:start}
+.demo1-composer{min-width:0}
+.demo1-composer .gen-box{margin:0 0 16px;border-radius:18px;padding:20px}
+.demo1-composer .gen-box>h3{font-size:18px}
+.demo1-composer .gen-motion-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.demo1-chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 4px}
+button.demo1-chip{padding:9px 15px;min-height:40px;border-radius:99px;border:1px solid rgba(129,140,248,.4);background:rgba(17,23,52,.6);color:#eef2ff;font-size:14px;font-weight:600;cursor:pointer;box-shadow:none}
+button.demo1-chip:hover{background:rgba(139,92,246,.22);color:#fff}
+button.demo1-chip.on{background:linear-gradient(90deg,#06b6d4,#8b5cf6);border-color:transparent;font-weight:800;color:#fff}
+button.demo1-chip.listen{border-color:rgba(240,195,92,.55);color:#f0c35c}
+.demo1-voice-status{font-size:13px;color:#9aa7cf;margin:6px 0 0}
+.demo1-voice-status.err{color:#fda4af}
+.demo1-scene{border:1px solid rgba(103,232,249,.18);border-radius:14px;padding:14px;margin:12px 0;background:rgba(9,13,34,.55)}
+.demo1-scene-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.demo1-scene-head label{margin:0;color:#67e8f9;font-size:13px;font-weight:800;letter-spacing:.04em}
+.demo1-scene-dur{color:#f0c35c;font-size:13px;font-weight:700;white-space:nowrap}
+.demo1-scene textarea{margin:8px 0 0}
+.demo1-preview{position:sticky;top:18px;background:rgba(13,18,44,.88);border:1px solid rgba(129,140,248,.35);border-radius:22px;padding:16px;min-width:0}
+.demo1-preview h2{margin:0 0 12px;font-size:16px}
+.demo1-reel{aspect-ratio:9/16;border-radius:16px;background:radial-gradient(200px 160px at 80% 0%,rgba(236,72,153,.45),transparent 60%),linear-gradient(160deg,#1e2a63,#0a0f2c);position:relative;overflow:hidden;display:grid;place-items:center;max-width:100%}
+.demo1-logo{position:absolute;top:12px;left:12px;width:38px;height:38px;border-radius:10px;background:#0a0e28;color:#d9a441;display:grid;place-items:center;font-weight:900;font-size:20px;border:1px solid rgba(217,164,65,.5);z-index:3}
+.demo1-prod{width:72%;aspect-ratio:1;border-radius:14px;background:linear-gradient(150deg,#334155,#1e293b);display:grid;place-items:center;color:#cbd5e1;font-size:14px;border:1px solid rgba(255,255,255,.15);overflow:hidden;text-align:center;padding:8px}
+.demo1-prod img{width:100%;height:100%;object-fit:cover;display:block}
+.demo1-prod img[hidden],audio[hidden]{display:none!important}
+.demo1-prod-name{position:absolute;left:12px;right:64px;top:58px;color:#fff;font-weight:700;font-size:13.5px;text-shadow:0 2px 8px #000;overflow-wrap:anywhere;z-index:2}
+.demo1-subs{position:absolute;left:10px;right:52px;bottom:56px;text-align:center;font-weight:800;font-size:16.5px;line-height:1.35;color:#fff;text-shadow:0 2px 8px #000;z-index:2;overflow-wrap:anywhere}
+.demo1-subs .gold{color:#fbbf24}
+.demo1-acts{position:absolute;right:10px;bottom:84px;display:grid;gap:13px;text-align:center;font-size:11px;color:#fff;z-index:2}
+.demo1-acts span{display:grid;justify-items:center;gap:2px;text-shadow:0 2px 6px #000}
+.demo1-acts svg{width:21px;height:21px}
+.demo1-note{font-size:12.5px;color:#9aa7cf;margin:10px 0 0;overflow-wrap:anywhere}
+.demo1-note.err{color:#fbbf24}
+.demo1-summary{margin-top:14px;font-size:14px;display:grid;gap:8px}
+.demo1-summary div{display:flex;justify-content:space-between;gap:12px;color:#c7d2fe}
+.demo1-summary b{color:#fff;text-align:right;overflow-wrap:anywhere}
+.demo1-summary b.warn{color:#fbbf24}
+@media(max-width:1100px){
+.demo1-grid{grid-template-columns:minmax(0,1fr)}
+.demo1-preview{position:static;order:2}
+.demo1-reel{max-width:320px;margin:0 auto}
+.demo1-summary{max-width:420px;margin-left:auto;margin-right:auto}
+}
+@media(max-width:560px){
+.demo1-composer .gen-motion-grid{grid-template-columns:1fr}
+.demo1-composer .gen-box{padding:16px 14px}
+.demo1-step{font-size:13px;padding:6px 11px 6px 7px}
+}
+</style>
