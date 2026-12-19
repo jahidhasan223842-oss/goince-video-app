@@ -494,6 +494,7 @@ class MultiLiveTests(unittest.TestCase):
             VIDEO_NAME, ["facebook", "youtube", "tiktok"], 60, True)
         self.assertFalse(ok)
         self.app._LIVE_MULTI["started_at"] = time.time() - 346
+        self.app._LIVE_MULTI["clock_started_at"] = time.time() - 346
         status = self.app._live_multi_status()
         self.assertEqual(status["active_count"], 0)
         self.assertEqual(status["elapsed_seconds"], 0)
@@ -517,6 +518,7 @@ class MultiLiveTests(unittest.TestCase):
         status = self.app._live_multi_status()
         self.assertTrue(status["dests"][0]["can_restart"])
         self.app._LIVE_MULTI["started_at"] = time.time() - 346
+        self.app._LIVE_MULTI["clock_started_at"] = time.time() - 346
         procs = []
         with mock.patch.object(self.app.subprocess, "Popen",
                                side_effect=self._popen_factory(procs)):
@@ -530,6 +532,7 @@ class MultiLiveTests(unittest.TestCase):
         ok, _msg, _r, _p = self._start(("facebook", "tiktok"))
         self.assertTrue(ok)
         self.app._LIVE_MULTI["started_at"] = time.time() - 346
+        self.app._LIVE_MULTI["clock_started_at"] = time.time() - 346
         self.assertGreaterEqual(
             self.app._live_multi_status()["elapsed_seconds"], 340)
         ok, _msg = self.app._live_multi_clear()

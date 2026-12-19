@@ -3774,3 +3774,35 @@ path (post-now, scheduled, bulk, history retry all identical):
   PC. Not live-verified on donal's PC — `git pull` + restart, tick
   Facebook + one more destination with real keys, start, check both
   platforms, comments panel, reply all + single, stop-one.
+
+## 56. Multi-live deep audit (2026-12-20, after 857e95b)
+
+Owner asked "আর অন্য কোনো issue আছে?" — full audit of the multi-live
+page + backend. Found & fixed: start/stop/restart/clear races
+(operation lock; restart/clear refused while stopping; monitor
+reconnect spawn cannot race a stop), duplicate same URL+Key across
+destinations refused, session-only keys now redacted from logs (were
+only saved keys), key/URL paste validation (spaces/length), secret
+files written 0600 from first byte with unique temp names + file
+locks (keys/sessions/quick replies), reconnect spawn-failure no
+longer stuck "failed" (retries with 10/20/40s backoff; attempts reset
+after 120s stable), deadline-passed reconnect can no longer spawn an
+unlimited stream, visible clock split from duration-deadline base,
+stalled-ffmpeg detection (alive but no frame progress 90s → kill →
+reconnect instead of fake LIVE), Bangla ffmpeg error hints +
+redacted log tail on each card, no-audio videos get silent AAC
+(platforms reject audio-less lives), orphan-PID kill verifies the
+PID is still ffmpeg (PID-reuse safety), all-failed aggregate status,
+comment poll single-flight (cached reply for concurrent tabs),
+discovery id kept on transient API errors, YouTube comment count
+stat, duplicate-reply guard + no forced re-poll after reply, reply
+box enabled only when Facebook/YouTube actually live, Facebook
+viewers relabelled মোট ভিউ (live_views is total, not concurrent),
+setup form hidden while a dashboard exists, YouTube tick disabled
+until channel restored, dynamic bandwidth total (~3 Mbps/dest + CPU
+note), start double-submit guard + label-off confirm, reply draft
+survives status reload, poll in-flight guard, mobile 44px targets.
+9 new tests (tests/test_multi_live_audit.py).
+Honest limits: stall detection is progress-log based (90s); Facebook
+comments still first 50 per poll; stats depend on platform APIs;
+not PC-verified — git pull + restart, real multi-live check.
