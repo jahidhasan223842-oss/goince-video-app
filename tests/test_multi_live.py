@@ -482,6 +482,80 @@ class MultiLiveTests(unittest.TestCase):
         mode = oct((ROOT / ".live_quick_replies.json").stat().st_mode & 0o777)
         self.assertEqual(mode, "0o600")
 
+
+    # -- stopped-state honesty (screenshot 2026-12-20) -------------------
+    def test_all_failed_clock_resets_and_restart_disabled(self):
+        # No keys saved, YouTube gate closed: every destination fails
+        # at once, like the screenshot. The clock must not keep
+        # counting next to a stopped badge, health must not repeat
+        # the stopped status, and restart must be blocked with the
+        # reason (missing key / channel not back).
+        ok, _msg, results = self.app._live_multi_start(
+            VIDEO_NAME, ["facebook", "youtube", "tiktok"], 60, True)
+        self.assertFalse(ok)
+        self.app._LIVE_MULTI["started_at"] = time.time() - 346
+        status = self.app._live_multi_status()
+        self.assertEqual(status["active_count"], 0)
+        self.assertEqual(status["elapsed_seconds"], 0)
+        self.assertEqual(status["elapsed_text"], "00:00:00")
+        self.assertEqual(status["health_text"], "")
+        rows = {r["destination"]: r for r in status["dests"]}
+        for dest in ("facebook", "tiktok"):
+            self.assertFalse(rows[dest]["can_restart"])
+            self.assertIn("Stream Key", rows[dest]["restart_reason"])
+        self.assertFalse(rows["youtube"]["can_restart"])
+        self.assertIn("চ্যানেল", rows["youtube"]["restart_reason"])
+        ok, message = self.app._live_multi_restart_one("facebook")
+        self.assertFalse(ok)
+        self.assertIn("Stream Key", message)
+
+    def test_restart_after_saving_key_revives_and_resets_clock(self):
+        ok, _msg, _r = self.app._live_multi_start(
+            VIDEO_NAME, ["facebook"], 60, True)
+        self.assertFalse(ok)  # no key yet
+        self._seed_keys(("facebook",))
+        status = self.app._live_multi_status()
+        self.assertTrue(status["dests"][0]["can_restart"])
+        self.app._LIVE_MULTI["started_at"] = time.time() - 346
+        procs = []
+        with mock.patch.object(self.app.subprocess, "Popen",
+                               side_effect=self._popen_factory(procs)):
+            ok, _msg = self.app._live_multi_restart_one("facebook")
+        self.assertTrue(ok)
+        self.assertEqual(len(procs), 1)
+        # Clock restarted from ~zero, not counting the stopped gap.
+        self.assertLess(self.app._live_multi_status()["elapsed_seconds"], 5)
+
+    def test_stop_all_resets_clock_and_clear_dashboard(self):
+        ok, _msg, _r, _p = self._start(("facebook", "tiktok"))
+        self.assertTrue(ok)
+        self.app._LIVE_MULTI["started_at"] = time.time() - 346
+        self.assertGreaterEqual(
+            self.app._live_multi_status()["elapsed_seconds"], 340)
+        ok, _msg = self.app._live_multi_clear()
+        self.assertFalse(ok)  # still live: clear refused
+        self.app._live_multi_stop_all()
+        status = self.app._live_multi_status()
+        self.assertEqual(status["elapsed_text"], "00:00:00")
+        self.assertEqual(status["health_text"], "")
+        ok, _msg = self.app._live_multi_clear()
+        self.assertTrue(ok)
+        self.assertEqual(self.app._live_multi_status()["dests"], [])
+
+    def test_stopped_page_disables_restart_and_reply(self):
+        self.app._live_multi_start(
+            VIDEO_NAME, ["facebook", "youtube"], 60, True)
+        self._login()
+        html = self.client.get("/admin/social/live").get_data(as_text=True)
+        self.assertIn("সব বন্ধ", html)
+        self.assertNotIn("বন্ধ আছে</span>", html)
+        self.assertIn("00:00:00", html)
+        # Both restart buttons disabled, reply box + send disabled.
+        self.assertEqual(html.count('class="retry-one" disabled'), 2)
+        self.assertIn('id="replyText"', html)
+        self.assertIn('id="replySendBtn" disabled', html)
+        self.assertIn("clear_multi", html)
+
     def test_page_and_endpoints(self):
         self._login()
         page = self.client.get("/admin/social/live")

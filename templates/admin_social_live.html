@@ -98,11 +98,13 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 {% if multi.dests %}
 <div class="card sp-live" id="multiDashboard">
 <div class="live-head">
-{% if multi.active_count %}<span class="live-pill"><span class="dot"></span>LIVE</span>{% else %}<span class="sp-badge stopped">■ বন্ধ হয়েছে</span>{% endif %}
+{% if multi.active_count %}<span class="live-pill"><span class="dot"></span>LIVE</span>{% else %}<span class="sp-badge stopped">■ সব বন্ধ</span>{% endif %}
 <span class="live-clock" id="multiClock">{{ multi.elapsed_text }}</span>
 <span class="live-health" id="multiHealth">{{ multi.health_text }}</span>
 {% if multi.active_count %}
 <form method="post" action="/admin/social/live" style="margin-left:auto" onsubmit="return confirm('সব লাইভ বন্ধ করবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="stop_multi"><button type="submit" class="stop-all" style="margin-left:0">সব লাইভ বন্ধ করুন</button></form>
+{% else %}
+<form method="post" action="/admin/social/live" style="margin-left:auto"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="clear_multi"><button type="submit" class="stop-all" style="margin-left:0">এই অবস্থা মুছে নতুন লাইভ সাজান</button></form>
 {% endif %}
 </div>
 <div class="stat-grid">
@@ -112,7 +114,7 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 <span style="margin-left:auto" data-stat-badge>
 {% if r.status == "live" %}<span class="sp-badge live">লাইভ চলছে</span>
 {% elif r.status == "starting" %}<span class="sp-badge starting">সংযোগ হচ্ছে…</span>
-{% elif r.status == "failed" %}<span class="sp-badge failed">বন্ধ হয়ে গেছে</span>
+{% elif r.status == "failed" %}<span class="sp-badge failed">ব্যর্থ</span>
 {% elif r.status == "stopped" %}<span class="sp-badge stopped">বন্ধ</span>
 {% else %}<span class="sp-badge">{{ r.status }}</span>{% endif %}
 </span></div>
@@ -126,7 +128,8 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 {% if r.status in ("starting", "live") %}
 <form method="post" action="/admin/social/live" onsubmit="return confirm('শুধু {{ r.label }} বন্ধ করবেন? বাকিগুলো চলবে।');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="stop_one"><input type="hidden" name="destination" value="{{ r.destination }}"><button type="submit" class="stop-one">শুধু {{ r.label }} বন্ধ করুন</button></form>
 {% elif r.status in ("failed", "stopped") %}
-<form method="post" action="/admin/social/live"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="restart_one"><input type="hidden" name="destination" value="{{ r.destination }}"><button type="submit" class="retry-one">{{ r.label }} আবার চালু করুন</button></form>
+<form method="post" action="/admin/social/live"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="restart_one"><input type="hidden" name="destination" value="{{ r.destination }}"><button type="submit" class="retry-one" {% if not r.can_restart %}disabled{% endif %}>{{ r.label }} আবার চালু করুন</button></form>
+{% if r.restart_reason %}<p class="muted" style="font-size:12.5px">{{ r.restart_reason }}</p>{% endif %}
 {% endif %}
 </div>
 {% endfor %}
@@ -151,6 +154,7 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 <div class="card sp-live" style="margin-bottom:0">
 <h2>উত্তর পাঠান</h2>
 <p class="muted">কোথায় যাবে বেছে নিন — সবগুলোতে একসাথে, বা আলাদা একটাতে।</p>
+{% if not multi.active_count %}<p class="muted">এখন কোনো লাইভ চলছে না — লাইভ চালু হলেই উত্তর পাঠানো যাবে।</p>{% endif %}
 <form id="replyForm">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <div class="reply-targets">
@@ -161,9 +165,9 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 <div class="quick-chips">
 {% for q in quick_replies %}<button type="button" class="qchip" data-quick="{{ q }}">{{ q }}</button>{% endfor %}
 </div>
-<textarea class="reply-box" name="text" id="replyText" placeholder="উত্তর লিখুন…" maxlength="1000"></textarea>
+<textarea class="reply-box" name="text" id="replyText" placeholder="উত্তর লিখুন…" maxlength="1000" {% if not multi.active_count %}disabled{% endif %}></textarea>
 <label class="switch-row"><input type="checkbox" name="pin" value="1" id="replyPin"> এই উত্তরটা পিন করে রাখুন (Facebook-এ হয়; YouTube চ্যাটে API দিয়ে পিন হয় না)</label>
-<button type="submit" class="send-reply" id="replySendBtn">উত্তর পাঠান</button>
+<button type="submit" class="send-reply" id="replySendBtn" {% if not multi.active_count %}disabled{% endif %}>উত্তর পাঠান</button>
 <div class="sent-note" id="replyResult">{{ multi.last_reply }}</div>
 </form>
 <details class="section" style="margin-top:14px">
@@ -408,9 +412,13 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
       renderComments();
       var multi=data.multi||{};
       var clock=document.getElementById('multiClock');
-      if(clock&&multi.elapsed_text)clock.textContent=multi.elapsed_text;
+      if(clock)clock.textContent=multi.active_count?multi.elapsed_text:'00:00:00';
       var health=document.getElementById('multiHealth');
-      if(health&&multi.health_text)health.textContent=multi.health_text;
+      if(health)health.textContent=multi.health_text||'';
+      var sig=(multi.dests||[]).map(function(r){
+        return r.destination+':'+r.status+':'+(r.can_restart?1:0);}).join('|');
+      if(window.__multiSig&&sig!==window.__multiSig){location.reload();return;}
+      window.__multiSig=sig;
       (multi.dests||[]).forEach(function(r){
         var card=document.querySelector('[data-stat-dest="'+r.destination+'"]');
         if(!card)return;

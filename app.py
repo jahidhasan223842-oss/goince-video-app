@@ -12527,6 +12527,40 @@ def _live_multi_stop_all():
                       "বন্ধ করতে বলা হয়েছে — কোনো প্রসেস চলছে কিনা যাচাই করুন।")
 
 
+def _live_multi_restart_block(destination, state):
+    """Reason restart-one cannot run right now, or "" when it can.
+    Mirrors the real gates so the page can disable the button with
+    the reason instead of letting the owner click into a failure:
+    YouTube channel gate, no session/saved Stream Key or Server URL,
+    or the group's chosen duration already over."""
+    if state.get("status") in ("starting", "live"):
+        return "এই গন্তব্যে লাইভ ইতিমধ্যে চলছে।"
+    if destination == "youtube" and not _live_load_keys().get(
+            "youtube_restored"):
+        return ("YouTube চ্যানেল ফিরে আসেনি — “আমার চ্যানেল ফিরে "
+                "এসেছে” টিক না দিলে আবার চালু করা যাবে না।")
+    restart = state.get("restart") or {}
+    if not restart.get("full_url"):
+        _full, error = _live_destination_full_url(destination)
+        if error:
+            return ("আবার চালু করা যাবে না — আগে নিচে Stream Key "
+                    "সংরক্ষণ করুন।")
+    deadline = restart.get("deadline")
+    if deadline and time.time() >= deadline:
+        return "লাইভের নির্ধারিত সময় শেষ — নতুন করে লাইভ চালু করুন।"
+    return ""
+
+
+def _live_multi_clear():
+    """Clear a finished multi-live dashboard (all destinations
+    stopped/failed) so the page returns to the setup form only.
+    Refused while anything is still live."""
+    if _live_multi_active_dests():
+        return False, "লাইভ চলছে — আগে সব লাইভ বন্ধ করুন।"
+    _live_multi_reset_state()
+    return True, "আগের লাইভের অবস্থা মুছে ফেলা হয়েছে — নতুন লাইভ সাজান।"
+
+
 def _live_multi_restart_one(destination):
     """Restart one failed/stopped destination from its in-memory
     context (same key). The others are untouched."""
@@ -12540,9 +12574,26 @@ def _live_multi_restart_one(destination):
         restart = state.get("restart")
         duration_minutes = int(_LIVE_MULTI.get("duration_minutes") or 0)
         started_at = float(_LIVE_MULTI.get("started_at") or time.time())
+    block = _live_multi_restart_block(destination, state)
+    if block:
+        return False, block
     if not restart or not restart.get("full_url"):
-        return False, ("আবার চালু করা যাবে না — এই গন্তব্যের Key/URL "
-                       "সেশনেই ছিল না। নতুন করে লাইভ চালু করুন।")
+        # No session key (e.g. first start failed for a missing key):
+        # rebuild from the key saved since then, same video/duration.
+        full_url, error = _live_destination_full_url(destination)
+        if error:
+            return False, error
+        video_path, error = _live_validate_video(
+            _LIVE_MULTI.get("video") or "")
+        if error:
+            return False, error
+        deadline = (started_at + duration_minutes * 60
+                    if duration_minutes else None)
+        restart = {"video_path": str(video_path), "full_url": full_url,
+                   "label_on": bool(state.get("label_on", True)),
+                   "deadline": deadline}
+        with _LIVE_LOCK:
+            state["restart"] = restart
     deadline = restart.get("deadline")
     remaining = int(deadline - time.time()) if deadline else 0
     if deadline and remaining <= 0:
@@ -12557,6 +12608,12 @@ def _live_multi_restart_one(destination):
             state["session"]["ended_at"] = None
             state["session"]["end_note"] = "আবার চালু করা হয়েছে।"
         _LIVE_MULTI["status"] = "live"
+        if not any(s.get("status") in ("starting", "live")
+                   for d, s in _LIVE_MULTI["dests"].items()
+                   if d != destination):
+            # Reviving from all-stopped: the clock starts again
+            # from zero instead of counting the stopped gap.
+            _LIVE_MULTI["started_at"] = time.time()
     if _live_multi_spawn(destination, state, remaining):
         _live_record_session(dict(state.get("session") or {}))
         label = _LIVE_DESTINATIONS.get(destination, {}).get("label", destination)
@@ -12682,9 +12739,17 @@ def _live_multi_status():
                 "comments": stats.get("comments"),
                 "log_tail": [_live_clean_log(line)
                              for line in list(state.get("log") or [])[-6:]],
+                "can_restart": state.get("status") in ("failed", "stopped")
+                and not _live_multi_restart_block(dest, state),
+                "restart_reason": _live_multi_restart_block(dest, state)
+                if state.get("status") in ("failed", "stopped") else "",
             })
-    elapsed = max(0, int(now - float(started_at))) if started_at else 0
     active = [r for r in rows if r["status"] in ("starting", "live")]
+    # The clock only runs while something is actually live; once
+    # every destination has stopped/failed it resets to 00:00:00
+    # instead of counting up next to a "বন্ধ" badge.
+    elapsed = max(0, int(now - float(started_at))) \
+        if started_at and active else 0
     if active and all(r["status"] == "live" for r in active):
         health = "সংযোগ ভালো"
     elif any(r["reconnecting"] for r in rows):
@@ -12692,7 +12757,9 @@ def _live_multi_status():
     elif active:
         health = "সংযোগ যাচাই হচ্ছে…"
     elif rows:
-        health = "বন্ধ আছে"
+        # No second "বন্ধ আছে" next to the stopped badge — one
+        # status, said once.
+        health = ""
     else:
         health = ""
     return {
@@ -13215,6 +13282,8 @@ def _admin_social_live_page():
         elif action == "stop_one":
             _ok, message = _live_multi_stop_one(
                 request.form.get("destination", ""))
+        elif action == "clear_multi":
+            _ok, message = _live_multi_clear()
         elif action == "restart_one":
             _ok, message = _live_multi_restart_one(
                 request.form.get("destination", ""))
