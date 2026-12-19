@@ -49,7 +49,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chr
 
 
 
-def _save_bangla_voice_natural(text, output_path, bn_voice=None):
+def _save_bangla_voice_natural(text, output_path, bn_voice=None, rate="-10%", pitch="+0Hz"):
     """Reliable Bangla/English mixed TTS with verification and fallback.
 
     FREE Bangla voice via Microsoft Edge TTS (no API key, edge-tts library):
@@ -144,7 +144,7 @@ def _save_bangla_voice_natural(text, output_path, bn_voice=None):
             try:
                 await edge_tts.Communicate(
                     text=chunk, voice=voice,
-                    rate="-10%", volume="+0%", pitch="+0Hz",
+                    rate=rate, volume="+0%", pitch=pitch,
                 ).save(str(chunk_file))
                 if chunk_file.exists() and chunk_file.stat().st_size >= 2000:
                     return True
@@ -456,7 +456,7 @@ def _tts_gemini(text, out_path, key_env="GEMINI_TTS_API_KEY", quota_provider="ge
     _tts_pcm_to_mp3(pcm_all, rate, out_path)
 
 
-def _tts_call(name, text, out_path, bn_voice=None, gemini_voice=None):
+def _tts_call(name, text, out_path, bn_voice=None, gemini_voice=None, edge_rate="-10%", edge_pitch="+0Hz"):
     started = time.monotonic()
     try:
         _api_quota_guard(name, "voice", len(str(text or "")))
@@ -466,7 +466,7 @@ def _tts_call(name, text, out_path, bn_voice=None, gemini_voice=None):
             slot = 1 if name == "gemini" else int(str(name)[6:])
             result = _tts_gemini(text, out_path, key_env=_gemini_voice_key_env(slot), quota_provider=name, gemini_voice=gemini_voice)
         else:
-            result = _save_bangla_voice_natural(text, out_path, bn_voice=bn_voice)
+            result = _save_bangla_voice_natural(text, out_path, bn_voice=bn_voice, rate=edge_rate, pitch=edge_pitch)
         _record_api_usage(name, "voice", len(str(text or "")), True, time.monotonic() - started)
         return result
     except _APIQuotaBlocked:
@@ -479,13 +479,16 @@ def _tts_call(name, text, out_path, bn_voice=None, gemini_voice=None):
 class _VoiceSession:
     # Picks the first working voice service and keeps it for the whole video (re-does earlier scenes if it has to switch).
 
-    def __init__(self, provider_choice="auto", edge_voice=None, gemini_voice=None):
+    def __init__(self, provider_choice="auto", edge_voice=None, gemini_voice=None, edge_rate="-10%", edge_pitch="+0Hz"):
         _load_app_env()
         # EDGE_BANGLA_VOICES: "female" -> bn-BD-NabanitaNeural, "male" -> bn-BD-PradeepNeural.
         self.edge_voice = EDGE_BANGLA_VOICES.get(
             str(edge_voice or "").strip().lower(), EDGE_BANGLA_VOICES["female"])
         # VARIATION_V1: per-render Gemini voice override (None = env default).
         self.gemini_voice = (str(gemini_voice).strip() if gemini_voice else None) or None
+        # ANTI_REUSE_V2: seed-chosen Edge rate/pitch (vary-voice tick only).
+        self.edge_rate = str(edge_rate or "-10%")
+        self.edge_pitch = str(edge_pitch or "+0Hz")
         choice = str(provider_choice or "auto").strip().lower()
         if choice == "auto":
             self.order = _tts_order()
@@ -522,8 +525,8 @@ class _VoiceSession:
             try:
                 if idx != self.idx:
                     for t, o in self.done:
-                        _tts_call(name, t, o, bn_voice=self.edge_voice, gemini_voice=self.gemini_voice)
-                _tts_call(name, text, out_path, bn_voice=self.edge_voice, gemini_voice=self.gemini_voice)
+                        _tts_call(name, t, o, bn_voice=self.edge_voice, gemini_voice=self.gemini_voice, edge_rate=self.edge_rate, edge_pitch=self.edge_pitch)
+                _tts_call(name, text, out_path, bn_voice=self.edge_voice, gemini_voice=self.gemini_voice, edge_rate=self.edge_rate, edge_pitch=self.edge_pitch)
                 self.idx = idx
                 self.done.append((text, out_path))
                 print(f"ভয়েস সেবা: {name}")
@@ -2291,7 +2294,7 @@ def _frame_layout_reel(W, H, end_card=False, fill_variant="blur"):
     }
 
 
-def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False, fill_variant="blur"):
+def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False, fill_variant="blur", grade=None, framing=None, fill_style=None, logo_style=None):
     # FB_REELS_FORMAT_V1: full-screen Reels canvas. Variant A fills the
     # frame with a blurred enlargement of the photo; Variant B uses a
     # designed dark canvas. NO_TITLE_TEXT_V1: no title/price/COD/brand
@@ -2350,15 +2353,46 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
             _trimmed = _photo.crop(_bbox)
             if _trimmed.width > 20 and _trimmed.height > 20:
                 _photo = _trimmed
+        # ANTI_REUSE_V2 framing: crop tighter around a seed-chosen
+        # focal point so the same photo is composed differently.
+        _fr = framing if isinstance(framing, dict) else {}
+        _zoom = max(1.0, min(1.45, float(_fr.get("zoom") or 1.0)))
+        if _zoom > 1.005 and _photo.width > 40 and _photo.height > 40:
+            _cw = max(20, round(_photo.width / _zoom))
+            _ch = max(20, round(_photo.height / _zoom))
+            _fx = float(_fr.get("focal_x") or 0.5)
+            _fy = float(_fr.get("focal_y") or 0.5)
+            _x0 = round(max(0, min(_photo.width - _cw,
+                                   _fx * _photo.width - _cw / 2)))
+            _y0 = round(max(0, min(_photo.height - _ch,
+                                   _fy * _photo.height - _ch / 2)))
+            _photo = _photo.crop((_x0, _y0, _x0 + _cw, _y0 + _ch))
+        # ANTI_REUSE_V2 grade: subtle per-video colour treatment.
+        _photo = _apply_grade(_photo, grade)
         return _photo
 
     def _paint_background(_photo):
         if _lay['fill_variant'] == 'blur' and _photo is not None:
+            # ANTI_REUSE_V2 fill: blur depth / brightness / saturation /
+            # tint vary per video.
+            _fs = fill_style if isinstance(fill_style, dict) else {}
             _bg = ImageOps.fit(_photo, (W, H), method=Image.Resampling.LANCZOS)
-            _bg = _bg.filter(ImageFilter.GaussianBlur(radius=max(24, W * 0.038)))
-            _bg = ImageEnhance.Brightness(_bg).enhance(0.58)
-            _bg = ImageEnhance.Color(_bg).enhance(0.88)
+            _bg = _bg.filter(ImageFilter.GaussianBlur(
+                radius=max(18, W * float(_fs.get("blur_factor") or 0.038))))
+            _bg = ImageEnhance.Brightness(_bg).enhance(
+                float(_fs.get("brightness") or 0.58))
+            _bg = ImageEnhance.Color(_bg).enhance(
+                float(_fs.get("saturation") or 0.88))
             base.paste(_bg, (0, 0))
+            _tint = _fs.get("tint") or [0, 0, 0, 0]
+            if len(_tint) == 4 and int(_tint[3]) > 0:
+                _tint_layer = Image.new(
+                    'RGBA', (W, H),
+                    (int(_tint[0]), int(_tint[1]), int(_tint[2]),
+                     max(0, min(60, int(_tint[3])))))
+                base.paste(Image.alpha_composite(
+                    base.convert('RGBA'), _tint_layer).convert('RGB'),
+                    (0, 0))
             return
         # Designed dark canvas: vertical near-black/navy gradient with a
         # restrained warm glow behind the product and a fine gold rule.
@@ -2396,12 +2430,17 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
         if product_img is not None:
             _photo = _prepared_photo()
             _paint_background(_photo)
-            # Contain-fit into the consistent full-width photo zone.
+            # Contain-fit into the full-width photo zone; ANTI_REUSE_V2
+            # scale/shift vary the photo's size and vertical seat.
+            _fr = framing if isinstance(framing, dict) else {}
+            _fscale = max(0.85, min(1.0, float(_fr.get("scale") or 1.0)))
             _fg = ImageOps.contain(
-                _photo, (max(1, _px2 - _px1), max(1, _py2 - _py1)),
+                _photo, (max(1, round((_px2 - _px1) * _fscale)),
+                         max(1, round((_py2 - _py1) * _fscale))),
                 method=Image.Resampling.LANCZOS)
             _fx = _px1 + (_px2 - _px1 - _fg.width) // 2
-            _fy = _py1 + (_py2 - _py1 - _fg.height) // 2
+            _fy = _py1 + (_py2 - _py1 - _fg.height) // 2 + round(
+                float(_fr.get("y_shift_frac") or 0.0) * H)
             # Soft shadow separates the sharp photo from either fill.
             _shadow = Image.new('RGBA', (W, H), (0, 0, 0, 0))
             _sd = ImageDraw.Draw(_shadow)
@@ -2447,16 +2486,25 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     # Static in the overlay while the photo zooms beneath it.
     _logo = _load_logo_image()
     if _logo is not None:
-        _logo_size = max(44, round(min(W, H) * 0.104))
+        # ANTI_REUSE_V2 logo: corner / size / opacity / inset vary
+        # within professional bounds; still clearly his gold G.
+        _ls = logo_style if isinstance(logo_style, dict) else {}
+        _logo_size = max(40, round(min(W, H) * 0.104
+                                   * float(_ls.get("size_factor") or 1.0)))
         _logo = _logo.resize((_logo_size, _logo_size),
                              Image.Resampling.LANCZOS)
-        _logo_inset = max(14, round(0.022 * W))
-        if _photo_rect is not None:
-            _logo_x = _photo_rect[0] + _logo_inset
-            _logo_y = _photo_rect[1] + _logo_inset
+        _opacity = max(0.7, min(1.0, float(_ls.get("opacity") or 1.0)))
+        if _opacity < 1.0:
+            _logo.putalpha(_logo.getchannel('A').point(
+                lambda a: round(a * _opacity)))
+        _logo_inset = max(12, round(0.022 * W
+                                    * float(_ls.get("inset_factor") or 1.0)))
+        _rect = _photo_rect or (_px1, _py1, _px2 - _px1, _py2 - _py1)
+        if _ls.get("corner") == "tr":
+            _logo_x = _rect[0] + _rect[2] - _logo_size - _logo_inset
         else:
-            _logo_x = _px1 + _logo_inset
-            _logo_y = _py1 + _logo_inset
+            _logo_x = _rect[0] + _logo_inset
+        _logo_y = _rect[1] + _logo_inset
         _shadow = Image.new('RGBA', (W, H), (0, 0, 0, 0))
         _silhouette = Image.new('RGBA', _logo.size, (0, 0, 0, 150))
         _silhouette.putalpha(_logo.getchannel('A').point(
@@ -2480,11 +2528,12 @@ def _render_premium_commercial_layers(p, scenes, idx, product_img, filepath, can
     flat = Image.alpha_composite(base.convert('RGBA'), overlay)
     flat.save(filepath, format='PNG')
 
-def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False, fill_variant="blur"):
+def _render_ad_scene(p, scenes, idx, product_img, filepath, canvas=(720, 1280), end_card=False, fill_variant="blur", grade=None, framing=None, fill_style=None, logo_style=None):
     # FB_REELS_FORMAT_V1: last definition wins in Python.
     return _render_premium_commercial_layers(
         p, scenes, idx, product_img, filepath, canvas=canvas,
-        end_card=end_card, fill_variant=fill_variant,
+        end_card=end_card, fill_variant=fill_variant, grade=grade,
+        framing=framing, fill_style=fill_style, logo_style=logo_style,
     )
 
 
@@ -2548,7 +2597,7 @@ def _subtitle_steps(scenes, durations):
     return steps
 
 
-def _subtitle_line_layout(words, W, H):
+def _subtitle_line_layout(words, W, H, size_factor=1.0, stroke_factor=1.0):
     """Fixed word positions for one scene line (words reveal in place).
 
     Bold Bangla, centred lines, max 3 lines (font shrinks if a long
@@ -2558,7 +2607,9 @@ def _subtitle_line_layout(words, W, H):
     from PIL import Image, ImageDraw
     words = list(words or [])
     max_w = max(80, round(0.88 * W))
-    base_size = max(20, round(40 * min(W, H) / 720.0))
+    base_size = max(20, round(40 * min(W, H) / 720.0
+                              * max(0.85, min(1.18,
+                                              float(size_factor or 1.0)))))
     scratch = Image.new('RGBA', (8, 8), (0, 0, 0, 0))
     sd = ImageDraw.Draw(scratch)
 
@@ -2607,12 +2658,14 @@ def _subtitle_line_layout(words, W, H):
         "font_size": size,
         "line_h": line_h,
         "block_h": line_h * max(1, len(lines)),
-        "stroke": max(3, round(size / 9)),
+        "stroke": max(3, round(size / 9
+                               * max(0.7, min(1.4,
+                                              float(stroke_factor or 1.0))))),
         "lines": lines,
     }
 
 
-def _render_subtitle_strip(layout, shown, W, strip_h):
+def _render_subtitle_strip(layout, shown, W, strip_h, highlight_rgb=None, shadow_alpha=170):
     """One transparent subtitle strip: shown words, current word gold."""
     from PIL import Image, ImageDraw
     img = Image.new('RGBA', (int(W), int(strip_h)), (0, 0, 0, 0))
@@ -2632,9 +2685,10 @@ def _render_subtitle_strip(layout, shown, W, strip_h):
                 if word_i >= shown:
                     continue
                 if shadow:
-                    fill = (0, 0, 0, 170)
+                    fill = (0, 0, 0, int(max(0, min(255, shadow_alpha))))
                 elif word_i == shown - 1:
-                    fill = _SUBTITLE_GOLD
+                    _hl = highlight_rgb or _SUBTITLE_GOLD[:3]
+                    fill = (int(_hl[0]), int(_hl[1]), int(_hl[2]), 255)
                 else:
                     fill = _SUBTITLE_WHITE
                 draw.text((x, baseline), word, font=font, fill=fill,
@@ -2645,7 +2699,7 @@ def _render_subtitle_strip(layout, shown, W, strip_h):
 
 def _apply_subtitle_overlay(video_path, scenes, durations, target_w,
                             target_h, subtitle_block_bottom, work_dir,
-                            fps=24):
+                            fps=24, style=None):
     """Burn word-by-word subtitles onto the joined silent video.
 
     NO_TITLE_TEXT_V1: the strip is anchored explicitly by
@@ -2661,14 +2715,22 @@ def _apply_subtitle_overlay(video_path, scenes, durations, target_w,
     work_dir = Path(work_dir)
     sub_dir = work_dir / "subtitles"
     sub_dir.mkdir(parents=True, exist_ok=True)
+    # ANTI_REUSE_V2 subtitle style: highlight colour, size, outline,
+    # shadow and vertical seat vary; readability bounds enforced in
+    # the layout/strip helpers.
+    _style = style if isinstance(style, dict) else {}
     layouts = {}
     for step in steps:
         if step["scene"] not in layouts:
             layouts[step["scene"]] = _subtitle_line_layout(
-                step["words"], target_w, target_h)
+                step["words"], target_w, target_h,
+                size_factor=_style.get("size_factor", 1.0),
+                stroke_factor=_style.get("stroke_factor", 1.0))
     strip_h = max(lay["block_h"] + 2 * lay["stroke"]
                   for lay in layouts.values())
-    strip_y = max(0, int(round(subtitle_block_bottom)) - strip_h)
+    _bottom = subtitle_block_bottom - float(
+        _style.get("bottom_offset_frac") or 0.0) * target_h
+    strip_y = max(0, int(round(_bottom)) - strip_h)
     total = sum(float(d or 0.0) for d in durations)
     frame_count = int(total * _SUBTITLE_FPS) + 1
     cache = {}
@@ -2688,7 +2750,10 @@ def _apply_subtitle_overlay(video_path, scenes, durations, target_w,
             layout = layouts[step["scene"]] if step else None
             _render_subtitle_strip(
                 layout, step["shown"] if step else 0,
-                target_w, strip_h).save(cached, format="PNG")
+                target_w, strip_h,
+                highlight_rgb=_style.get("highlight_rgb"),
+                shadow_alpha=_style.get("shadow_alpha", 170),
+            ).save(cached, format="PNG")
             cache[key] = cached
         shutil.copyfile(cache[key], frame_path)
     out_path = work_dir / "video_subtitled.mp4"
@@ -3315,6 +3380,163 @@ FRAME_FILL_VARIANTS = ("blur", "dark")
 # Gemini TTS prebuilt voices (male/female) — an unknown name fails the call
 # and _VoiceSession falls through to the next provider, so a bad pick is safe.
 VARIATION_GEMINI_VOICES = ("Kore", "Puck", "Fenrir", "Aoede")
+
+# ANTI_REUSE_V2: donal will make many videos from the SAME photo; they
+# must not look reused. On top of VARIATION_V1 (photo order, motion,
+# transitions) every auto render now also varies framing/crop, colour
+# grade, blurred-fill treatment, subtitle style, logo placement,
+# pacing, BGM offset/level and (with the tick) voice rate/pitch —
+# all seed-driven, bounded professional, product always recognisable.
+# Strength: light / medium (default) / strong scale how far each
+# dimension may move from neutral. Variation Off = neutral = the
+# previous stable look. Honest limit: this reduces duplicate-
+# detection risk; no platform outcome can be guaranteed.
+VARIATION_STRENGTHS = ("light", "medium", "strong")
+VARIATION_STRENGTH_LABELS = {
+    "light": "হালকা", "medium": "মাঝারি", "strong": "বেশি",
+}
+_STRENGTH_SCALE = {"light": 0.5, "medium": 1.0, "strong": 1.5}
+# name -> (brightness, contrast, saturation, warmth -1..1) at medium.
+# Subtle on purpose: the product's own colour must stay true.
+VARIATION_GRADES = {
+    "natural": (1.00, 1.02, 1.03, 0.0),
+    "warm": (1.03, 1.03, 1.08, 0.55),
+    "cool": (1.01, 1.04, 1.02, -0.55),
+    "vivid": (1.02, 1.07, 1.20, 0.10),
+    "soft": (1.05, 0.96, 0.92, 0.15),
+    "mono": (1.02, 1.05, 0.55, 0.0),
+}
+VARIATION_GRADE_LABELS = {
+    "natural": "স্বাভাবিক", "warm": "উষ্ণ", "cool": "ঠান্ডা",
+    "vivid": "ঝকঝকে", "soft": "নরম", "mono": "হালকা সাদা-কালো ভাব",
+}
+# Subtitle current-word highlight palette — bright on a black outline,
+# readable over any photo. Gold (today's look) stays in the rotation.
+SUBTITLE_HIGHLIGHTS = (
+    ("gold", (232, 162, 11)), ("cyan", (56, 189, 248)),
+    ("lime", (163, 230, 53)), ("coral", (251, 113, 133)),
+    ("violet", (167, 139, 250)), ("amber", (251, 191, 36)),
+    ("teal", (45, 212, 191)),
+)
+_FILL_TINTS = (
+    (0, 0, 0, 0), (232, 162, 11, 30), (20, 120, 140, 34),
+    (90, 60, 160, 32), (160, 60, 80, 28), (30, 90, 60, 30),
+)
+
+
+def _variation_strength(value):
+    """Normalise the strength control; unknown/missing = medium."""
+    raw = str(value or "").strip().lower()
+    aliases = {"হালকা": "light", "মাঝারি": "medium", "বেশি": "strong",
+               "low": "light", "normal": "medium", "high": "strong"}
+    raw = aliases.get(raw, raw)
+    return raw if raw in VARIATION_STRENGTHS else "medium"
+
+
+def _grade_params(name, strength="medium"):
+    """Grade preset scaled by strength, clamped to safe bounds."""
+    name = name if name in VARIATION_GRADES else "natural"
+    scale = _STRENGTH_SCALE[_variation_strength(strength)]
+    b, c, sat, warm = VARIATION_GRADES[name]
+    def _scaled(v, lo, hi):
+        return round(max(lo, min(hi, 1.0 + (v - 1.0) * scale)), 4)
+    return {
+        "name": name,
+        "brightness": _scaled(b, 0.94, 1.09),
+        "contrast": _scaled(c, 0.92, 1.12),
+        "saturation": _scaled(sat, 0.40, 1.32),
+        "warmth": round(max(-0.85, min(0.85, warm * scale)), 4),
+    }
+
+
+def _neutral_variation_style():
+    """The stable Variation-Off look (= previous output)."""
+    return {
+        "grade": {"name": "natural", "brightness": 1.0, "contrast": 1.0,
+                  "saturation": 1.0, "warmth": 0.0},
+        "fill_style": {"blur_factor": 0.038, "brightness": 0.58,
+                       "saturation": 0.88, "tint": [0, 0, 0, 0]},
+        "subtitle_style": {"highlight": "gold",
+                           "highlight_rgb": [232, 162, 11],
+                           "size_factor": 1.0, "bottom_offset_frac": 0.0,
+                           "stroke_factor": 1.0, "shadow_alpha": 170},
+        "logo_style": {"corner": "tl", "size_factor": 1.0,
+                       "opacity": 1.0, "inset_factor": 1.0},
+        "hook_framing": {"zoom": 1.0, "focal_x": 0.5, "focal_y": 0.5,
+                         "scale": 1.0, "y_shift_frac": 0.0},
+        "motion_easing": ["linear"] * 4,
+        "photo_interval_effective": None,
+        "bgm_offset_seconds": 0.0, "bgm_level_factor": 1.0,
+        "voice_rate": "-10%", "voice_pitch": "+0Hz",
+    }
+
+
+def _visual_framing(seed, index, strength="medium", mode="auto"):
+    """ANTI_REUSE_V2 per-visual framing: crop zoom + focal point +
+    photo size/vertical shift, derived from seed+index so the same
+    photo is framed differently in every video and every scene.
+    The hook (index 0) is framed tighter so thumbnails differ.
+    Variation Off / neutral = zoom 1.0 centred (previous look)."""
+    neutral = {"zoom": 1.0, "focal_x": 0.5, "focal_y": 0.5,
+               "scale": 1.0, "y_shift_frac": 0.0}
+    if mode != "auto":
+        return dict(neutral)
+    strength = _variation_strength(strength)
+    rng = random.Random((int(seed or 1) ^ 0xF12A) + int(index or 0) * 7919)
+    zoom_hi = {"light": 1.12, "medium": 1.24, "strong": 1.38}[strength]
+    zoom = rng.uniform(1.0, zoom_hi)
+    if int(index or 0) == 0:
+        _hook_lo = {"light": 1.04, "medium": 1.09, "strong": 1.14}[strength]
+        zoom = rng.uniform(_hook_lo, zoom_hi + 0.06)
+    spread = {"light": 0.07, "medium": 0.13, "strong": 0.18}[strength]
+    return {
+        "zoom": round(zoom, 4),
+        "focal_x": round(0.5 + rng.uniform(-spread, spread), 4),
+        "focal_y": round(0.5 + rng.uniform(-spread, spread), 4),
+        "scale": round(rng.uniform(
+            {"light": 0.98, "medium": 0.94, "strong": 0.90}[strength],
+            1.0), 4),
+        "y_shift_frac": round(rng.uniform(-0.016, 0.016)
+                              * _STRENGTH_SCALE[strength], 4),
+    }
+
+
+def _apply_grade(image, grade):
+    """Apply a subtle colour grade to a PIL RGB image (in place copy)."""
+    if not isinstance(grade, dict):
+        return image
+    from PIL import ImageEnhance
+    out = image
+    if grade.get("brightness", 1.0) != 1.0:
+        out = ImageEnhance.Brightness(out).enhance(grade["brightness"])
+    if grade.get("contrast", 1.0) != 1.0:
+        out = ImageEnhance.Contrast(out).enhance(grade["contrast"])
+    if grade.get("saturation", 1.0) != 1.0:
+        out = ImageEnhance.Color(out).enhance(grade["saturation"])
+    warm = float(grade.get("warmth") or 0.0)
+    if warm:
+        r, g, b = out.split()
+        r = r.point(lambda v: max(0, min(255, round(v * (1 + 0.07 * warm)))))
+        b = b.point(lambda v: max(0, min(255, round(v * (1 - 0.07 * warm)))))
+        from PIL import Image as _Image
+        out = _Image.merge("RGB", (r, g, b))
+    return out
+
+
+def _variation_signature(plan):
+    """The visible combination of a plan, for no-repeat selection."""
+    plan = plan if isinstance(plan, dict) else {}
+    grade = (plan.get("grade") or {}).get("name", "natural")
+    sub = (plan.get("subtitle_style") or {}).get("highlight", "gold")
+    logo = (plan.get("logo_style") or {}).get("corner", "tl")
+    hook = plan.get("hook_framing") or {}
+    hook_bucket = round(float(hook.get("zoom") or 1.0), 1)
+    motions = ",".join(plan.get("motions") or [])
+    return "|".join([
+        str(plan.get("strength", "medium")), grade, sub, logo,
+        str(plan.get("frame_fill", "blur")), str(hook_bucket), motions,
+        str(plan.get("caption_anim", "slide")),
+    ])
 # MOTION_LABELS_HONEST_V1: these labels describe only what the preset does
 # (zoom/pan of the still photo) — no hand, no rotation, no orbit, no sewing.
 # MOTION_EFFECTS_ALL_V1: every effect below is still only zoom/pan of the
@@ -3375,7 +3597,7 @@ _KEN_BURNS_PRESETS = {
 }
 
 
-def _ken_burns_exprs(preset, frame_count, zoom_jitter=1.0, pan_jitter=0.0):
+def _ken_burns_exprs(preset, frame_count, zoom_jitter=1.0, pan_jitter=0.0, easing="linear"):
     """Build the zoompan (z, x, y) expressions for a motion preset.
 
     zoom_jitter scales the zoom speed; pan_jitter shifts the pan anchor.
@@ -3387,7 +3609,20 @@ def _ken_burns_exprs(preset, frame_count, zoom_jitter=1.0, pan_jitter=0.0):
         spec = _KEN_BURNS_PRESETS["default"]
     mode, rate, cap = spec["z"]
     rate = max(0.00005, rate * float(zoom_jitter or 1.0))
-    if mode == "hold":
+    # ANTI_REUSE_V2 easing: same start/end framing, different speed
+    # curve. Linear (default) keeps the exact previous expressions.
+    easing = str(easing or "linear").strip().lower()
+    frames = max(1, int(frame_count or 1))
+    if easing in ("ease_out", "ease_in") and mode in ("in", "out"):
+        if easing == "ease_out":
+            prog = f"(1-pow(1-on/{frames},2))"
+        else:
+            prog = f"pow(on/{frames},2)"
+        if mode == "in":
+            z_expr = f"min(1+({cap:.3f}-1)*{prog},{cap:.3f})"
+        else:
+            z_expr = f"max({cap:.3f}-({cap:.3f}-1)*{prog},1.0)"
+    elif mode == "hold":
         # Constant zoom (pure pan, or static at 1.0) — no "on" in the expr.
         z_expr = f"{cap:.3f}"
     elif mode == "out":
@@ -3401,7 +3636,13 @@ def _ken_burns_exprs(preset, frame_count, zoom_jitter=1.0, pan_jitter=0.0):
         if drift == 0:
             return f"({size}-{size}/zoom)*{a:.2f}"
         sign = "+" if drift >= 0 else "-"
-        return f"({size}-{size}/zoom)*({a:.2f}{sign}{abs(drift):.2f}*on/{frame_count})"
+        if easing == "ease_out":
+            prog = f"(1-pow(1-on/{frames},2))"
+        elif easing == "ease_in":
+            prog = f"pow(on/{frames},2)"
+        else:
+            prog = f"on/{frame_count}"
+        return f"({size}-{size}/zoom)*({a:.2f}{sign}{abs(drift):.2f}*{prog})"
 
     return z_expr, _axis("x", "iw"), _axis("y", "ih")
 
@@ -3479,7 +3720,7 @@ def _shuffled_photo_sequence(distinct, count, seed):
 
 
 def _gallery_visual_plan(images, scene_durations, photo_interval=3.0,
-                         seed=None):
+                         seed=None, duration_jitter=0.0):
     """GALLERY_ALL_PHOTOS_V1: distribute ALL gallery photos over the video.
 
     Exact pacing rule (PHOTO_INTERVAL_V1, donal's seconds-per-photo
@@ -3558,6 +3799,26 @@ def _gallery_visual_plan(images, scene_durations, photo_interval=3.0,
             plan.append((cycling[idx], scene_index, per_photo))
             idx += 1
     plan.append((cta_photo, scene_count - 1, durations[-1]))
+    # ANTI_REUSE_V2 pacing: per-photo hold times jitter within each
+    # scene (scene totals unchanged, narration lock preserved), so
+    # photo-change moments differ between videos of the same photo.
+    jitter = max(0.0, min(0.4, float(duration_jitter or 0.0)))
+    if jitter and seed is not None:
+        rng = random.Random(int(seed) ^ 0x9ACE)
+        by_scene = {}
+        for i, (_img, scene_i, _d) in enumerate(plan):
+            by_scene.setdefault(scene_i, []).append(i)
+        out = list(plan)
+        for scene_i, idxs in by_scene.items():
+            if len(idxs) < 2:
+                continue
+            weights = [rng.uniform(1 - jitter, 1 + jitter) for _ in idxs]
+            total_w = sum(weights)
+            scene_total = durations[scene_i]
+            for i, w in zip(idxs, weights):
+                img, sc, _d = out[i]
+                out[i] = (img, sc, scene_total * w / total_w)
+        return out
     return plan
 
 
@@ -3774,18 +4035,33 @@ def _supplier_clip_insert_plan(visual_plan, scene_for_visual,
 
 def _supplier_clip_ffmpeg_args(clip_path, overlay_path, out_path,
                                duration, target_w, target_h, zone_y,
-                               zone_h, fps, start):
+                               zone_h, fps, start, grade=None,
+                               fill_style=None):
     """FFmpeg args rendering the clip into the photo zone: blurred
     fill from the clip itself, sharp clip contain-fit full-width in
     the zone, logo overlay on top, audio muted (-an, no audio map)."""
-    blur_sigma = max(12, round(target_w * 0.038))
+    _fs = fill_style if isinstance(fill_style, dict) else {}
+    blur_sigma = max(12, round(
+        target_w * float(_fs.get("blur_factor") or 0.038)))
+    _bg_bright = round(float(_fs.get("brightness") or 0.58) - 0.76, 3)
+    _bg_sat = float(_fs.get("saturation") or 0.88)
+    # ANTI_REUSE_V2 grade on the clip itself (eq + warmth balance).
+    _g = grade if isinstance(grade, dict) else {}
+    _fg_eq = (
+        f"eq=brightness={round((float(_g.get('brightness') or 1.0) - 1) * 0.5, 3)}"
+        f":contrast={round(1.03 * float(_g.get('contrast') or 1.0), 3)}"
+        f":saturation={round(1.05 * float(_g.get('saturation') or 1.0), 3)}")
+    _warm = float(_g.get("warmth") or 0.0)
+    if _warm:
+        _fg_eq += (f",colorbalance=rs={round(0.08 * _warm, 3)}"
+                   f":bs={round(-0.08 * _warm, 3)}")
     graph = (
         "[0:v]split=2[bgin][fgin];"
         f"[bgin]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
         f"crop={target_w}:{target_h},gblur=sigma={blur_sigma},"
-        "eq=brightness=-0.18:saturation=0.88,setsar=1[bg];"
+        f"eq=brightness={_bg_bright}:saturation={_bg_sat},setsar=1[bg];"
         f"[fgin]scale={target_w}:{zone_h}:force_original_aspect_ratio=decrease,"
-        "eq=contrast=1.03:saturation=1.05,setsar=1[fg];"
+        f"{_fg_eq},setsar=1[fg];"
         f"[bg][fg]overlay=(W-w)/2:{zone_y}[comp];"
         f"[1:v]scale={target_w}:{target_h},setsar=1,format=rgba,"
         "fade=t=in:st=0:d=0.28:alpha=1[logo];"
@@ -3806,7 +4082,9 @@ def _supplier_clip_ffmpeg_args(clip_path, overlay_path, out_path,
 
 def _render_supplier_clip_visual(clip_path, clip_info, out_path, work,
                                  visual_index, canvas, target_w, target_h,
-                                 duration, fps, fill_variant="blur"):
+                                 duration, fps, fill_variant="blur",
+                                 grade=None, fill_style=None,
+                                 logo_style=None):
     """Render one supplier-clip visual to out_path (muted, framed)."""
     W, H = int(canvas[0]), int(canvas[1])
     layout = _frame_layout_reel(W, H, fill_variant=fill_variant)
@@ -3825,10 +4103,21 @@ def _render_supplier_clip_visual(clip_path, clip_info, out_path, work,
         fg_w, fg_h = round(clip_w * scale), round(clip_h * scale)
         fg_x = (target_w - fg_w) // 2
         fg_y = zone_y + (zone_h - fg_h) // 2
-        logo_size = max(44, round(min(W, H) * 0.104 * target_w / max(1, W)))
+        _ls = logo_style if isinstance(logo_style, dict) else {}
+        logo_size = max(40, round(min(W, H) * 0.104 * target_w / max(1, W)
+                                  * float(_ls.get("size_factor") or 1.0)))
         logo = logo.resize((logo_size, logo_size), Image.Resampling.LANCZOS)
-        inset = max(14, round(0.022 * target_w))
-        logo_x, logo_y = fg_x + inset, fg_y + inset
+        _opacity = max(0.7, min(1.0, float(_ls.get("opacity") or 1.0)))
+        if _opacity < 1.0:
+            logo.putalpha(logo.getchannel("A").point(
+                lambda a: round(a * _opacity)))
+        inset = max(12, round(0.022 * target_w
+                              * float(_ls.get("inset_factor") or 1.0)))
+        if _ls.get("corner") == "tr":
+            logo_x = fg_x + fg_w - logo_size - inset
+        else:
+            logo_x = fg_x + inset
+        logo_y = fg_y + inset
         shadow = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
         silhouette = Image.new("RGBA", logo.size, (0, 0, 0, 150))
         silhouette.putalpha(logo.getchannel("A").point(
@@ -3844,7 +4133,7 @@ def _render_supplier_clip_visual(clip_path, clip_info, out_path, work,
         clip_info.get("duration"), duration)
     args = _supplier_clip_ffmpeg_args(
         clip_path, overlay_path, out_path, duration, target_w, target_h,
-        zone_y, zone_h, fps, start)
+        zone_y, zone_h, fps, start, grade=grade, fill_style=fill_style)
     result = subprocess.run(args, capture_output=True, text=True, timeout=300)
     if result.returncode:
         raise RuntimeError(
@@ -4176,7 +4465,7 @@ def _generate_ai_extra_photos(product, reference_image):
 
 
 def _professional_transition_plan(scene_labels, motions, seed=1, mode="auto",
-                                  requested=None):
+                                  requested=None, strength="medium"):
     """PROFESSIONAL_TRANSITIONS_V1: per-join transition plan.
 
     Returns one dict per join: {type, xfade, duration}. Dip-to-black is
@@ -4201,6 +4490,12 @@ def _professional_transition_plan(scene_labels, motions, seed=1, mode="auto",
     zoom_motions = {"camera_push", "zoom_in_fast", "zoom_in_slow",
                     "zoom_in_pan_left", "zoom_in_pan_right", "default",
                     "hand_interaction"}
+    # ANTI_REUSE_V2: join durations jitter inside the professional
+    # 0.35-0.50s window; smooth slides join the rotation. Variation
+    # Off (mode != auto) keeps the previous fixed durations.
+    _strength = _variation_strength(strength)
+    _dur_lo, _dur_hi = {"light": (0.40, 0.48), "medium": (0.36, 0.50),
+                        "strong": (0.35, 0.50)}[_strength]
     plan = []
     for join in range(max(0, len(labels) - 1)):
         incoming = labels[join + 1]
@@ -4212,11 +4507,15 @@ def _professional_transition_plan(scene_labels, motions, seed=1, mode="auto",
             kind, xfade, duration = "fade", "fade", 0.45
         elif outgoing_motion in slide_for and rng.random() < 0.72:
             kind, xfade, duration = "slide", slide_for[outgoing_motion], 0.42
+            if mode == "auto" and rng.random() < 0.35:
+                xfade = "smooth" + xfade[len("slide"):]
         elif (outgoing_motion in zoom_motions
               and incoming_motion in zoom_motions and rng.random() < 0.55):
             kind, xfade, duration = "zoom", "zoomin", 0.45
         else:
             kind, xfade, duration = "fade", "fade", 0.45
+        if mode == "auto":
+            duration = round(rng.uniform(_dur_lo, _dur_hi), 3)
         plan.append({"type": kind, "xfade": xfade, "duration": duration,
                      "into": incoming})
     return plan
@@ -4348,6 +4647,196 @@ def _form_motion_enabled(form):
     return "on" in values
 
 
+
+# PRODUCT_VIDEO_COUNT_V1: donal counts how many videos he has made
+# per product, and no variation combination may repeat for the same
+# product. Local state only (.product_video_counts.json, gitignored,
+# chmod 600): per product key -> count + used combinations (seed +
+# signature + variation number). A new auto render reserves a
+# combination not used before for that product; when combinations
+# exhaust, the least-recently-used one is reused. An explicitly
+# entered seed is always honoured (reproducibility) but still
+# counted and recorded. Failed renders release their reservation.
+_PRODUCT_VIDEO_FILE = BASE / ".product_video_counts.json"
+_PRODUCT_VIDEO_LOCK = threading.Lock()
+_PRODUCT_RESERVATION_TTL = 2 * 3600
+
+
+def _product_video_key(url):
+    """Stable per-product key from its URL (host + path, no query)."""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return raw.lower().rstrip("/")
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path = re.sub(r"/+", "/", parsed.path or "/").rstrip("/").lower()
+    return (host + path) if host else path
+
+
+def _load_product_video_store():
+    try:
+        data = json.loads(_PRODUCT_VIDEO_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _save_product_video_store(store):
+    try:
+        tmp = _PRODUCT_VIDEO_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(store, ensure_ascii=False),
+                       encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        tmp.replace(_PRODUCT_VIDEO_FILE)
+    except Exception as exc:
+        print("WARNING: product video count could not be saved:",
+              str(exc)[:150])
+
+
+def _product_video_info(url):
+    """{count, next_number, title} for one product URL."""
+    key = _product_video_key(url)
+    if not key:
+        return {"count": 0, "next_number": 1, "title": ""}
+    with _PRODUCT_VIDEO_LOCK:
+        entry = _load_product_video_store().get(key) or {}
+    count = int(entry.get("count") or 0)
+    return {"count": count, "next_number": count + 1,
+            "title": str(entry.get("title") or "")}
+
+
+def _product_video_counts():
+    """All products with counts, most videos first (library page)."""
+    with _PRODUCT_VIDEO_LOCK:
+        store = _load_product_video_store()
+    rows = []
+    for key, entry in store.items():
+        if not isinstance(entry, dict):
+            continue
+        rows.append({
+            "key": key, "url": str(entry.get("url") or ""),
+            "title": str(entry.get("title") or ""),
+            "count": int(entry.get("count") or 0),
+            "updated_at": float(entry.get("updated_at") or 0),
+        })
+    rows.sort(key=lambda r: (-r["count"], -r["updated_at"]))
+    return rows
+
+
+def _reserve_product_variation(product, variation_req, bgm_tracks=None,
+                               candidate_seeds=None):
+    """Resolve the plan + reserve its combination for this product.
+
+    Auto mode without an explicit seed picks a seed whose visible
+    combination was never used for this product (least-recently-used
+    when exhausted). Returns the plan with variation_number set.
+    No product URL = plain resolve, no counting."""
+    req = dict(variation_req) if isinstance(variation_req, dict) else {}
+    url = str((product or {}).get("url") or "") if isinstance(product, dict) else ""
+    key = _product_video_key(url)
+    if not key:
+        return _resolve_variation(req, bgm_tracks=bgm_tracks)
+    explicit_seed = req.get("seed") not in (None, "")
+    mode = str(req.get("mode") or "auto").strip().lower()
+    with _PRODUCT_VIDEO_LOCK:
+        store = _load_product_video_store()
+        entry = store.get(key) or {"url": url, "title": "", "count": 0,
+                                   "used": []}
+        used = [u for u in (entry.get("used") or [])
+                if isinstance(u, dict)]
+        now = time.time()
+        # Stale reservations (render died) free their combination.
+        used = [u for u in used
+                if not (u.get("status") == "reserved"
+                        and now - float(u.get("at") or 0)
+                        > _PRODUCT_RESERVATION_TTL)]
+        if mode == "auto" and not explicit_seed:
+            used_sigs = [str(u.get("signature") or "") for u in used]
+            if candidate_seeds is None:
+                _sys = random.SystemRandom()
+                candidate_seeds = [_sys.randint(1, 999999)
+                                   for _ in range(200)]
+            plan = None
+            fallback = None  # (last_used_index, plan)
+            for cand in candidate_seeds:
+                cand_req = dict(req, seed=int(cand))
+                cand_plan = _resolve_variation(
+                    cand_req, bgm_tracks=bgm_tracks)
+                sig = _variation_signature(cand_plan)
+                if sig not in used_sigs:
+                    plan = cand_plan
+                    break
+                last_idx = max(i for i, s in enumerate(used_sigs)
+                               if s == sig)
+                if fallback is None or last_idx < fallback[0]:
+                    fallback = (last_idx, cand_plan)
+            if plan is None:
+                plan = fallback[1] if fallback else _resolve_variation(
+                    req, bgm_tracks=bgm_tracks)
+        else:
+            plan = _resolve_variation(req, bgm_tracks=bgm_tracks)
+        number = max([int(entry.get("count") or 0)]
+                     + [int(u.get("number") or 0) for u in used]) + 1
+        used.append({
+            "seed": plan.get("seed"),
+            "signature": _variation_signature(plan),
+            "number": number, "status": "reserved", "at": now,
+            "strength": plan.get("strength", "medium"),
+            "grade": (plan.get("grade") or {}).get("name", ""),
+        })
+        entry["used"] = used[-500:]
+        entry["url"] = url
+        title = str((product or {}).get("title") or "").strip()
+        if title:
+            entry["title"] = title[:180]
+        entry["updated_at"] = now
+        store[key] = entry
+        _save_product_video_store(store)
+    plan["variation_number"] = number
+    plan["product_key"] = key
+    plan["product_count_before"] = number - 1
+    return plan
+
+
+def _finish_product_variation(plan, success):
+    """Confirm (count++) or release a reserved combination."""
+    if not isinstance(plan, dict):
+        return
+    key = plan.get("product_key")
+    number = plan.get("variation_number")
+    if not key or not number:
+        return
+    with _PRODUCT_VIDEO_LOCK:
+        store = _load_product_video_store()
+        entry = store.get(key)
+        if not isinstance(entry, dict):
+            return
+        used = []
+        for u in entry.get("used") or []:
+            if (isinstance(u, dict) and u.get("number") == number
+                    and u.get("status") == "reserved"):
+                if success:
+                    u = dict(u, status="done", at=time.time())
+                    used.append(u)
+                # failed: reservation dropped, number may be reused
+                continue
+            used.append(u)
+        entry["used"] = used
+        entry["count"] = sum(1 for u in used
+                             if isinstance(u, dict)
+                             and u.get("status") == "done")
+        entry["updated_at"] = time.time()
+        store[key] = entry
+        _save_product_video_store(store)
+        if success:
+            plan["product_video_count"] = entry["count"]
+
+
 def _resolve_variation(variation=None, bgm_tracks=None):
     """Resolve a variation request into a full deterministic plan.
 
@@ -4369,6 +4858,7 @@ def _resolve_variation(variation=None, bgm_tracks=None):
     seed = max(1, min(999999999, int(seed)))
     vary_voice = bool(req.get("vary_voice"))
     vary_bgm = bool(req.get("vary_bgm"))
+    strength = _variation_strength(req.get("strength"))
     frame_fill = str(req.get("frame_fill") or "blur").strip().lower()
     if frame_fill not in FRAME_FILL_VARIANTS:
         frame_fill = "blur"
@@ -4412,8 +4902,11 @@ def _resolve_variation(variation=None, bgm_tracks=None):
             "subtitles_enabled": _subtitles_enabled,
             "motion_enabled": _motion_enabled,
             "vary_voice": False, "vary_bgm": False,
+            "strength": strength,
+            **_neutral_variation_style(),
         }
     rng = random.Random(seed)
+    _scale = _STRENGTH_SCALE[strength]
     # Adjacent scenes never move identically in Auto mode; the static
     # preset is also excluded so every scene keeps slow camera motion.
     _auto_motions = [m for m in VARIATION_MOTION_PRESETS if m != "static"]
@@ -4427,8 +4920,11 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         "transition": "professional", "frame_fill": frame_fill,
         "photo_interval": photo_interval,
         "caption_anim": rng.choice(["slide", "fade"]),
-        "zoom_jitter": round(rng.uniform(0.85, 1.15), 3),
-        "pan_jitter": [round(rng.uniform(-0.08, 0.08), 3) for _ in range(4)],
+        "zoom_jitter": round(rng.uniform(1 - 0.15 * _scale,
+                                         1 + 0.15 * _scale), 3),
+        "pan_jitter": [round(rng.uniform(-0.08 * _scale, 0.08 * _scale), 3)
+                       for _ in range(4)],
+        "strength": strength,
         "edge_voice": rng.choice(["female", "male"]) if vary_voice else None,
         "gemini_voice": rng.choice(VARIATION_GEMINI_VOICES) if vary_voice else None,
         "bgm": None, "bgm_varied": False,
@@ -4437,6 +4933,59 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         "motion_enabled": _motion_enabled,
         "vary_voice": vary_voice, "vary_bgm": vary_bgm,
     }
+    # ANTI_REUSE_V2 style dimensions (seed-driven, strength-scaled).
+    _grade_name = rng.choices(
+        list(VARIATION_GRADES),
+        weights=[18, 18, 16, 18, 18, 12])[0]
+    plan["grade"] = _grade_params(_grade_name, strength)
+    _dark_prob = {"light": 0.0, "medium": 0.15, "strong": 0.30}[strength]
+    if frame_fill == "blur" and rng.random() < _dark_prob:
+        plan["frame_fill"] = "dark"
+    _tint = list(rng.choice(_FILL_TINTS))
+    _tint[3] = round(_tint[3] * _scale)
+    plan["fill_style"] = {
+        "blur_factor": round(rng.uniform(0.030, 0.048), 4),
+        "brightness": round(rng.uniform(0.58 - 0.10 * _scale,
+                                        0.58 + 0.10 * _scale), 3),
+        "saturation": round(rng.uniform(0.88 - 0.14 * _scale,
+                                        0.88 + 0.10 * _scale), 3),
+        "tint": _tint,
+    }
+    _hl_name, _hl_rgb = rng.choice(SUBTITLE_HIGHLIGHTS)
+    plan["subtitle_style"] = {
+        "highlight": _hl_name, "highlight_rgb": list(_hl_rgb),
+        "size_factor": round(rng.uniform(1 - 0.07 * _scale,
+                                         1 + 0.10 * _scale), 3),
+        "bottom_offset_frac": round(
+            rng.uniform(-0.004, 0.020) * _scale, 4),
+        "stroke_factor": round(rng.uniform(1 - 0.18 * _scale,
+                                           1 + 0.25 * _scale), 3),
+        "shadow_alpha": int(max(120, min(220,
+                                         170 + rng.uniform(-35, 35) * _scale))),
+    }
+    plan["logo_style"] = {
+        "corner": "tr" if rng.random() < 0.35 else "tl",
+        "size_factor": round(rng.uniform(1 - 0.14 * _scale,
+                                         1 + 0.18 * _scale), 3),
+        "opacity": round(rng.uniform(1 - 0.16 * _scale, 1.0), 3),
+        "inset_factor": round(rng.uniform(0.8, 1.5), 3),
+    }
+    plan["hook_framing"] = _visual_framing(seed, 0, strength, "auto")
+    plan["motion_easing"] = [
+        rng.choices(["linear", "ease_out", "ease_in"],
+                    weights=[45, 35, 20])[0] for _ in range(4)]
+    _interval_factor = rng.uniform(1 - 0.15 * _scale, 1 + 0.15 * _scale)
+    plan["photo_interval_effective"] = round(
+        _clamp_photo_interval(photo_interval * _interval_factor), 3)
+    plan["bgm_offset_seconds"] = round(rng.uniform(0, 20), 2)
+    plan["bgm_level_factor"] = round(
+        rng.uniform(1 - 0.16 * _scale, 1 + 0.20 * _scale), 3)
+    if vary_voice:
+        plan["voice_rate"] = f"{rng.choice([-16, -14, -12, -10, -8, -6, -4]):+d}%"
+        plan["voice_pitch"] = f"{rng.choice([-4, -2, 0, 2, 4]):+d}Hz"
+    else:
+        plan["voice_rate"] = "-10%"
+        plan["voice_pitch"] = "+0Hz"
     if req.get("transition") in VARIATION_TRANSITIONS:
         plan["transition"] = req["transition"]
     if (
@@ -4450,6 +4999,7 @@ def _resolve_variation(variation=None, bgm_tracks=None):
         plan["motions"] = ["static"] * 4
         plan["zoom_jitter"] = 1.0
         plan["pan_jitter"] = [0.0, 0.0, 0.0, 0.0]
+        plan["motion_easing"] = ["linear"] * 4
     tracks = list(bgm_tracks or [])
     if tracks and _bgm_enabled:
         if vary_bgm and len(tracks) > 1:
@@ -4465,7 +5015,8 @@ def _parse_variation_request(raw):
     """Validate a variation request from the API / form. Returns a small dict
     that _resolve_variation() turns into the full plan."""
     if not isinstance(raw, dict):
-        return {"mode": "auto", "photo_interval": 3.0, "motion_enabled": True}
+        return {"mode": "auto", "photo_interval": 3.0,
+                "motion_enabled": True, "strength": "medium"}
     mode = str(raw.get("mode") or "auto").strip().lower()
     if mode not in ("auto", "off"):
         mode = "auto"
@@ -4503,6 +5054,7 @@ def _parse_variation_request(raw):
         transition = "professional"
     return {
         "mode": mode, "seed": seed,
+        "strength": _variation_strength(raw.get("strength")),
         "vary_voice": bool(raw.get("vary_voice")),
         "vary_bgm": bool(raw.get("vary_bgm")),
         "bgm_enabled": bgm_enabled,
@@ -4530,11 +5082,17 @@ def _variation_display(plan):
         motion_txt = " / ".join(
             VARIATION_MOTION_LABELS.get(m, m) for m in motions
         )
-    parts = [
+    parts = []
+    if plan.get("variation_number"):
+        parts.append(f"ভিন্নতা নম্বর {plan['variation_number']}")
+    parts += [
         f"seed {plan.get('seed')}",
         motion_txt,
         f"ট্রানজিশন: {plan.get('transition', '')}",
     ]
+    _grade = (plan.get("grade") or {}).get("name")
+    if _grade:
+        parts.append("রঙ: " + VARIATION_GRADE_LABELS.get(_grade, _grade))
     if plan.get("vary_voice"):
         parts.append("ভয়েস বদলেছে")
     if plan.get("bgm_varied") and plan.get("bgm"):
@@ -4542,7 +5100,7 @@ def _variation_display(plan):
     return " • ".join(p for p in parts if p)
 
 
-def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None, supplier_clip=None, supplier_clip_placement="details", ai_extra_photos=None):
+def _make_video_render(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None, supplier_clip=None, supplier_clip_placement="details", ai_extra_photos=None):
     """Render a phone-first animated ad with synced Bangla narration and optional licensed BGM."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("FFmpeg ইনস্টল নেই। MP4 তৈরির জন্য FFmpeg ইনস্টল করুন।")
@@ -4645,7 +5203,10 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         raise RuntimeError("ভিডিওর জন্য বৈধ narration scene পাওয়া যায়নি।")
 
     # VARIATION_V1: resolve the per-render variation plan (seeded, reproducible).
-    _variation_plan = _resolve_variation(variation, bgm_tracks=_collect_bgm_tracks())
+    # PRODUCT_VIDEO_COUNT_V1 + ANTI_REUSE_V2: reserve a combination
+    # never used for this product; count it on success.
+    _variation_plan = _reserve_product_variation(
+        p, variation, bgm_tracks=_collect_bgm_tracks())
     _AD_VIDEO_PROGRESS_LOCAL.variation = _variation_plan
     print(
         f"[VARIATION] mode={_variation_plan['mode']} seed={_variation_plan['seed']} "
@@ -4657,6 +5218,8 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
     voice_session = _VoiceSession(
         voice_provider, edge_voice=_eff_edge_voice,
         gemini_voice=_variation_plan.get("gemini_voice"),
+        edge_rate=_variation_plan.get("voice_rate", "-10%"),
+        edge_pitch=_variation_plan.get("voice_pitch", "+0Hz"),
     )
     clips, voice_files, durations = [], [], []
 
@@ -4873,7 +5436,10 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         # _gallery_visual_plan pacing (hero first, CTA holds one photo).
         _gallery_plan = _gallery_visual_plan(
             product_images, durations,
-            photo_interval=_variation_plan.get("photo_interval", 3.0),
+            duration_jitter=(0.18 * _STRENGTH_SCALE[
+                _variation_plan.get("strength", "medium")]
+                if _variation_plan.get("mode") == "auto" else 0.0),
+            photo_interval=_variation_plan.get("photo_interval_effective") or _variation_plan.get("photo_interval", 3.0),
             seed=_variation_plan.get("seed"))
         visual_plan = [("original", image)
                        for image, _scene, _dur in _gallery_plan]
@@ -4932,7 +5498,7 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             _supplier_clip_insert_plan(
                 visual_plan, scene_for_visual, visual_durations, scenes,
                 str(_supplier_clip_path), supplier_clip_placement,
-                photo_interval=_variation_plan.get("photo_interval", 3.0),
+                photo_interval=_variation_plan.get("photo_interval_effective") or _variation_plan.get("photo_interval", 3.0),
                 seed=_variation_plan.get("seed"))
         total_visuals = len(visual_plan)
         print(
@@ -4962,6 +5528,7 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         seed=_variation_plan.get("seed", 1),
         mode=_variation_plan.get("mode", "auto"),
         requested=_variation_plan.get("transition", "professional"),
+        strength=_variation_plan.get("strength", "medium"),
     )
     _render_durations = list(visual_durations)
     _use_crossfade = total_visuals > 1
@@ -4999,7 +5566,10 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             _render_supplier_clip_visual(
                 visual_asset, _supplier_clip_info, clip, work,
                 visual_index, (W, H), target_w, target_h, duration, fps,
-                fill_variant=_variation_plan.get("frame_fill", "blur"))
+                fill_variant=_variation_plan.get("frame_fill", "blur"),
+                grade=_variation_plan.get("grade"),
+                fill_style=_variation_plan.get("fill_style"),
+                logo_style=_variation_plan.get("logo_style"))
             clips.append(clip)
             continue
 
@@ -5016,6 +5586,13 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             still, canvas=(W, H),
             end_card=(scene_index == len(scenes) - 1),
             fill_variant=_variation_plan.get("frame_fill", "blur"),
+            grade=_variation_plan.get("grade"),
+            framing=_visual_framing(
+                _variation_plan.get("seed", 1), visual_index,
+                _variation_plan.get("strength", "medium"),
+                _variation_plan.get("mode", "auto")),
+            fill_style=_variation_plan.get("fill_style"),
+            logo_style=_variation_plan.get("logo_style"),
         )
 
         frame_count = max(1, int(duration * fps))
@@ -5025,16 +5602,34 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         # render, so the same preset never moves exactly the same way twice.
         # MOTION_OFF_V1: an Off scene gets no jitter at all.
         _pan_jitter = 0.0
+        _zoom_jitter = 1.0
+        _easing = "linear"
         if (
             _variation_plan.get("mode") == "auto"
-            and 0 <= scene_index < 4
+            and _variation_plan.get("motion_enabled", True)
             and not _motion_off
         ):
-            _pan_jitter = (_variation_plan.get("pan_jitter") or [0.0, 0.0, 0.0, 0.0])[scene_index]
+            # ANTI_REUSE_V2: per-visual speed/anchor/easing jitter on
+            # top of the per-scene plan. Motion tick OFF or a Motion
+            # Off scene stays perfectly still.
+            _vrng = random.Random(
+                (int(_variation_plan.get("seed", 1)) ^ 0x40710)
+                + visual_index * 104729)
+            _zoom_jitter = _variation_plan.get("zoom_jitter", 1.0) \
+                * _vrng.uniform(0.92, 1.08)
+            _base_pan = (_variation_plan.get("pan_jitter")
+                         or [0.0, 0.0, 0.0, 0.0])
+            _pan_jitter = (_base_pan[scene_index]
+                           if 0 <= scene_index < 4 else 0.0) \
+                + _vrng.uniform(-0.04, 0.04)
+            _easings = _variation_plan.get("motion_easing") or []
+            if 0 <= scene_index < len(_easings):
+                _easing = _easings[scene_index]
         z_expr, x_expr, y_expr = _ken_burns_exprs(
             scene_preset, frame_count,
-            zoom_jitter=_variation_plan.get("zoom_jitter", 1.0) if _variation_plan.get("mode") == "auto" and not _motion_off else 1.0,
+            zoom_jitter=_zoom_jitter,
             pan_jitter=_pan_jitter,
+            easing=_easing,
         )
 
         # PROFESSIONAL_TRANSITIONS_V1: no per-clip dip fades — every
@@ -5178,7 +5773,8 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
                 _frame_lay['subtitle_block_bottom'] * target_h / max(1, H))
             _subtitled = _apply_subtitle_overlay(
                 silent, scenes, durations, target_w, target_h,
-                _subtitle_bottom_target, work, fps=fps)
+                _subtitle_bottom_target, work, fps=fps,
+                style=_variation_plan.get("subtitle_style"))
             if _subtitled is not None:
                 silent = _subtitled
         except Exception as _sub_exc:
@@ -5215,10 +5811,16 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
             bgm_volume = max(0.0, min(1.0, float(os.getenv("BGM_VOLUME") or "0.12")))
         except (TypeError, ValueError):
             bgm_volume = 0.12
+        # ANTI_REUSE_V2: BGM starts at a seed-chosen offset and level
+        # so the same track never sits identically under the voice.
+        _bgm_offset = float(_variation_plan.get("bgm_offset_seconds") or 0.0)
+        _bgm_level = max(0.0, min(1.0, bgm_volume * float(
+            _variation_plan.get("bgm_level_factor") or 1.0)))
         filter_parts.append(
             f"[{music_input_idx}:a]aresample=44100,"
             f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"volume={bgm_volume:.3f},atrim=duration={total_duration:.3f}[music]"
+            f"atrim=start={_bgm_offset:.2f},asetpts=PTS-STARTPTS,"
+            f"volume={_bgm_level:.3f},atrim=duration={total_duration:.3f}[music]"
         )
         # BGM_VOICE_ASPLIT_FIX_V1: split narration before using it twice.
         filter_parts.append(
@@ -5268,7 +5870,31 @@ def make_video(p, scenes, voice_provider="auto", visual_prompt="", motion_scenes
         pass
 
     _AD_VIDEO_PROGRESS_LOCAL.voice_provider = voice_session.provider
+    # PRODUCT_VIDEO_COUNT_V1: success confirms the count.
+    _finish_product_variation(_variation_plan, True)
     return outfile.name
+
+
+def make_video(p, scenes, voice_provider="auto", visual_prompt="",
+               motion_scenes=None, visual_directions=None, video_size=None,
+               edge_voice=None, variation=None, supplier_clip=None,
+               supplier_clip_placement="details", ai_extra_photos=None):
+    """Render wrapper: a failed render releases its reserved
+    variation combination so the count only grows on success."""
+    try:
+        return _make_video_render(
+            p, scenes, voice_provider=voice_provider,
+            visual_prompt=visual_prompt, motion_scenes=motion_scenes,
+            visual_directions=visual_directions, video_size=video_size,
+            edge_voice=edge_voice, variation=variation,
+            supplier_clip=supplier_clip,
+            supplier_clip_placement=supplier_clip_placement,
+            ai_extra_photos=ai_extra_photos)
+    except Exception:
+        _plan = getattr(_AD_VIDEO_PROGRESS_LOCAL, "variation", None)
+        if isinstance(_plan, dict):
+            _finish_product_variation(_plan, False)
+        raise
 
 @app.route("/")
 def index():
@@ -5335,6 +5961,7 @@ def admin_generate():
             # VARIATION_V1: read the variation choices from the form too.
             _form_variation = _parse_variation_request({
                 "mode": request.form.get("variation_mode"),
+                "strength": request.form.get("variation_strength"),
                 "seed": request.form.get("variation_seed"),
                 "vary_voice": request.form.get("vary_voice") == "on",
                 "vary_bgm": request.form.get("vary_bgm") == "on",
@@ -12998,6 +13625,7 @@ def _admin_batch_page():
         # gets its own seed (base + position) in _admin_batch_worker.
         _batch_variation = _parse_variation_request({
             "mode": request.form.get("variation_mode"),
+            "strength": request.form.get("variation_strength"),
             "seed": request.form.get("variation_seed"),
             "vary_voice": request.form.get("vary_voice") == "on",
             "vary_bgm": request.form.get("vary_bgm") == "on",
@@ -13185,6 +13813,14 @@ def _admin_library_rows():
     return rows, totals
 
 
+@app.route("/api/product-video-count", methods=["GET"])
+def _api_product_video_count():
+    """PRODUCT_VIDEO_COUNT_V1: how many videos exist for this link."""
+    url = clean(request.args.get("url") or "")
+    info = _product_video_info(url)
+    return jsonify({"ok": True, "url": url, **info})
+
+
 @app.route("/admin/library", methods=["GET"])
 def _admin_library_page():
     denied = _admin_page_allowed()
@@ -13195,6 +13831,7 @@ def _admin_library_page():
         "admin_library.html", csrf=_admin_csrf(),
         message=session.pop("_admin_flash_message", ""),
         files=files, totals=totals,
+        product_counts=_product_video_counts(),
     )
 
 

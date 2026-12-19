@@ -61,7 +61,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 <main class="main">
 <div class="top"><div><h1>ভিডিও বানান</h1><div class="muted">প্রোডাক্টের লিংক আর নিজের স্ক্রিপ্ট দিন — বাংলা ভয়েস, মোশন আর সাবটাইটেলসহ বিজ্ঞাপনের ভিডিও তৈরি হবে।</div></div></div>
 {% with messages = get_flashed_messages() %}{% if messages %}{% for msg in messages %}<div class="error">{{msg}}</div>{% endfor %}{% endif %}{% endwith %}
-<section class="panel"><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}"><label for="url" style="margin-top:0">প্রোডাক্ট লিংক</label><input id="url" type="url" name="url" placeholder="https://example.com/product" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+<section class="panel"><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}"><label for="url" style="margin-top:0">প্রোডাক্ট লিংক</label><input id="url" type="url" name="url" placeholder="https://example.com/product" autocomplete="off" autocapitalize="none" spellcheck="false" required><p class="muted" id="product-video-count" style="margin:6px 0 0"></p>
 <!-- VIDEO_SIZE_PRESETS_V1: ভিডিও কোথায় পোস্ট করবেন, সেটা বেছে নিলেই সাইজ ঠিক হয়ে যাবে -->
 <div class="gen-box">
   <h3 style="margin:0 0 6px">ভিডিও সাইজ ও ভয়েস</h3>
@@ -254,7 +254,13 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
   <!-- VARIATION_V1 -->
   <div class="gen-box">
     <h3>ভিন্নতা — প্রতিবার আলাদা ভিডিও</h3>
-    <p style="margin:0 0 12px;color:#9aa7cf">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, ট্রানজিশন নিজে থেকে বদলে যাবে। ভিন্নতার নম্বর একই রাখলে একই ভিন্নতা আবার পাবেন।</p>
+    <p style="margin:0 0 12px;color:#9aa7cf">একই ছবি দিয়ে অনেক ভিডিও বানালেও প্রতিবার আলাদা দেখাবে — ছবির ফ্রেম, রঙ, মোশন, ট্রানজিশন, সাবটাইটেলের রঙ, লোগোর জায়গা নিজে থেকে বদলে যাবে। একই প্রোডাক্টে আগের ভিন্নতা আবার আসবে না, আর কয়টা ভিডিও বানানো হয়েছে তাও গোনা থাকবে। ভিন্নতার নম্বর একই রাখলে একই ভিন্নতা আবার পাবেন।</p>
+    <label for="variation-strength" style="display:block;margin-top:9px">ভিন্নতার মাত্রা</label>
+    <select id="variation-strength" name="variation_strength" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
+      <option value="light">হালকা — সামান্য বদল</option>
+      <option value="medium" selected>মাঝারি — প্রতিবার স্পষ্ট আলাদা</option>
+      <option value="strong">বেশি — সবচেয়ে বেশি বদল</option>
+    </select>
     <label for="variation-mode" style="display:block;margin-top:9px">ভিন্নতা</label>
     <select id="variation-mode" name="variation_mode" style="display:block;width:100%;padding:9px;margin:5px 0 10px;border-radius:7px">
       <option value="auto" selected>স্বয়ংক্রিয় — প্রতিবার নতুন ভিন্নতা</option>
@@ -284,6 +290,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     var motionEl = document.getElementById('motion-enabled');
     return {
       mode: (document.getElementById('variation-mode')||{}).value || 'auto',
+      strength: (document.getElementById('variation-strength')||{}).value || 'medium',
       seed: seedEl && seedEl.value ? Number(seedEl.value) : null,
       vary_voice: !!(document.getElementById('vary-voice')||{}).checked,
       vary_bgm: !!(document.getElementById('vary-bgm')||{}).checked,
@@ -325,6 +332,41 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
           try{ localStorage.setItem('goince_motion', motion.checked ? 'on' : 'off'); }catch(e){}
         });
       }catch(e){}
+    }
+    // ANTI_REUSE_V2: remember variation strength (default মাঝারি).
+    var strengthEl = document.getElementById('variation-strength');
+    if(strengthEl){
+      try{
+        var savedStrength = localStorage.getItem('goince_variation_strength');
+        if(savedStrength) strengthEl.value = savedStrength;
+        strengthEl.addEventListener('change', function(){
+          try{ localStorage.setItem('goince_variation_strength', strengthEl.value); }catch(e){}
+        });
+      }catch(e){}
+    }
+    // PRODUCT_VIDEO_COUNT_V1: show how many videos this product has.
+    var urlEl = document.getElementById('url');
+    var countEl = document.getElementById('product-video-count');
+    var countTimer = null;
+    function refreshCount(){
+      if(!urlEl || !countEl) return;
+      var url = (urlEl.value || '').trim();
+      if(!url){ countEl.textContent = ''; return; }
+      fetch('/api/product-video-count?url=' + encodeURIComponent(url))
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          if(!d || !d.ok) return;
+          countEl.textContent = d.count > 0
+            ? 'এই প্রোডাক্টের ভিডিও বানানো হয়েছে: ' + d.count + 'টা — পরেরটা হবে ভিন্নতা নম্বর ' + d.next_number
+            : 'এই প্রোডাক্টের এখনো কোনো ভিডিও বানানো হয়নি — এটা হবে ভিন্নতা নম্বর ১';
+        }).catch(function(){});
+    }
+    if(urlEl){
+      urlEl.addEventListener('input', function(){
+        clearTimeout(countTimer); countTimer = setTimeout(refreshCount, 600);
+      });
+      urlEl.addEventListener('blur', refreshCount);
+      refreshCount();
     }
     var btn = document.getElementById('variation-reroll');
     if(!btn) return;
@@ -596,7 +638,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 <a class="btn primary" href="{{ url_for('_admin_social_post_page', video=video) }}">সোশ্যাল মিডিয়ায় পোস্ট করুন</a>
 <a class="btn secondary" href="{{ url_for('admin_generate') }}">আবার বানান (নতুন ভিন্নতা)</a>
 </div>{% if voice_provider_label %}<p class="muted">ভয়েস তৈরি করেছে: {{ voice_provider_label }}</p>{% endif %}{% endif %}
-{% if variation %}<p class="muted">ভিন্নতা: seed {{ variation.seed }}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}{% if variation.bgm_name %} • BGM: {{ variation.bgm_name }}{% elif variation.bgm_enabled is defined and not variation.bgm_enabled %} • BGM বন্ধ{% endif %}</p>{% endif %}
+{% if variation %}<p class="muted">ভিন্নতা:{% if variation.variation_number %} নম্বর {{ variation.variation_number }} •{% endif %} seed {{ variation.seed }}{% if variation.transition %} • ট্রানজিশন: {{ variation.transition }}{% endif %}{% if variation.bgm_name %} • BGM: {{ variation.bgm_name }}{% elif variation.bgm_enabled is defined and not variation.bgm_enabled %} • BGM বন্ধ{% endif %}</p>{% endif %}
 </section>{% endif %}
 </main></div>
 {% include "_admin_ui_script.html" %}

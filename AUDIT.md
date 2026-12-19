@@ -3451,3 +3451,101 @@ path (post-now, scheduled, bulk, history retry all identical):
   history, press "অবস্থা যাচাই করুন" on the stuck Goince post —
   if it was unpublished it publishes in place; then post one new
   video and confirm the history success matches the Page.
+
+## 52. Anti-reuse variation + per-product video counter (ANTI_REUSE_V2 + PRODUCT_VIDEO_COUNT_V1, 2026-12-19, donal: "ekhon eki photo use kore onek video make korbo ei video jeno re use mone na hoy sei rokom koro" + "koto ta video make korbo ta o gonito hobe. tao jeno re-use na mone hoy")
+
+- **Audit of the old variation:** before this section, renders of the
+  same photo+script varied only in photo shuffle order, per-scene
+  motion preset, transition type, caption animation, zoom/pan jitter
+  and (behind toggles) voice gender / BGM track. Framing/crop, colour,
+  blurred fill, subtitle style/position, logo corner/size, pacing,
+  BGM start/level and voice rate/pitch were identical every time —
+  with ONE photo the videos still looked reused.
+- **Strength control:** one new select on generate + batch —
+  ভিন্নতার মাত্রা হালকা / মাঝারি (default) / বেশি, remembered in
+  localStorage (`goince_variation_strength`), sent as
+  `variation.strength`, parsed server-side (Bangla aliases accepted,
+  unknown = medium). Strength scales how far each dimension may move
+  from neutral. Same seed + strength = identical plan; Variation Off
+  = neutral style = the previous stable look (verified byte-identical
+  still vs the old default render).
+- **Framing:** per-visual crop zoom (hook framed tighter so thumbnails
+  differ) around a seed-chosen focal point, photo size 0.90–1.0 of the
+  zone and a small vertical seat shift. Product stays recognisable;
+  no distortion.
+- **Colour grade:** per-video preset — natural / warm / cool / vivid /
+  soft / mono-ish light — brightness/contrast/saturation/warmth
+  strength-scaled and clamped (saturation 0.40–1.32, warmth ±0.85).
+  Applied to the photo (PIL) and to a supplier clip (ffmpeg
+  eq+colorbalance). Subtle on purpose: product colour stays true.
+- **Blurred fill:** blur depth, brightness, saturation and a colour
+  tint vary; the designed dark fill joins the rotation sometimes
+  (medium 15%, strong 30%, light never). Reel blurred-fill format,
+  gold G, word-by-word subtitles and NO title/price/COD text are
+  unchanged.
+- **Subtitles:** current-word highlight from a 7-colour professional
+  palette (gold stays in rotation), size factor, outline strength,
+  shadow alpha and vertical seat vary inside readability bounds
+  (black outline always). Toggle respected exactly as before.
+- **Logo:** top-left/top-right corner, size, opacity (≥0.7) and inset
+  vary; still clearly his gold G, on photo scenes and supplier clip.
+- **Motion/transitions:** wider zoom/pan jitter by strength,
+  per-visual speed/anchor jitter, per-scene easing
+  (linear/ease-out/ease-in zoompan curves), smooth slides join the
+  professional transition rotation, join durations jitter inside
+  0.35–0.50s. Motion tick OFF = every photo still, no jitter/easing,
+  transitions remain; per-scene Motion Off honoured.
+- **Pacing:** effective photo interval jitters around donal's chosen
+  seconds (his control value itself is kept in the plan), and
+  per-photo hold times jitter within each scene with scene totals
+  unchanged — narration lock preserved.
+- **Audio:** BGM start offset (0–20s) and level jitter per render;
+  track rotation still behind the vary-BGM tick. Voice rate
+  (-16%..-4%) and pitch (-4..+4Hz) vary only with the vary-voice
+  tick (Edge; Gemini voice choice already varied). No claims/text
+  are ever invented; script stays his manual five scenes.
+- **Per-product counter:** `.product_video_counts.json` (gitignored,
+  chmod 600, push-script skip list) keyed by normalised product URL
+  (host+path, www/query stripped). Generate page shows "এই
+  প্রোডাক্টের ভিডিও বানানো হয়েছে: Nটা — পরেরটা হবে ভিন্নতা নম্বর
+  N+1" as the link is typed (`GET /api/product-video-count`,
+  admin-walled); batch shows a count per link; library lists
+  per-product counts; job/batch/result lines show ভিন্নতা নম্বর N.
+- **No-repeat guarantee:** every auto render reserves its visible
+  combination (strength+grade+subtitle colour+logo corner+fill+hook
+  framing bucket+motions+caption animation) for that product and
+  picks a seed whose combination was never used there; when
+  combinations exhaust, the least-recently-used returns first.
+  Explicitly entered seeds are honoured (reproducibility) but still
+  counted/recorded. Success confirms the count; failure releases
+  the reservation (stale reservations expire after 2h). Batch jobs
+  reserve sequentially, so one batch never repeats a combination
+  for the same product either.
+- **Tests:** new `tests/test_anti_reuse_variation.py` (22 tests):
+  same-seed identical plan, every dimension varies across seeds,
+  bounds at all strengths, strength scaling/parse, Off neutral,
+  motion-tick-off stillness, toggle respect, pacing totals,
+  transition bounds/smooth rotation, easing expressions, counter
+  numbers, 8 sequential no-repeat combinations, explicit seed
+  counted, failure release, exhaustion least-recently-used, other
+  product independence, count endpoint, stills differ by seed while
+  Off equals the old default byte-for-byte, subtitle highlight
+  colour, UI controls present. One existing transition assertion
+  widened for smooth slides. Full suite: **352 unittest tests PASS**
+  (330 baseline + 22 new), `py_compile` clean.
+- **Sample renders:** 4 videos from the SAME synthetic test photo,
+  silent stand-in narration (labelled test, no real voice in VM),
+  auto variation sequential through the counter (ভিন্নতা নম্বর 1–4,
+  count reached 4, all signatures distinct):
+  `frame-samples/variation/sample_video_1..4.mp4`, hook/mid frames,
+  side-by-side `frame-samples/variation/compare.png` — visually
+  checked: framing, grade, fill (blur tint vs dark), subtitle
+  colour/position and logo corner clearly differ; subtitles
+  readable, product recognisable, no title/price text.
+- **Honest limits:** variation reduces duplicate-detection risk; it
+  cannot guarantee any platform never flags an account — script
+  wording and posting rhythm still matter (the UI advice stays).
+  The counter starts from this build; videos made before it are not
+  in the count. NOT live-verified on donal's PC: `git pull` +
+  restart, make 3–4 videos of one product and check the counter
+  line, ভিন্নতা নম্বর and that each looks different; try হালকা/বেশি.

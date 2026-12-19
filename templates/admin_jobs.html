@@ -19,7 +19,7 @@
 <tr data-job-id="{{ job.id }}">
 <td>{{ job.updated }}<br><span class="j-status">{{ job.status }}</span><br><small>{{ job.id[:8] }}</small></td>
 <td class="j-progress"><span class="j-pct">{{ job.progress }}</span>%<br><span class="j-stage">{{ job.stage }}</span></td>
-<td>{{ job.voice_provider }}{% if job.variation and job.variation.seed %}<br><small>ভিন্নতা: seed {{ job.variation.seed }}{% if job.variation.transition %} • {{ job.variation.transition }}{% endif %}{% if job.variation.bgm_name %} • BGM: {{ job.variation.bgm_name }}{% elif job.variation.bgm_enabled is defined and not job.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td>
+<td>{{ job.voice_provider }}{% if job.variation and job.variation.seed %}<br><small>ভিন্নতা:{% if job.variation.variation_number %} নম্বর {{ job.variation.variation_number }} •{% endif %} seed {{ job.variation.seed }}{% if job.variation.transition %} • {{ job.variation.transition }}{% endif %}{% if job.variation.bgm_name %} • BGM: {{ job.variation.bgm_name }}{% elif job.variation.bgm_enabled is defined and not job.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td>
 <td class="j-error">{{ job.error or '—' }}</td>
 <td>{% if job.status == 'done' and job.video %}<a class="btn secondary" href="/admin/social/post?job_id={{ job.id }}">পোস্ট করুন</a>{% else %}—{% endif %}</td>
 </tr>

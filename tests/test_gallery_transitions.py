@@ -54,7 +54,9 @@ class ProfessionalTransitionTests(unittest.TestCase):
                               self.m.PROFESSIONAL_TRANSITION_TYPES)
                 self.assertIn(join["xfade"],
                               ("fade", "slideleft", "slideright", "slideup",
-                               "slidedown", "zoomin", "fadeblack"))
+                               "slidedown", "smoothleft", "smoothright",
+                               "smoothup", "smoothdown",
+                               "zoomin", "fadeblack"))
                 self.assertGreaterEqual(join["duration"], 0.35)
                 self.assertLessEqual(join["duration"], 0.5)
 
@@ -77,7 +79,8 @@ class ProfessionalTransitionTests(unittest.TestCase):
                 seed=seed)
             if plan[0]["type"] == "slide":
                 seen.add(plan[0]["xfade"])
-        self.assertEqual(seen, {"slideleft"})
+        self.assertTrue(seen <= {"slideleft", "smoothleft"}, seen)
+        self.assertTrue(seen)
 
     def test_seed_reproduces(self):
         args = (LABELS, ["pan_right", "camera_push", "default",

@@ -171,7 +171,7 @@ class VoiceSelectionTests(unittest.TestCase):
         out = str(ROOT / "out-edge-male.mp3")
         with mock.patch.object(
                 self.app, "_save_bangla_voice_natural",
-                side_effect=lambda text, out_path, bn_voice=None: (
+                side_effect=lambda text, out_path, bn_voice=None, rate='-10%', pitch='+0Hz': (
                     calls.append(bn_voice), Path(out_path).write_bytes(b"\x00" * 500))):
             session = self.app._VoiceSession(provider, edge_voice=edge_voice)
             session.speak("হ্যালো টেস্ট", out)
@@ -183,7 +183,7 @@ class VoiceSelectionTests(unittest.TestCase):
         out = str(ROOT / "out-edge-female.mp3")
         with mock.patch.object(
                 self.app, "_save_bangla_voice_natural",
-                side_effect=lambda text, out_path, bn_voice=None: (
+                side_effect=lambda text, out_path, bn_voice=None, rate='-10%', pitch='+0Hz': (
                     calls.append(bn_voice), Path(out_path).write_bytes(b"\x00" * 500))):
             session = self.app._VoiceSession(provider, edge_voice=edge_voice)
             session.speak("হ্যালো টেস্ট", out)

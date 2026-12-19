@@ -167,7 +167,7 @@ class GeminiSelectionTests(unittest.TestCase):
             401, text="API key not valid. Please pass a valid API key."))
         edge_calls = []
 
-        def fake_edge(text, out_path, bn_voice=None):
+        def fake_edge(text, out_path, bn_voice=None, rate='-10%', pitch='+0Hz'):
             edge_calls.append(text)
             Path(out_path).write_bytes(b"\x00" * 500)
 

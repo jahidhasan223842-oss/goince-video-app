@@ -64,6 +64,7 @@
   <label for="urls">প্রোডাক্ট লিংক (প্রতি লাইনে একটি; ১–১০টি)</label>
   <textarea id="urls" name="urls" rows="8" maxlength="12000" required placeholder="https://example.com/product-1&#10;https://example.com/product-2"></textarea>
   <div class="gen-count" id="urls-count">০টি লিংক</div>
+  <div class="gen-note" id="urls-video-counts"></div>
 </div>
 
 <!-- VIDEO_SIZE_PRESETS_V1 (batch): same size + voice box as /admin/generate -->
@@ -168,7 +169,13 @@
 <!-- VARIATION_V1 -->
 <div class="gen-box">
   <h3>ভিন্নতা — প্রতিবার আলাদা ভিডিও</h3>
-  <p class="gen-note">একই প্রোডাক্টের ভিডিও বারবার বানালেও প্রতিবার আলাদা দেখাবে — মোশন, ট্রানজিশন নিজে থেকে বদলে যাবে। ভিন্নতার নম্বর একই রাখলে একই ভিন্নতা আবার পাবেন। এই ব্যাচের প্রতিটি ভিডিও আলাদা ভিন্নতা পাবে।</p>
+  <p class="gen-note">একই ছবি দিয়ে অনেক ভিডিও বানালেও প্রতিবার আলাদা দেখাবে — ফ্রেম, রঙ, মোশন, ট্রানজিশন, সাবটাইটেল, লোগো বদলে যাবে। একই প্রোডাক্টে আগের ভিন্নতা আবার আসবে না, কয়টা ভিডিও হয়েছে তাও গোনা থাকবে। এই ব্যাচের প্রতিটি ভিডিও আলাদা ভিন্নতা পাবে।</p>
+  <label for="variation-strength">ভিন্নতার মাত্রা</label>
+  <select id="variation-strength" name="variation_strength">
+    <option value="light">হালকা — সামান্য বদল</option>
+    <option value="medium" selected>মাঝারি — প্রতিবার স্পষ্ট আলাদা</option>
+    <option value="strong">বেশি — সবচেয়ে বেশি বদল</option>
+  </select>
   <label for="variation-mode">ভিন্নতা</label>
   <select id="variation-mode" name="variation_mode">
     <option value="auto" selected>স্বয়ংক্রিয় — প্রতিবার নতুন ভিন্নতা</option>
@@ -322,7 +329,7 @@
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p>
 </form></div>
 
-<div class="card"><h2>সাম্প্রতিক কাজ</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">কাজ ও লগ দেখুন</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>অবস্থা</th><th>অগ্রগতি</th><th>লিংক</th><th>ভয়েস</th><th>সমস্যা</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span><br><small class="j-step" style="color:#67e8f9">{{ j.current_step or '' }}</small>{% if j.video %}<br><a class="j-post" href="/admin/social/post?video={{ j.video }}&job_id={{ j.job_id }}">পোস্ট করুন</a>{% endif %}</td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.voice_provider }}{% if j.variation and j.variation.seed %}<br><small>ভিন্নতা: seed {{ j.variation.seed }}{% if j.variation.bgm_name %} • BGM: {{ j.variation.bgm_name }}{% elif j.variation.bgm_enabled is defined and not j.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">এখনো কোনো কাজ নেই।</p>{% endif %}</div>
+<div class="card"><h2>সাম্প্রতিক কাজ</h2><div class="actions"><a class="btn secondary" href="/admin/jobs">কাজ ও লগ দেখুন</a></div>{% if jobs %}<div style="overflow-x:auto"><table><thead><tr><th>অবস্থা</th><th>অগ্রগতি</th><th>লিংক</th><th>ভয়েস</th><th>সমস্যা</th></tr></thead><tbody>{% for j in jobs %}<tr data-job-id="{{ j.job_id }}"><td class="j-status">{{ j.status }}</td><td class="j-progress"><div class="gen-track"><div class="gen-fill j-fill" style="width:{{ j.progress or 0 }}%"></div></div><span class="j-pct">{{ j.progress }}</span>%<br><span class="j-stage">{{ j.stage }}</span><br><small class="j-step" style="color:#67e8f9">{{ j.current_step or '' }}</small>{% if j.video %}<br><a class="j-post" href="/admin/social/post?video={{ j.video }}&job_id={{ j.job_id }}">পোস্ট করুন</a>{% endif %}</td><td>{{ (j.product or {}).get('url','—') }}</td><td>{{ j.voice_provider }}{% if j.variation and j.variation.seed %}<br><small>ভিন্নতা:{% if j.variation.variation_number %} নম্বর {{ j.variation.variation_number }} •{% endif %} seed {{ j.variation.seed }}{% if j.variation.bgm_name %} • BGM: {{ j.variation.bgm_name }}{% elif j.variation.bgm_enabled is defined and not j.variation.bgm_enabled %} • BGM বন্ধ{% endif %}</small>{% endif %}</td><td class="j-error">{{ j.error or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">এখনো কোনো কাজ নেই।</p>{% endif %}</div>
 
 <script>
 document.addEventListener("DOMContentLoaded", function(){
@@ -344,6 +351,39 @@ document.addEventListener("DOMContentLoaded", function(){
     countEl.textContent = n + "টি লিংক" + (n > 10 ? " — সর্বোচ্চ ১০টি দেওয়া যাবে" : "");
   }
   if (urlsBox) { urlsBox.addEventListener("input", updateCount); updateCount(); }
+  // ANTI_REUSE_V2: remember strength; PRODUCT_VIDEO_COUNT_V1 counts.
+  var strengthEl = document.getElementById("variation-strength");
+  if (strengthEl) {
+    try {
+      var savedStrength = localStorage.getItem("goince_variation_strength");
+      if (savedStrength) strengthEl.value = savedStrength;
+      strengthEl.addEventListener("change", function(){
+        try{ localStorage.setItem("goince_variation_strength", strengthEl.value); }catch(e){}
+      });
+    } catch(e) {}
+  }
+  var countsEl = document.getElementById("urls-video-counts");
+  var countsTimer = null;
+  function refreshCounts(){
+    if (!urlsBox || !countsEl) return;
+    var urls = urlsBox.value.split(/\r?\n/).map(function(x){ return x.trim(); }).filter(Boolean);
+    if (!urls.length) { countsEl.textContent = ""; return; }
+    Promise.all(urls.map(function(u){
+      return fetch("/api/product-video-count?url=" + encodeURIComponent(u))
+        .then(function(r){ return r.json(); }).catch(function(){ return null; });
+    })).then(function(results){
+      countsEl.innerHTML = results.map(function(d, i){
+        if (!d || !d.ok) return "";
+        return "লিংক " + (i + 1) + ": আগে " + d.count + "টা ভিডিও বানানো হয়েছে";
+      }).filter(Boolean).join("<br>");
+    });
+  }
+  if (urlsBox) {
+    urlsBox.addEventListener("input", function(){
+      clearTimeout(countsTimer); countsTimer = setTimeout(refreshCounts, 700);
+    });
+    refreshCounts();
+  }
   // VARIATION_V1: "নতুন ভিন্নতা" picks a fresh random seed for the batch.
   var rerollBtn = document.getElementById("variation-reroll");
   if (rerollBtn) {

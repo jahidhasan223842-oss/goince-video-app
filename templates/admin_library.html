@@ -32,6 +32,22 @@
   <div class="library-stat"><span class="library-muted">মোট সাইজ</span><strong>{{ totals.size_mb }} MB</strong></div>
 </div>
 
+{% if product_counts %}
+<div class="card">
+  <h2>প্রোডাক্ট অনুযায়ী ভিডিওর সংখ্যা</h2>
+  <p class="library-muted">কোন প্রোডাক্টের কয়টা ভিডিও বানানো হয়েছে — একই প্রোডাক্টে আগের ভিন্নতা আবার আসে না।</p>
+  <table class="library-table">
+    <thead><tr><th>প্রোডাক্ট</th><th>ভিডিও বানানো হয়েছে</th></tr></thead>
+    <tbody>
+    {% for row in product_counts %}
+      <tr><td>{% if row.title %}{{ row.title }}<br>{% endif %}<span class="library-muted">{{ row.url }}</span></td>
+      <td><strong>{{ row.count }}টা</strong></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
 <div class="card">
   <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
     <h2>সব ফাইল</h2>

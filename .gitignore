@@ -57,3 +57,4 @@ ai_photos/
 .post_history.json
 .post_drafts.json
 .post_insights_cache.json
+.product_video_counts.json
