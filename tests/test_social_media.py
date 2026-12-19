@@ -61,6 +61,20 @@ def _dummy_job():
     }
 
 
+
+def _fb_ready_get(url, params=None, **kw):
+    """FB_PUBLISH_VERIFY_V1: default Graph status read for mocked
+    Facebook uploads — ready + published + real permalink, and a
+    preferred thumbnail. Tests that patch requests.get themselves
+    override this for their own flow."""
+    if str(url).endswith("/thumbnails"):
+        return FakeResponse(200, {"data": [{"is_preferred": True}]})
+    vid = str(url).rstrip("/").rsplit("/", 1)[-1]
+    return FakeResponse(200, {"status": {"video_status": "ready"},
+                              "published": True,
+                              "permalink_url": "/" + vid})
+
+
 class SocialMediaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -69,6 +83,9 @@ class SocialMediaTests(unittest.TestCase):
         cls.client = app_module.app.test_client()
 
     def setUp(self):
+        self._fb_get_patcher = mock.patch.object(
+            self.app.requests, "get", side_effect=_fb_ready_get)
+        self._fb_get_patcher.start()
         for name in (".api_quotas.json", ".api_usage.json", ".social_accounts.json", ".post_history.json",
                      ".caption_templates.json"):
             try:
@@ -82,6 +99,7 @@ class SocialMediaTests(unittest.TestCase):
         self.app._AD_VIDEO_JOBS[JOB_ID] = _dummy_job()
 
     def tearDown(self):
+        self._fb_get_patcher.stop()
         self.app._AD_VIDEO_JOBS.clear()
         for name in (".api_quotas.json", ".api_usage.json", ".env",
                      ".api_keys.json", ".admin_auth.json",
@@ -617,6 +635,8 @@ class SocialMediaTests(unittest.TestCase):
                 return FakeResponse(200, {"status_code": "FINISHED"})
             if (params or {}).get("fields") == "permalink":
                 return FakeResponse(200, {"permalink": "https://www.instagram.com/p/MEDIA9/"})
+            if (params or {}).get("fields") == "status,permalink_url,published":
+                return _fb_ready_get(url, params)
             raise AssertionError("unexpected GET " + url)
 
         extra = {
@@ -1183,6 +1203,9 @@ class SocialMediaTests(unittest.TestCase):
                      headers=None, **kw):
             if url == "https://example.com/photo.jpg":
                 return _PhotoResp(200, jpeg)
+            if (params or {}).get("fields") in (
+                    "status,permalink_url,published", "is_preferred"):
+                return _fb_ready_get(url, params)
             raise AssertionError("unexpected GET " + url)
 
         def fake_post(url, data=None, headers=None, json=None, **kw):
@@ -1488,7 +1511,7 @@ class SocialMediaTests(unittest.TestCase):
                         "thumb is not the extracted JPEG frame")
         self.assertGreater(len(seen["upload"]["thumb"]), 100)
         self.assertIn("https://www.facebook.com/FBVID1", html)
-        self.assertIn("Thumbnail বসানো হয়েছে", html)
+        self.assertIn("থাম্বনেইল বসানো হয়েছে", html)
 
     def test_facebook_product_photo_thumbnail_sent_as_thumb(self):
         self._login()
@@ -1509,6 +1532,9 @@ class SocialMediaTests(unittest.TestCase):
                      headers=None, **kw):
             if url == "https://example.com/photo.jpg":
                 return _PhotoResp(200, jpeg)
+            if (params or {}).get("fields") in (
+                    "status,permalink_url,published", "is_preferred"):
+                return _fb_ready_get(url, params)
             raise AssertionError("unexpected GET " + url)
 
         seen = {}
@@ -1530,7 +1556,7 @@ class SocialMediaTests(unittest.TestCase):
         self.assertEqual(seen["upload"]["thumb"], jpeg)
         self.assertIn("https://www.facebook.com/FBVID1",
                       resp.get_data(as_text=True))
-        self.assertIn("Thumbnail বসানো হয়েছে", resp.get_data(as_text=True))
+        self.assertIn("থাম্বনেইল বসানো হয়েছে", resp.get_data(as_text=True))
 
     def test_facebook_no_thumbnail_source_sends_no_thumb(self):
         self._login()
@@ -1548,7 +1574,7 @@ class SocialMediaTests(unittest.TestCase):
         self.assertEqual(calls[0]["files"], ["source"])
         self.assertIn("https://www.facebook.com/FBVID1",
                       resp.get_data(as_text=True))
-        self.assertNotIn("Thumbnail বসানো হয়েছে",
+        self.assertNotIn("থাম্বনেইল বসানো হয়েছে",
                          resp.get_data(as_text=True))
 
     def _facebook_thumb_rejected_flow(self, thumbnails_ok):
@@ -1597,7 +1623,7 @@ class SocialMediaTests(unittest.TestCase):
         self.assertEqual(thumbs[0]["files"], ["source"])
         self.assertEqual(thumbs[0]["preferred"], "true")
         self.assertIn("https://www.facebook.com/FBVID2", html)
-        self.assertIn("Thumbnail বসানো হয়েছে", html)
+        self.assertIn("থাম্বনেইল বসানো হয়েছে", html)
 
     def test_facebook_thumbnail_fallback_failure_still_posts(self):
         resp, calls = self._facebook_thumb_rejected_flow(False)

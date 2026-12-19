@@ -3375,3 +3375,79 @@ first-comment flow):
   the scheduled one is skipped with the note; bulk-schedule two
   videos and confirm first comment + thumbnail; check the TikTok
   warning with his real account.
+
+## 51. Facebook publish verification (FB_PUBLISH_VERIFY_V1, 2026-12-19, donal: "ঠিক করে দাও — publish যাচাইসহ")
+
+Donal's scheduled post showed "পোস্ট হয়েছে" in history but never
+appeared on the Goince Page (2+ hours). Root cause: the app marked
+success the moment Meta accepted the upload — no `published`
+parameter was sent, publish state was never read back, the history
+link was fabricated from the video ID, and the thumbnail note was
+unverified. A video stuck in processing / unpublished / restricted
+at Meta therefore looked successful. Fixed on the shared publish
+path (post-now, scheduled, bulk, history retry all identical):
+
+- **Explicit publish + verification poll:** upload now sends
+  `published=true`, then polls
+  `GET /{video-id}?fields=status,permalink_url,published` (bounded,
+  36 x 5s ≈ 3 minutes, first check immediate — same pattern as
+  Instagram/TikTok). Only `ready` + `published` is success; an
+  `error` status is an honest Bangla failure with the reason;
+  still-processing / unpublished / unverifiable after the wait is
+  the existing processing-unknown state ("প্রসেস হচ্ছে — নিশ্চিত
+  নয়") with blind retry blocked behind the check-first tick.
+  Ready-but-unpublished during the wait gets one in-place
+  `POST /{video-id}` `published=true` attempt on the SAME video,
+  then polling continues — success is only ever proven by a later
+  status read.
+- **Real permalink:** history stores Meta's `permalink_url`
+  (path form normalised). The constructed ID link is only a
+  fallback and is labelled as such ("লিংকটি ভিডিও ID দিয়ে বানানো");
+  the processing row's link reads "ভিডিওটি দেখুন (যাচাই হয়নি)".
+- **Stuck-video rescue:** every Facebook history result (sent or
+  processing-unknown) has an "অবস্থা যাচাই করুন" button. It
+  re-checks status; ready+unpublished publishes the same video in
+  place (no re-upload, no duplicate), error/processing updates the
+  entry to failed/processing-unknown, and the linked scheduled
+  post is kept in step. This also covers donal's existing stuck
+  entry, which predates verification and is marked sent. A
+  deferred first comment is posted once publish is confirmed.
+- **First comment deferred:** never commented on a possibly
+  unpublished object; processing-unknown records the comment as
+  deferred with an honest note, and the rescue posts it after
+  confirmed publish.
+- **Thumbnail wording:** "থাম্বনেইল বসানো হয়েছে (Facebook-এ যাচাই
+  করা)" only when Meta's thumbnails list shows a preferred
+  thumbnail; otherwise "থাম্বনেইল পাঠানো হয়েছে।"
+- **States/UI:** success / failed / processing-unknown badges and
+  history counts unchanged in shape, now truthful for Facebook too.
+
+- **Tests:** new `tests/test_fb_publish_verify.py` (10 tests, mocked
+  Graph API): published param sent + ready success + real permalink
+  stored, error status failed, processing timeout unknown + retry
+  blocked on both paths + first comment deferred with no comment
+  call, unpublished-during-publish in-place publish with one
+  upload, rescue unpublished (same video, no upload call, history
+  updated, deferred comment pinned), rescue of an old sent entry,
+  rescue still-processing downgrades history to unknown, thumbnail
+  sent-vs-verified wording, permalink fallback labelled, history
+  page badge + rescue button. Older Facebook tests gained a
+  default ready-status Graph mock (their upload mocks predate
+  verification). Full suite: **330 unittest tests PASS** (320
+  baseline + 10 new), `py_compile` clean.
+- **Screenshots:** `frame-samples/fb-publish/fixed_desktop.png`
+  (1440px) + `fixed_mobile.png` (390px), dummy processing-unknown
+  history entry, visually checked: processing badge, unverified
+  link label, honest error/note text, "অবস্থা যাচাই করুন (Goince)"
+  rescue button with no-re-upload explanation, retry warning,
+  0px overflow.
+- **Honest limits:** if the Meta app ("Goince Video Post") is still
+  in development mode, API posts can have limited visibility even
+  when published — verification proves Meta's reported state, not
+  audience visibility; donal should confirm the app is Live. A
+  rights/copyright restriction at Meta will surface as error or
+  unknown, which the app now reports instead of hiding. NOT
+  live-verified on donal's PC: `git pull` + restart, open post
+  history, press "অবস্থা যাচাই করুন" on the stuck Goince post —
+  if it was unpublished it publishes in place; then post one new
+  video and confirm the history success matches the Page.

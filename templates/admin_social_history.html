@@ -47,6 +47,15 @@
 {% if e.error %}<p><span class="badge bad">✕ হয়নি</span> <span class="result-error">{{ e.error_bn }}</span></p>
 <details class="raw-error"><summary>আসল error দেখুন</summary><code>{{ e.error }}</code></details>{% endif %}
 {% if e.results_display %}{{ result_rows(e.results_display) }}{% endif %}
+{% for r in e.results_display or [] %}{% if r.platform_key == "facebook" and r.state in ("sent", "processing_unknown") %}
+<form method="post" action="/admin/social/history" class="fb-verify-form">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="fb_verify">
+<input type="hidden" name="entry_id" value="{{ e.id }}">
+<input type="hidden" name="account_id" value="{{ r.account_id }}">
+<button type="submit" class="secondary">অবস্থা যাচাই করুন ({{ r.label }})</button>
+<span class="muted">Facebook-এ ভিডিওটি আসলেই প্রকাশিত কিনা যাচাই হবে; unpublished থাকলে একই ভিডিও publish হবে — আবার আপলোড হবে না।</span></form>
+{% endif %}{% endfor %}
 {% if e.note %}<p class="muted">{{ e.note }}</p>{% endif %}
 {% if e.processing_labels %}<p class="muted">⚠️ প্রসেস হচ্ছে কিনা নিশ্চিত নয়: {{ e.processing_labels|join(", ") }} — আগে প্ল্যাটফর্মে গিয়ে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার পাঠালে দুইবার পোস্ট হয়ে যেতে পারে।</p>{% endif %}
 {% if e.retry_count or e.processing_labels %}

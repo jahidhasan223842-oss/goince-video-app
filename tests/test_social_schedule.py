@@ -76,6 +76,20 @@ def _tiny_jpeg():
     return buf.getvalue()
 
 
+
+def _fb_ready_get(url, params=None, **kw):
+    """FB_PUBLISH_VERIFY_V1: default Graph status read for mocked
+    Facebook uploads — ready + published + real permalink, and a
+    preferred thumbnail. Tests that patch requests.get themselves
+    override this for their own flow."""
+    if str(url).endswith("/thumbnails"):
+        return FakeResponse(200, {"data": [{"is_preferred": True}]})
+    vid = str(url).rstrip("/").rsplit("/", 1)[-1]
+    return FakeResponse(200, {"status": {"video_status": "ready"},
+                              "published": True,
+                              "permalink_url": "/" + vid})
+
+
 class SocialScheduleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,6 +98,9 @@ class SocialScheduleTests(unittest.TestCase):
         cls.client = app_module.app.test_client()
 
     def setUp(self):
+        self._fb_get_patcher = mock.patch.object(
+            self.app.requests, "get", side_effect=_fb_ready_get)
+        self._fb_get_patcher.start()
         for name in (".api_quotas.json", ".api_usage.json", ".social_accounts.json",
                      ".scheduled_posts.json",
                      ".post_history.json", ".caption_templates.json"):
@@ -99,6 +116,7 @@ class SocialScheduleTests(unittest.TestCase):
         self.app._AD_VIDEO_JOBS[JOB_ID] = _dummy_job()
 
     def tearDown(self):
+        self._fb_get_patcher.stop()
         self.app._AD_VIDEO_JOBS.clear()
         for name in (".api_quotas.json", ".api_usage.json", ".env",
                      ".api_keys.json", ".admin_auth.json",

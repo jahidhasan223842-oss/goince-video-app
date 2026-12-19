@@ -41,6 +41,20 @@ class FakeResponse:
         return self._json
 
 
+
+def _fb_ready_get(url, params=None, **kw):
+    """FB_PUBLISH_VERIFY_V1: default Graph status read for mocked
+    Facebook uploads — ready + published + real permalink, and a
+    preferred thumbnail. Tests that patch requests.get themselves
+    override this for their own flow."""
+    if str(url).endswith("/thumbnails"):
+        return FakeResponse(200, {"data": [{"is_preferred": True}]})
+    vid = str(url).rstrip("/").rsplit("/", 1)[-1]
+    return FakeResponse(200, {"status": {"video_status": "ready"},
+                              "published": True,
+                              "permalink_url": "/" + vid})
+
+
 class SocialProTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -49,6 +63,9 @@ class SocialProTests(unittest.TestCase):
         cls.client = app_module.app.test_client()
 
     def setUp(self):
+        self._fb_get_patcher = mock.patch.object(
+            self.app.requests, "get", side_effect=_fb_ready_get)
+        self._fb_get_patcher.start()
         for name in STATE_FILES:
             try:
                 (ROOT / name).unlink()
@@ -69,6 +86,7 @@ class SocialProTests(unittest.TestCase):
         self.app._live_reset_state()
 
     def tearDown(self):
+        self._fb_get_patcher.stop()
         self.app._AD_VIDEO_JOBS.clear()
         self.app._live_reset_state()
         for name in STATE_FILES + (".env", ".api_keys.json", ".admin_auth.json",

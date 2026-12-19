@@ -8075,6 +8075,196 @@ def _tiktok_schedule_warning(account_ids):
 
 # -- Publishers: each returns (ok, post_url_or_None, error_or_None) -------
 
+# FB_PUBLISH_VERIFY_V1 (2026-12-19, donal: "ঠিক করে দাও — publish
+# যাচাইসহ"): an accepted Facebook upload is NOT a published post.
+# Meta may keep processing, error out, or leave the video
+# unpublished — the app used to say "পোস্ট হয়েছে" on upload accept
+# alone, so a stuck video looked successful for hours while never
+# appearing on the Page. Now: explicit published=true on upload,
+# then poll status/permalink_url/published (bounded, ~3 minutes
+# like Instagram/TikTok); only ready+published is success, an error
+# status is an honest failure, and still-processing / unpublished /
+# unverifiable is processing-unknown (blind retry blocked, rescue
+# via history "অবস্থা যাচাই করুন" — never a re-upload).
+_FB_VERIFY_ATTEMPTS = 36
+_FB_VERIFY_DELAY_SECONDS = 5
+
+
+def _fb_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value or "").strip().lower()
+    if text in ("true", "1", "yes"):
+        return True
+    if text in ("false", "0", "no"):
+        return False
+    return None
+
+
+def _fb_permalink(video_id, raw):
+    """(url, is_real_permalink). Meta's permalink_url may be a path."""
+    text = str(raw or "").strip()
+    if text.startswith("http://") or text.startswith("https://"):
+        return text, True
+    if text.startswith("/"):
+        return "https://www.facebook.com" + text, True
+    return "https://www.facebook.com/" + str(video_id), False
+
+
+def _social_facebook_video_status(token, video_id):
+    """One status read. Returns (kind, info, error) where kind is
+    ready / unpublished / processing / error / unknown. info carries
+    url (real permalink when Meta gave one), permalink_real and the
+    raw video_status. Never raises."""
+    info = {"url": None, "permalink_real": False, "video_status": "",
+            "published": None}
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/" + str(video_id),
+            params={"fields": "status,permalink_url,published",
+                    "access_token": token}, timeout=30)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or not isinstance(body, dict) \
+                or isinstance(body.get("error"), dict):
+            return "unknown", info, _social_error_text(
+                body, f"Facebook অবস্থা যাচাই ব্যর্থ (HTTP {resp.status_code})")
+        status = body.get("status")
+        if isinstance(status, dict):
+            video_status = str(status.get("video_status")
+                               or status.get("status") or "").strip().lower()
+            status_error = str(status.get("error") or
+                               status.get("message") or "").strip()
+        else:
+            video_status = str(status or "").strip().lower()
+            status_error = ""
+        published = _fb_bool(body.get("published"))
+        url, real = _fb_permalink(video_id, body.get("permalink_url"))
+        info.update({"url": url, "permalink_real": real,
+                     "video_status": video_status, "published": published})
+        if video_status in ("error", "failed", "failure"):
+            return "error", info, (status_error or
+                                   "Facebook ভিডিও প্রসেস করতে পারেনি।")
+        if video_status == "ready":
+            if published is True:
+                return "ready", info, None
+            if published is False:
+                return "unpublished", info, None
+            return "unknown", info, ("Facebook ভিডিও ready বলেছে, কিন্তু "
+                                     "published কিনা জানায়নি।")
+        # processing / uploading / transcoding / anything else: not
+        # proven published yet.
+        return "processing", info, None
+    except Exception as exc:
+        return "unknown", info, ("Facebook-এ সংযোগ ব্যর্থ: "
+                                 + _social_clean_log(str(exc))[:240])
+
+
+def _social_facebook_publish_existing(token, video_id):
+    """Publish an already-uploaded video in place (no re-upload, no
+    duplicate). Returns (ok, error)."""
+    try:
+        resp = requests.post(
+            _social_graph_base() + "/" + str(video_id),
+            data={"published": "true", "access_token": token}, timeout=60)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or isinstance(body.get("error"), dict):
+            return False, _social_error_text(
+                body, f"Facebook publish ব্যর্থ (HTTP {resp.status_code})")
+        return True, None
+    except Exception as exc:
+        return False, ("Facebook-এ সংযোগ ব্যর্থ: "
+                       + _social_clean_log(str(exc))[:240])
+
+
+def _social_facebook_verify_published(token, video_id, attempts=None,
+                                      delay=None, allow_publish=True):
+    """Poll until the video is proven ready+published, proven error,
+    or the bounded wait runs out. A ready-but-unpublished video gets
+    one in-place publish attempt, then polling continues.
+    Returns (state, url, error, note): state is sent / failed /
+    processing_unknown. url is Meta's real permalink when available,
+    otherwise the constructed ID link with an honest note."""
+    attempts = _FB_VERIFY_ATTEMPTS if attempts is None else max(1, int(attempts))
+    delay = _FB_VERIFY_DELAY_SECONDS if delay is None else delay
+    fallback_url, _real = _fb_permalink(video_id, "")
+    last_kind, last_error, publish_error = "processing", None, None
+    publish_tried = False
+    url = fallback_url
+    permalink_real = False
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(delay)
+        kind, info, err = _social_facebook_video_status(token, video_id)
+        last_kind = kind
+        if info.get("url"):
+            url = info["url"]
+            permalink_real = bool(info.get("permalink_real"))
+        if kind == "ready":
+            note = None
+            if not permalink_real:
+                note = ("লিংকটি Facebook-এর permalink নয় — ভিডিও ID দিয়ে "
+                        "বানানো লিংক।")
+            return "sent", url, None, note
+        if kind == "error":
+            return "failed", url, (
+                "Facebook ভিডিওটি প্রকাশ করতে পারেনি: "
+                + str(err or "processing error")), None
+        if err:
+            last_error = err
+        if kind == "unpublished" and allow_publish and not publish_tried:
+            publish_tried = True
+            ok, perr = _social_facebook_publish_existing(token, video_id)
+            if not ok:
+                publish_error = perr
+            # Whether the publish call was accepted or not, only a
+            # later ready+published status read proves success.
+            continue
+    if last_kind == "unpublished":
+        detail = "ভিডিওটি Facebook-এ unpublished অবস্থায় আছে"
+        if publish_error:
+            detail += " এবং publish করার চেষ্টা ব্যর্থ হয়েছে (" + str(publish_error) + ")"
+    elif last_kind == "unknown":
+        detail = "Facebook থেকে ভিডিওর অবস্থা যাচাই করা যায়নি"
+        if last_error:
+            detail += " (" + str(last_error) + ")"
+    else:
+        detail = "Facebook এখনো ভিডিও প্রসেস করছে"
+    error = (detail + " (ভিডিও ID " + str(video_id) + ") — পোস্টটি Page-এ "
+             "গেছে কিনা নিশ্চিত নয়। আগে Facebook Page-এ গিয়ে দেখুন; না দেখে "
+             "আবার পাঠাবেন না, দুইবার পোস্ট হয়ে যেতে পারে। হিস্ট্রি থেকে "
+             "“অবস্থা যাচাই করুন” চাপলে একই ভিডিও যাচাই/publish হবে, আবার "
+             "আপলোড হবে না।")
+    note = None
+    if not permalink_real:
+        note = "লিংকটি ভিডিও ID দিয়ে বানানো — Facebook-এর permalink যাচাই হয়নি।"
+    return "processing_unknown", url, error, note
+
+
+def _social_facebook_thumbnail_note(token, video_id, sent_ok=True,
+                                    sent_error=None):
+    """Honest thumbnail wording: "বসানো হয়েছে" only when Meta's
+    thumbnails list shows a preferred thumbnail; otherwise the
+    thumbnail was merely sent. Never raises."""
+    if not sent_ok:
+        return "Thumbnail বসানো যায়নি: " + str(sent_error or "")
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/" + str(video_id) + "/thumbnails",
+            params={"fields": "is_preferred", "access_token": token},
+            timeout=30)
+        body = _social_http_ok(resp)
+        rows = body.get("data") if isinstance(body, dict) else None
+        if resp.status_code == 200 and isinstance(rows, list) and any(
+                isinstance(r, dict) and _fb_bool(r.get("is_preferred"))
+                for r in rows):
+            return "থাম্বনেইল বসানো হয়েছে (Facebook-এ যাচাই করা)।"
+    except Exception:
+        pass
+    return "থাম্বনেইল পাঠানো হয়েছে।"
+
+
 def _social_facebook_video_upload(page_id, token, title, description, video_path, thumb_path=None):
     """One multipart upload to graph-video. Returns (ok, video_id, error).
     SOCIAL_FB_THUMB_V1: a custom thumbnail rides along as the `thumb`
@@ -8092,7 +8282,10 @@ def _social_facebook_video_upload(page_id, token, title, description, video_path
                               _THUMB_EXTS.get(Path(thumb_path).suffix.lower(), "image/jpeg"))
         resp = requests.post(
             "https://graph-video.facebook.com/" + _SOCIAL_GRAPH_VERSION + "/" + str(page_id) + "/videos",
-            data={"access_token": token, "title": title, "description": description},
+            # FB_PUBLISH_VERIFY_V1: say publish explicitly — never rely
+            # on Meta's default (the stuck-post fault).
+            data={"access_token": token, "title": title,
+                  "description": description, "published": "true"},
             files=files, timeout=600)
         body = _social_http_ok(resp)
         if resp.status_code != 200 or not body.get("id"):
@@ -8159,6 +8352,8 @@ def _social_publish_facebook(acct, video_path, caption, data, meta=None):
             thumb_path = None
     ok, video_id, err = _social_facebook_video_upload(
         acct["remote_id"], token, title, description, video_path, thumb_path)
+    thumb_sent = thumb_path is not None
+    thumb_error = None
     if not ok:
         # Rejected because of the thumbnail? Upload again without it,
         # then set the thumbnail on the live video instead.
@@ -8167,12 +8362,31 @@ def _social_publish_facebook(acct, video_path, caption, data, meta=None):
                 acct["remote_id"], token, title, description, video_path, None)
             if ok:
                 tok, terr = _social_facebook_thumbnail(token, video_id, thumb_path)
-                note = ("Thumbnail বসানো হয়েছে।" if tok
-                        else "ভিডিও পোস্ট হয়েছে, তবে Thumbnail বসানো যায়নি: " + str(terr))
-                return True, "https://www.facebook.com/" + video_id, None, note
-        return False, None, err, None
-    note = "Thumbnail বসানো হয়েছে।" if thumb_path is not None else None
-    return True, "https://www.facebook.com/" + video_id, None, note
+                thumb_sent, thumb_error = tok, terr
+            else:
+                return False, None, err, None
+        else:
+            return False, None, err, None
+    # FB_PUBLISH_VERIFY_V1: upload accept is not publish. Poll the
+    # video status; only ready+published is success (post-now,
+    # scheduled, bulk and history retry all share this path).
+    state, url, verify_err, verify_note = \
+        _social_facebook_verify_published(token, video_id)
+    notes = []
+    if thumb_path is not None:
+        if state == "sent":
+            notes.append(_social_facebook_thumbnail_note(
+                token, video_id, thumb_sent, thumb_error))
+        elif thumb_sent:
+            notes.append("থাম্বনেইল পাঠানো হয়েছে।")
+        else:
+            notes.append("Thumbnail বসানো যায়নি: " + str(thumb_error or ""))
+    if verify_note:
+        notes.append(verify_note)
+    note = " ".join(notes) or None
+    if state == "sent":
+        return True, url, None, note
+    return False, url, verify_err, note, state
 
 
 def _social_publish_instagram(acct, video_path, caption, data, meta=None):
@@ -8892,6 +9106,139 @@ def _post_history_retry(entry_id, confirm_processing=False):
     return ok, message
 
 
+def _post_history_fb_verify(entry_id, account_id=""):
+    """FB_PUBLISH_VERIFY_V1 rescue: re-check one Facebook history
+    result against Meta. Ready+unpublished publishes the SAME video
+    in place (no re-upload, no duplicate); the history entry (and
+    its scheduled post, when linked) is updated to the proven state.
+    Also covers older entries marked "sent" before verification
+    existed — exactly donal's stuck post. Returns (ok, message)."""
+    entry = next((e for e in _post_history()
+                  if str(e.get("id")) == str(entry_id)), None)
+    if not entry:
+        return False, "হিস্ট্রির পোস্টটি পাওয়া যায়নি।"
+    results = entry.get("results") if isinstance(entry.get("results"), list) else []
+    target = None
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        key = str(r.get("platform_key") or
+                  str(r.get("account_id") or "").split(":", 1)[0])
+        if key != "facebook":
+            continue
+        if account_id and str(r.get("account_id") or "") != str(account_id):
+            continue
+        if _result_state(r) not in ("sent", "processing_unknown"):
+            continue
+        target = r
+        break
+    if target is None:
+        return False, "এই পোস্টে যাচাই করার মতো Facebook ফলাফল নেই।"
+    acct = _social_account(str(target.get("account_id") or ""))
+    if not acct:
+        return False, ("Facebook অ্যাকাউন্টটি পাওয়া যায়নি — আবার Connect "
+                       "করে তারপর যাচাই করুন।")
+    data = _social_load()
+    token, err = _social_access_token(acct, data)
+    if err:
+        return False, "অবস্থা যাচাই করা যায়নি: " + str(err)
+    remote_id = _social_result_remote_id(
+        "facebook", target.get("url"), target.get("remote_id"))
+    if not remote_id:
+        return False, ("ভিডিওর ID সংরক্ষিত নেই, তাই অবস্থা যাচাই করা "
+                       "যায়নি।")
+    # Shorter bounded wait than a fresh publish: this is a re-check,
+    # and an unpublished video gets its in-place publish attempt
+    # inside the verify loop.
+    state, url, verify_err, verify_note = \
+        _social_facebook_verify_published(token, remote_id, attempts=13)
+    updated = dict(target)
+    updated.update({"ok": state == "sent", "state": state, "url": url,
+                    "remote_id": remote_id,
+                    "error": _social_clean_log(verify_err) if verify_err else None})
+    old_note = str(target.get("note") or "")
+    if state == "sent" and "বানানো" in old_note and not verify_note:
+        # The fallback-link label is stale once a real permalink is in.
+        old_note = " ".join(s for s in old_note.split("। ")
+                            if "বানানো" not in s).strip()
+    notes = [n for n in (old_note, verify_note) if n]
+    updated["note"] = " ".join(notes) or None
+    fc_message = ""
+    if state == "sent":
+        fc_cfg = entry.get("first_comment") \
+            if isinstance(entry.get("first_comment"), dict) else {}
+        fc_state = target.get("first_comment") \
+            if isinstance(target.get("first_comment"), dict) else {}
+        if fc_cfg.get("enabled") and fc_state.get("status") == "deferred":
+            fc_result = _social_first_comment(acct, updated, fc_cfg, data)
+            updated["first_comment"] = fc_result
+            fc_message = str(fc_result.get("message") or "")
+            if fc_message:
+                updated["note"] = ((str(updated["note"]) + " ")
+                                   if updated.get("note") else "") + fc_message
+    # Persist into history (reload under the lock; network work above
+    # stayed outside it).
+    with _SOCIAL_PRO_LOCK:
+        hist = _social_pro_load(_POST_HISTORY_FILE, "posts")
+        for e in hist["posts"]:
+            if not isinstance(e, dict) or str(e.get("id")) != str(entry_id):
+                continue
+            rows = e.get("results") if isinstance(e.get("results"), list) else []
+            for i, r in enumerate(rows):
+                if isinstance(r, dict) and str(r.get("account_id") or "") == \
+                        str(target.get("account_id") or ""):
+                    rows[i] = updated
+                    break
+            e["results"] = rows
+            e["ok_count"] = sum(1 for r in rows if _result_state(r) == "sent")
+            e["fail_count"] = sum(1 for r in rows if _result_state(r) == "failed")
+            e["skipped_count"] = sum(
+                1 for r in rows if _result_state(r) == "skipped_duplicate")
+            e["unknown_count"] = sum(
+                1 for r in rows if _result_state(r) == "processing_unknown")
+            break
+        _social_pro_save(_POST_HISTORY_FILE, hist)
+    # Keep the linked scheduled post in step, when there is one.
+    scheduled_id = str(entry.get("scheduled_post_id") or "")
+    if scheduled_id:
+        try:
+            with _SCHEDULE_LOCK:
+                sched = _schedule_load()
+                for post in sched.get("posts", []):
+                    if not isinstance(post, dict) or \
+                            str(post.get("id") or "") != scheduled_id:
+                        continue
+                    rows = post.get("results") \
+                        if isinstance(post.get("results"), list) else []
+                    for i, r in enumerate(rows):
+                        if isinstance(r, dict) and \
+                                str(r.get("account_id") or "") == \
+                                str(target.get("account_id") or ""):
+                            rows[i] = updated
+                            break
+                    post["results"] = rows
+                    status, final_error = _schedule_status(rows, None)
+                    post["status"] = status
+                    post["error"] = final_error
+                    _schedule_save(sched)
+                    break
+        except Exception:
+            pass
+    label = str(target.get("label") or "Facebook Page")
+    if state == "sent":
+        message = ("✅ যাচাই হয়েছে — “" + label + "”-এর ভিডিওটি এখন "
+                   "Facebook Page-এ প্রকাশিত। আবার আপলোড করা হয়নি।")
+        if fc_message:
+            message += " " + fc_message
+        return True, message
+    if state == "failed":
+        return False, ("✕ যাচাইয়ে দেখা গেছে Facebook ভিডিওটি প্রকাশ করতে "
+                       "পারেনি — হিস্ট্রিতে ব্যর্থ হিসেবে চিহ্নিত করা হয়েছে। "
+                       + str(verify_err or ""))
+    return False, ("⚠️ এখনো নিশ্চিত নয় — " + str(verify_err or
+                   "Facebook এখনো প্রসেস করছে।"))
+
+
 # SOCIAL_ADVANCED_POST_V1 (2026-12-19): advanced post composer.
 # Drafts + insights cache are local user data (chmod 600, gitignored,
 # no tokens). Insights are only ever provider-returned numbers; when a
@@ -9065,7 +9412,7 @@ def _social_result_remote_id(platform, url, remote_id=""):
         return str(remote_id)
     text = str(url or "")
     if platform == "facebook":
-        m = re.search(r"facebook\.com/(?:[^/?#]+/videos/|video\.php\?v=)?(\d{5,})", text)
+        m = re.search(r"facebook\.com/(?:[^/?#]+/(?:videos|posts)/|video\.php\?v=)?([A-Za-z0-9_-]{5,})", text)
         return m.group(1) if m else ""
     if platform == "youtube":
         m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{6,})", text)
@@ -9088,6 +9435,14 @@ def _social_first_comment(acct, result, first_comment, data):
     if not cfg["text"]:
         return {"status": "skipped",
                 "message": "প্রথম কমেন্ট চালু ছিল, কিন্তু লিংক/লেখা দেওয়া হয়নি।"}
+    if _result_state(result or {}) == "processing_unknown":
+        # FB_PUBLISH_VERIFY_V1: never comment on a possibly
+        # unpublished object. The comment is deferred honestly; the
+        # history rescue posts it once publish is confirmed.
+        return {"status": "deferred",
+                "message": "প্রথম কমেন্ট এখনো বসানো হয়নি — পোস্ট প্রকাশ "
+                           "নিশ্চিত হলে হিস্ট্রি থেকে “অবস্থা যাচাই করুন” "
+                           "চাপলেই কমেন্টটি বসবে।"}
     platform = str((acct or {}).get("platform") or "")
     remote_id = _social_result_remote_id(
         platform, (result or {}).get("url"), (result or {}).get("remote_id"))
@@ -10023,7 +10378,7 @@ def _schedule_send_post(post):
                               "remote_id": _social_result_remote_id(
                                   platform_key, url),
                               "error": _social_clean_log(err) if err else None}
-                    if ok and fc.get("enabled"):
+                    if (ok or state == "processing_unknown") and fc.get("enabled"):
                         fc_result = _social_first_comment(acct, result, fc, data)
                         result["first_comment"] = fc_result
                         if fc_result.get("message"):
@@ -11961,7 +12316,7 @@ def _admin_social_post_page():
                                   "note": note,
                                   "remote_id": _social_result_remote_id(platform_key, url),
                                   "error": _social_clean_log(err) if err else None}
-                        if ok and first_comment["enabled"]:
+                        if (ok or state == "processing_unknown") and first_comment["enabled"]:
                             fc = _social_first_comment(
                                 acct, result, first_comment, data)
                             result["first_comment"] = fc
@@ -12235,6 +12590,12 @@ def _admin_social_history_page():
             _ok, message = _post_history_retry(
                 request.form.get("entry_id", ""),
                 confirm_processing=request.form.get("confirm_processing") == "1")
+        elif request.form.get("action") == "fb_verify":
+            # FB_PUBLISH_VERIFY_V1: rescue/re-check a Facebook video
+            # in place — same video, never a re-upload.
+            _ok, message = _post_history_fb_verify(
+                request.form.get("entry_id", ""),
+                request.form.get("account_id", ""))
         else:
             message = "সঠিক কাজ নির্বাচন করুন।"
     titles = {v["name"]: str(v.get("title") or "")
