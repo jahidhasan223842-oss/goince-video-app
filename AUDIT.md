@@ -3700,3 +3700,77 @@ path (post-now, scheduled, bulk, history retry all identical):
   Not live-verified on donal's PC/phone or against a real product
   URL / real TTS key — `git pull` + restart, then check generate
   preview with a real link, শুনুন, batch, and scheduled tabs/bulk.
+
+## 55. Multi-platform loop live (MULTI_LIVE_V1, 2026-12-20, donal: "এইভাবেই বানিয়ে দাও")
+
+- **What donal asked:** from `/admin/social/live`, go live on many
+  social media at once, like/comment options, and while live comment
+  separately per platform or on all together. Demo approved first
+  (`frame-samples/multi-live/demo_multi_live.html`), then built as-is.
+- **Setup (demo order):** video picker with frame preview → destination
+  multi-select cards (Facebook Page / YouTube / TikTok / Instagram /
+  Custom RTMP) with real logo, connected account name/avatar + logo
+  badge, per-card session Server URL (non-persistent/custom) and
+  Stream Key fields (masked, saved key = leave blank), tick to include
+  → auto-stop chips (বন্ধ করবো না / ৩০ / ৬০ / ১২০ মিনিট, default ৬০)
+  → recorded-video label + auto-reconnect toggles → bandwidth warning
+  (~৪–৬ Mbps upload per destination, title reminder, app+PC must stay
+  running) → start button counting selected destinations
+  ("🔴 ৩ জায়গায় লাইভ শুরু করুন", disabled until video + ≥1 tick).
+- **Engine:** one FFmpeg process PER destination (not one tee
+  fan-out): a destination failing validation (missing key, YouTube
+  gate) or crashing never blocks/kills the others; per-destination
+  log tail (redacted), auto-reconnect max 3 × 10s, stop-one,
+  restart-one (in-memory context), stop-all, auto-stop. Single-live
+  path unchanged and mutually exclusive with multi. History: one row
+  per destination (group_id + multi flag). Keys: same
+  `.live_keys.json` storage/masking/redaction; session keys never
+  persisted.
+- **Dashboard:** LIVE pill + elapsed clock + health text + stop-all;
+  per-destination stat cards (লাইভ চলছে / সংযোগ হচ্ছে / বন্ধ হয়ে
+  গেছে + reason, viewers/likes/comments, stop-one / restart-one).
+  Numbers only where the API provides them (Facebook live_views +
+  likes/comments summary; YouTube concurrentViewers + likeCount);
+  TikTok/Instagram honestly "—".
+- **Unified comments:** Facebook live comments (Graph
+  `/{page-id}/live_videos` discovery → `/{live-id}/comments`) +
+  YouTube live chat (`liveBroadcasts` active → `liveChat/messages`
+  with page token) merged newest-first, deduped, platform logo badge,
+  filter tabs সব/Facebook/YouTube with counts, 8s polling
+  (`GET /admin/social/live/comments.json`, admin-only, throttled).
+  TikTok/Instagram honest note: no comment API, live only. Discovery
+  failure = honest Bangla error, never invented comments/numbers.
+- **Reply:** target সবগুলোতে / শুধু Facebook / শুধু YouTube, editable
+  saved quick-reply chips (`.live_quick_replies.json`, chmod 600,
+  gitignored), pin tick (Facebook pin attempt; YouTube chat has no
+  pin API — said honestly), per-target success/failure message —
+  never claims sent when the API failed. `POST
+  /admin/social/live/reply`, admin + CSRF. YouTube connect scope now
+  also requests `youtube.force-ssl` (needed to post live chat);
+  an older token without it fails honestly per target until reconnect.
+- **Safety preserved:** YouTube gate blocks only the YouTube
+  destination until "আমার চ্যানেল ফিরে এসেছে" is ticked; recorded-video
+  label burned in; keys masked/gitignored/stripped from logs and
+  status/comments payloads; app+PC-running note.
+- **Tests:** 17 new in `tests/test_multi_live.py` (one FFmpeg per
+  destination, one-fails-others-continue, YouTube gate isolation,
+  stop-one/all, restart-one, reconnect-only-crashed, comment
+  parse/merge, poll stats + honest discovery error, reply
+  all/single/pin/honest failure, quick replies, page + endpoint
+  auth/CSRF, key/token absence). One older assertion updated for the
+  new start-button label ("লাইভ শুরু করুন"). Full suite **384 PASS**
+  (367 + 17), `py_compile` clean. Headless-Chromium click-tests
+  15/15 (dest ticks + start count, YouTube gate note, dashboard
+  cards, comments render/filter, quick chip, stop/restart buttons);
+  0px overflow at 1440/390. Screenshots (dummy data, comments payload
+  intercepted): `frame-samples/multi-live/real_{setup,dashboard}_{desktop,mobile}.png`.
+- **Honest limits:** TikTok/Instagram comments/viewers/likes are not
+  available via API — live only. Facebook comment read/reply and
+  YouTube chat reply depend on token permissions (FB
+  pages_read_engagement/pages_manage_posts; YT force-ssl scope —
+  reconnect may be needed). Live discovery needs the platform live to
+  actually be LIVE (Facebook Live Producer Go Live, Instagram Go live
+  click). Upload bandwidth and one encode per destination on donal's
+  PC. Not live-verified on donal's PC — `git pull` + restart, tick
+  Facebook + one more destination with real keys, start, check both
+  platforms, comments panel, reply all + single, stop-one.

@@ -7836,7 +7836,7 @@ def _social_auth_url(platform, client, state):
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
             "client_id": client_id, "redirect_uri": redirect_uri,
             "state": state, "response_type": "code",
-            "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly",
+            "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl",
             "access_type": "offline", "prompt": "consent",
         })
     return ""
@@ -11786,6 +11786,7 @@ def _live_reset_state():
                             "restart": None, "reconnect_attempts": 0,
                             "reconnect_at": None})
         _LIVE_STATE["log"].clear()
+    _live_multi_reset_state()
 
 
 def _live_terminate_proc(proc):
@@ -11868,6 +11869,8 @@ def _live_start(video_name, destination, duration_minutes=0, label_on=True, sess
     with _LIVE_LOCK:
         if _LIVE_STATE["status"] in ("starting", "live"):
             return False, "একটি লাইভ ইতিমধ্যে চলছে — আগে সেটি বন্ধ করুন।"
+    if _live_multi_active_dests():
+        return False, "মাল্টি লাইভ ইতিমধ্যে চলছে — আগে সেটি বন্ধ করুন।"
     meta = _LIVE_DESTINATIONS[destination]
     keys = _live_load_keys()
     if destination == "youtube" and not keys.get("youtube_restored"):
@@ -12109,6 +12112,7 @@ def _live_worker():
         time.sleep(_LIVE_TICK_SECONDS)
         try:
             _live_monitor_tick()
+            _live_multi_monitor_tick()
         except Exception:
             continue
 
@@ -12133,6 +12137,8 @@ def _live_stop_on_exit():
             proc = _LIVE_STATE["proc"]
         if proc is not None and proc.poll() is None:
             _live_terminate_proc(proc)
+        for dest in _live_multi_active_dests():
+            _live_multi_stop_one(dest)
     except Exception:
         pass
 
@@ -12180,6 +12186,947 @@ def _live_status():
 def _live_history():
     """Past live sessions, newest first (from the sessions file)."""
     return _live_load_sessions()[:10]
+
+
+
+# -- MULTI_LIVE_V1 (2026-12-20): one video live on many destinations --
+# Donal approved the demo ("এইভাবেই বানিয়ে দাও"): multi-select
+# destinations, per-destination status, unified Facebook + YouTube
+# comments, reply to all or one. Design choices:
+# - One FFmpeg process PER destination (not one tee fan-out): a
+#   destination failing/dropping never kills the others, stop-one and
+#   restart-one are exact, and each keeps the existing auto-reconnect
+#   (max 3, 10s apart). Cost: one encode per destination + upload
+#   bandwidth per destination (~4-6 Mbps each) — warned in the UI.
+# - Comments: Facebook live video comments (Graph API) + YouTube live
+#   chat (liveChatMessages) only. TikTok/Instagram have no comment API
+#   — the UI says so honestly; their viewer/like numbers stay "—".
+# - Reply: Facebook POST /{live-video-id}/comments (+ pin attempt);
+#   YouTube liveChatMessages.insert (needs the youtube.force-ssl
+#   scope — added to the connect scope for future reconnects; an old
+#   token without it gets an honest per-target failure, never a fake
+#   "sent"). YouTube has no pin API for chat messages here.
+# - Discovery: the running live is found via the connected account
+#   (FB: /{page-id}/live_videos status LIVE; YT: liveBroadcasts
+#   active). If it cannot be found, comments show an honest error.
+# - Stream keys: same storage/masking/redaction as single live.
+_LIVE_QUICK_FILE = _ADMIN_ROOT / ".live_quick_replies.json"
+_LIVE_COMMENT_PLATFORMS = ("facebook", "youtube")
+_LIVE_COMMENT_POLL_SECONDS = 8
+_LIVE_QUICK_DEFAULTS = [
+    "দাম জানতে ইনবক্স করুন",
+    "ক্যাশ অন ডেলিভারি আছে",
+    "অর্ডার লিংক কমেন্টে",
+]
+_LIVE_MULTI = {
+    "status": "off",            # off | live | stopped | failed
+    "group_id": "",
+    "video": "",
+    "started_at": None,
+    "duration_minutes": 0,
+    "label_on": True,
+    "auto_reconnect": True,
+    "dests": {},                # dest -> per-destination state dict
+    "comments": [],             # merged FB+YT comments, newest first
+    "comment_state": {"fb_live_id": "", "yt_chat_id": "", "yt_video_id": "",
+                      "yt_page_token": "", "last_poll": 0.0, "errors": {}},
+    "last_reply": "",
+}
+
+
+def _live_multi_reset_state():
+    """Test helper: drop multi-live state (never kills a real process —
+    tests stop it first via _live_multi_stop_all)."""
+    with _LIVE_LOCK:
+        _LIVE_MULTI.update({
+            "status": "off", "group_id": "", "video": "",
+            "started_at": None, "duration_minutes": 0, "label_on": True,
+            "auto_reconnect": True, "dests": {}, "comments": [],
+            "comment_state": {"fb_live_id": "", "yt_chat_id": "",
+                              "yt_video_id": "", "yt_page_token": "",
+                              "last_poll": 0.0, "errors": {}},
+            "last_reply": "",
+        })
+
+
+def _live_multi_active_dests():
+    """Destination keys currently starting/live in multi mode."""
+    with _LIVE_LOCK:
+        return [d for d, s in _LIVE_MULTI["dests"].items()
+                if s.get("status") in ("starting", "live")]
+
+
+def _live_any_active():
+    with _LIVE_LOCK:
+        single = _LIVE_STATE["status"] in ("starting", "live")
+    return single or bool(_live_multi_active_dests())
+
+
+def _live_validate_video(video_name):
+    """(video_path, error) — same rules as single live."""
+    video_name = str(video_name or "").strip()
+    if not video_name or Path(video_name).name != video_name \
+            or not video_name.startswith("product_ad_") \
+            or not video_name.endswith(".mp4"):
+        return None, "সঠিক তৈরি ভিডিও নির্বাচন করুন।"
+    video_path = OUT / video_name
+    if not video_path.is_file():
+        return None, "ভিডিও ফাইল পাওয়া যায়নি: " + video_name
+    return video_path, ""
+
+
+def _live_destination_full_url(destination, session_key="", session_url=""):
+    """(full_rtmp_url, error) for one destination, honouring the
+    YouTube channel gate. The full URL carries the key — memory only,
+    never logged/shown (see _live_clean_log)."""
+    destination = str(destination or "").strip()
+    if destination not in _LIVE_DESTINATIONS:
+        return "", "সঠিক গন্তব্য নির্বাচন করুন।"
+    meta = _LIVE_DESTINATIONS[destination]
+    keys = _live_load_keys()
+    if destination == "youtube" and not keys.get("youtube_restored"):
+        return "", ("YouTube লাইভ চালু করা যাবে না — Goince চ্যানেলটি "
+                    "2026-10-10 তারিখে YouTube সরিয়ে দিয়েছে। চ্যানেল ফিরে "
+                    "এলে “আমার চ্যানেল ফিরে এসেছে” টিক দিয়ে চালু করুন।")
+    saved_url, saved_key = _live_destination_saved(destination)
+    key = str(session_key or "").strip() or saved_key
+    if not key:
+        return "", (meta["label"] + " — Stream Key পাওয়া যায়নি। কার্ডে "
+                    "এই লাইভের Key বসান, অথবা নিচে সংরক্ষণ করুন।")
+    rtmp_url = str(session_url or "").strip() or saved_url \
+        or meta.get("default_rtmp") or ""
+    if rtmp_url and not rtmp_url.startswith(("rtmp://", "rtmps://")):
+        return "", meta["label"] + " — Server URL সঠিক নয় (rtmp:// বা rtmps:// দিয়ে শুরু হতে হবে)।"
+    if not rtmp_url:
+        return "", (meta["label"] + " — Server URL পাওয়া যায়নি। লাইভ "
+                    "শুরুর আগে প্ল্যাটফর্ম থেকে Server URL + Key বসান।")
+    full_url = _live_join_rtmp(rtmp_url, key)
+    if not full_url:
+        return "", meta["label"] + " — Server URL বা Key সঠিক নয়।"
+    return full_url, ""
+
+
+def _live_multi_reader(destination, proc):
+    """Drain one destination's ffmpeg stderr into its own log tail."""
+    try:
+        stream = proc.stderr
+        if stream is None:
+            return
+        for line in stream:
+            with _LIVE_LOCK:
+                state = _LIVE_MULTI["dests"].get(destination)
+                if state is not None:
+                    state["log"].append(_live_clean_log(line.rstrip("\n")))
+    except Exception:
+        pass
+
+
+def _live_multi_spawn(destination, state, remaining_seconds=0):
+    """Spawn (or respawn) one destination's FFmpeg. Returns True when
+    the process started. Caller holds no lock."""
+    cmd = _live_build_command(Path(state["restart"]["video_path"]),
+                              state["restart"]["full_url"],
+                              bool(state.get("label_on")),
+                              int(remaining_seconds or 0))
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True,
+                                bufsize=1, start_new_session=True)
+    except Exception as exc:
+        with _LIVE_LOCK:
+            state["status"] = "failed"
+            state["error"] = "FFmpeg চালু করা যায়নি: " + _live_clean_log(str(exc))
+        return False
+    reader = threading.Thread(target=_live_multi_reader,
+                              args=(destination, proc), daemon=True)
+    with _LIVE_LOCK:
+        state["proc"] = proc
+        state["reader"] = reader
+        state["status"] = "starting"
+        state["spawned_at"] = time.time()
+        if state.get("session"):
+            state["session"]["status"] = "starting"
+            state["session"]["pid"] = proc.pid
+    reader.start()
+    return True
+
+
+def _live_multi_start(video_name, destinations, duration_minutes=0,
+                      label_on=True, session_keys=None, session_urls=None,
+                      auto_reconnect=True):
+    """Start the same video live on every selected destination at
+    once. Returns (ok, message, results) where results maps each
+    destination to (ok, message). A destination that fails validation
+    or spawn never blocks the others."""
+    session_keys = session_keys or {}
+    session_urls = session_urls or {}
+    try:
+        duration_minutes = int(duration_minutes or 0)
+    except (TypeError, ValueError):
+        duration_minutes = 0
+    if duration_minutes not in _LIVE_DURATIONS:
+        duration_minutes = 0
+    video_path, error = _live_validate_video(video_name)
+    if error:
+        return False, error, {}
+    dests = []
+    for dest in destinations or []:
+        dest = str(dest or "").strip()
+        if dest in _LIVE_DESTINATIONS and dest not in dests:
+            dests.append(dest)
+    if not dests:
+        return False, "কমপক্ষে একটা গন্তব্যে টিক দিন — কোথায় লাইভ যাবে বাছুন।", {}
+    with _LIVE_LOCK:
+        single_busy = _LIVE_STATE["status"] in ("starting", "live")
+    if single_busy or _live_multi_active_dests():
+        return False, "একটি লাইভ ইতিমধ্যে চলছে — আগে সেটি বন্ধ করুন।", {}
+    info = _social_video_info(video_path)
+    duration_seconds = int(duration_minutes) * 60 if duration_minutes else 0
+    now = time.time()
+    group_id = uuid.uuid4().hex
+    results = {}
+    started = []
+    with _LIVE_LOCK:
+        _LIVE_MULTI.update({
+            "status": "live", "group_id": group_id, "video": video_name,
+            "started_at": now, "duration_minutes": duration_minutes,
+            "label_on": bool(label_on),
+            "auto_reconnect": bool(auto_reconnect),
+            "dests": {}, "comments": [], "last_reply": "",
+            "comment_state": {"fb_live_id": "", "yt_chat_id": "",
+                              "yt_video_id": "", "yt_page_token": "",
+                              "last_poll": 0.0, "errors": {}},
+        })
+    for dest in dests:
+        meta = _LIVE_DESTINATIONS[dest]
+        full_url, error = _live_destination_full_url(
+            dest, session_keys.get(dest, ""), session_urls.get(dest, ""))
+        session = {
+            "id": uuid.uuid4().hex, "group_id": group_id,
+            "video": video_name, "destination": dest,
+            "destination_label": meta["label"], "started_at": now,
+            "started_at_text": _schedule_dhaka_text(now),
+            "duration_minutes": duration_minutes,
+            "label_on": bool(label_on),
+            "auto_reconnect": bool(auto_reconnect),
+            "reconnect_attempts": 0, "status": "starting", "pid": None,
+            "video_duration": info.get("duration"),
+            "ended_at": None, "end_note": "", "error": "", "multi": True,
+        }
+        state = {
+            "destination": dest, "status": "starting", "proc": None,
+            "reader": None, "log": _live_deque(maxlen=_LIVE_LOG_LINES),
+            "session": session, "label_on": bool(label_on),
+            "stop_requested": False, "error": "", "spawned_at": now,
+            "reconnect_attempts": 0, "reconnect_at": None,
+            "stats": {"viewers": None, "likes": None, "comments": None},
+            "restart": {"video_path": str(video_path), "full_url": full_url,
+                        "label_on": bool(label_on),
+                        "deadline": (now + duration_seconds)
+                        if duration_seconds else None}
+            if full_url else None,
+        }
+        with _LIVE_LOCK:
+            _LIVE_MULTI["dests"][dest] = state
+        if error:
+            with _LIVE_LOCK:
+                state["status"] = "failed"
+                state["error"] = error
+                session["status"] = "failed"
+                session["error"] = error
+                session["ended_at"] = now
+            _live_record_session(dict(session))
+            results[dest] = (False, error)
+            continue
+        if _live_multi_spawn(dest, state, duration_seconds):
+            _live_record_session(dict(session))
+            results[dest] = (True, meta["label"] + " চালু হচ্ছে…")
+            started.append(dest)
+        else:
+            with _LIVE_LOCK:
+                session["status"] = "failed"
+                session["error"] = state["error"]
+                session["ended_at"] = time.time()
+            _live_record_session(dict(session))
+            results[dest] = (False, state["error"])
+    if not started:
+        with _LIVE_LOCK:
+            _LIVE_MULTI["status"] = "failed"
+        failed = " ".join(msg for _ok, msg in results.values())
+        return False, "কোনো জায়গাতেই লাইভ চালু হয়নি। " + failed, results
+    labels = ", ".join(_LIVE_DESTINATIONS[d]["label"] for d in started)
+    message = (str(len(started)) + " জায়গায় লাইভ চালু হচ্ছে: " + labels +
+               " — কয়েক সেকেন্ড পর নিচে অবস্থা দেখুন।")
+    failed_labels = [_LIVE_DESTINATIONS[d]["label"]
+                     for d, (ok, _m) in results.items() if not ok]
+    if failed_labels:
+        message += (" চালু হয়নি: " + ", ".join(failed_labels) +
+                    " — কারণ কার্ডে লেখা আছে, বাকিগুলো চলছে।")
+    return True, message, results
+
+
+def _live_multi_finish_dest(destination, status, note, error=""):
+    """Mark one destination ended + record its history row."""
+    now = time.time()
+    with _LIVE_LOCK:
+        state = _LIVE_MULTI["dests"].get(destination)
+        if state is None:
+            return
+        state["status"] = status
+        state["proc"] = None
+        state["reader"] = None
+        state["reconnect_at"] = None
+        if error:
+            state["error"] = error
+        session = dict(state.get("session") or {})
+        session["status"] = status
+        session["ended_at"] = now
+        session["end_note"] = note
+        if error:
+            session["error"] = error
+        state["session"] = session
+        if not any(s.get("status") in ("starting", "live")
+                   for s in _LIVE_MULTI["dests"].values()):
+            _LIVE_MULTI["status"] = "failed" if status == "failed" \
+                and _LIVE_MULTI["status"] == "live" else "stopped"
+    if session:
+        _live_record_session(session)
+
+
+def _live_multi_stop_one(destination):
+    """Stop only one destination; the others keep streaming."""
+    destination = str(destination or "").strip()
+    with _LIVE_LOCK:
+        state = _LIVE_MULTI["dests"].get(destination)
+        if state is None or state.get("status") not in ("starting", "live"):
+            return False, "এই গন্তব্যে এখন লাইভ চলছে না।"
+        proc = state.get("proc")
+        state["stop_requested"] = True
+        state["status"] = "stopping"
+    gone = _live_terminate_proc(proc)
+    _live_close_proc_streams(proc)
+    label = _LIVE_DESTINATIONS.get(destination, {}).get("label", destination)
+    note = "আপনি শুধু এই গন্তব্যটি বন্ধ করেছেন।" if gone else \
+        "বন্ধ করতে বলা হয়েছে, কিন্তু FFmpeg প্রসেসটি এখনো চলছে কিনা যাচাই করুন।"
+    _live_multi_finish_dest(destination, "stopped", note)
+    return gone, label + " লাইভ বন্ধ হয়েছে। বাকিগুলো চলছে।" if gone else note
+
+
+def _live_multi_stop_all():
+    """Stop every running destination. Returns (ok, message)."""
+    active = _live_multi_active_dests()
+    if not active:
+        return False, "এখন কোনো মাল্টি লাইভ চলছে না।"
+    all_gone = True
+    for dest in active:
+        ok, _msg = _live_multi_stop_one(dest)
+        all_gone = all_gone and ok
+    with _LIVE_LOCK:
+        _LIVE_MULTI["status"] = "stopped"
+    return all_gone, ("সব লাইভ বন্ধ হয়েছে।" if all_gone else
+                      "বন্ধ করতে বলা হয়েছে — কোনো প্রসেস চলছে কিনা যাচাই করুন।")
+
+
+def _live_multi_restart_one(destination):
+    """Restart one failed/stopped destination from its in-memory
+    context (same key). The others are untouched."""
+    destination = str(destination or "").strip()
+    with _LIVE_LOCK:
+        state = _LIVE_MULTI["dests"].get(destination)
+        if state is None:
+            return False, "এই গন্তব্যের কোনো লাইভ সেশন নেই।"
+        if state.get("status") in ("starting", "live"):
+            return False, "এই গন্তব্যে লাইভ ইতিমধ্যে চলছে।"
+        restart = state.get("restart")
+        duration_minutes = int(_LIVE_MULTI.get("duration_minutes") or 0)
+        started_at = float(_LIVE_MULTI.get("started_at") or time.time())
+    if not restart or not restart.get("full_url"):
+        return False, ("আবার চালু করা যাবে না — এই গন্তব্যের Key/URL "
+                       "সেশনেই ছিল না। নতুন করে লাইভ চালু করুন।")
+    deadline = restart.get("deadline")
+    remaining = int(deadline - time.time()) if deadline else 0
+    if deadline and remaining <= 0:
+        return False, "লাইভের নির্ধারিত সময় শেষ — নতুন করে লাইভ চালু করুন।"
+    with _LIVE_LOCK:
+        state["stop_requested"] = False
+        state["error"] = ""
+        state["reconnect_attempts"] = 0
+        state["reconnect_at"] = None
+        if state.get("session"):
+            state["session"]["status"] = "starting"
+            state["session"]["ended_at"] = None
+            state["session"]["end_note"] = "আবার চালু করা হয়েছে।"
+        _LIVE_MULTI["status"] = "live"
+    if _live_multi_spawn(destination, state, remaining):
+        _live_record_session(dict(state.get("session") or {}))
+        label = _LIVE_DESTINATIONS.get(destination, {}).get("label", destination)
+        return True, label + " আবার চালু হচ্ছে…"
+    _live_multi_finish_dest(destination, "failed",
+                            "আবার চালু করা যায়নি।", state.get("error", ""))
+    return False, state.get("error") or "আবার চালু করা যায়নি।"
+
+
+def _live_multi_monitor_tick(now=None):
+    """One monitor pass over every destination: promote starting->live,
+    auto-reconnect a dropped destination (max 3, 10s apart, others
+    untouched), mark crashed/auto-stopped honestly."""
+    now = float(now if now is not None else time.time())
+    with _LIVE_LOCK:
+        dests = list(_LIVE_MULTI["dests"].items())
+        duration_minutes = int(_LIVE_MULTI.get("duration_minutes") or 0)
+        group_started = float(_LIVE_MULTI.get("started_at") or now)
+        auto_reconnect = bool(_LIVE_MULTI.get("auto_reconnect"))
+    for dest, state in dests:
+        with _LIVE_LOCK:
+            status = state.get("status")
+            proc = state.get("proc")
+            spawned_at = float(state.get("spawned_at") or now)
+            stop_requested = bool(state.get("stop_requested"))
+        if status not in ("starting", "live"):
+            continue
+        if proc is None:
+            # Waiting for the reconnect moment.
+            reconnect_at = state.get("reconnect_at")
+            if reconnect_at is None or now < reconnect_at:
+                continue
+            restart = state.get("restart") or {}
+            deadline = restart.get("deadline")
+            remaining = int(deadline - now) if deadline else 0
+            if _live_multi_spawn(dest, state, remaining):
+                with _LIVE_LOCK:
+                    state["reconnect_attempts"] = \
+                        int(state.get("reconnect_attempts") or 0) + 1
+                    state["reconnect_at"] = None
+                    if state.get("session"):
+                        state["session"]["reconnect_attempts"] = \
+                            state["reconnect_attempts"]
+                        state["session"]["end_note"] = (
+                            "সংযোগ ছিন্ন হয়েছিল — আবার যুক্ত করা হয়েছে (%d বার)।"
+                            % state["reconnect_attempts"])
+                _live_record_session(dict(state.get("session") or {}))
+            else:
+                with _LIVE_LOCK:
+                    state["reconnect_attempts"] = \
+                        int(state.get("reconnect_attempts") or 0) + 1
+                    state["reconnect_at"] = now + 10
+            continue
+        rc = proc.poll()
+        if rc is None:
+            if status == "starting" and now - spawned_at >= _LIVE_PROMOTE_AFTER:
+                with _LIVE_LOCK:
+                    state["status"] = "live"
+                    if state.get("session"):
+                        state["session"]["status"] = "live"
+            continue
+        # This destination's FFmpeg exited on its own.
+        _live_close_proc_streams(proc)
+        attempts = int(state.get("reconnect_attempts") or 0)
+        restart = state.get("restart")
+        deadline = (restart or {}).get("deadline")
+        time_up = bool(duration_minutes
+                       and now - group_started >= duration_minutes * 60)
+        if (not stop_requested and auto_reconnect and restart
+                and attempts < 3 and not time_up
+                and not (deadline and now >= deadline)):
+            with _LIVE_LOCK:
+                state["proc"] = None
+                state["reader"] = None
+                state["status"] = "starting"
+                state["reconnect_at"] = now + 10
+                if state.get("session"):
+                    state["session"]["status"] = "starting"
+                    state["session"]["end_note"] = \
+                        "সংযোগ ছিন্ন হয়েছে — আবার যুক্ত করার চেষ্টা হবে…"
+            continue
+        if stop_requested:
+            _live_multi_finish_dest(dest, "stopped", "আপনি বন্ধ করেছেন।")
+        elif time_up or (deadline and now >= deadline):
+            _live_multi_finish_dest(
+                dest, "stopped",
+                "সময় শেষ হয়েছে (" +
+                _LIVE_DURATIONS.get(duration_minutes, "") +
+                ") — লাইভ নিজে থেকে বন্ধ হয়েছে।")
+        else:
+            error = ("FFmpeg হঠাৎ বন্ধ হয়ে গেছে (কোড " + str(rc) +
+                     ") — Key/URL ঠিক আছে কিনা যাচাই করুন। "
+                     "বাকি গন্তব্যের লাইভ চলছে।")
+            _live_multi_finish_dest(dest, "failed",
+                                    "FFmpeg নিজে থেকে বন্ধ হয়ে গেছে।", error)
+    with _LIVE_LOCK:
+        return _LIVE_MULTI["status"]
+
+
+def _live_multi_status():
+    """Public multi-live status — no key, no full RTMP URL."""
+    now = time.time()
+    with _LIVE_LOCK:
+        status = _LIVE_MULTI["status"]
+        started_at = _LIVE_MULTI.get("started_at")
+        video = _LIVE_MULTI.get("video") or ""
+        duration_minutes = int(_LIVE_MULTI.get("duration_minutes") or 0)
+        last_reply = _LIVE_MULTI.get("last_reply") or ""
+        rows = []
+        for dest, state in _LIVE_MULTI["dests"].items():
+            session = dict(state.get("session") or {})
+            stats = dict(state.get("stats") or {})
+            rows.append({
+                "destination": dest,
+                "label": _LIVE_DESTINATIONS.get(dest, {}).get("label", dest),
+                "status": state.get("status") or "off",
+                "error": state.get("error") or "",
+                "end_note": session.get("end_note") or "",
+                "reconnect_attempts": int(state.get("reconnect_attempts") or 0),
+                "reconnecting": state.get("reconnect_at") is not None,
+                "viewers": stats.get("viewers"),
+                "likes": stats.get("likes"),
+                "comments": stats.get("comments"),
+                "log_tail": [_live_clean_log(line)
+                             for line in list(state.get("log") or [])[-6:]],
+            })
+    elapsed = max(0, int(now - float(started_at))) if started_at else 0
+    active = [r for r in rows if r["status"] in ("starting", "live")]
+    if active and all(r["status"] == "live" for r in active):
+        health = "সংযোগ ভালো"
+    elif any(r["reconnecting"] for r in rows):
+        health = "একটা সংযোগ ছিন্ন — আবার যুক্ত করার চেষ্টা হচ্ছে…"
+    elif active:
+        health = "সংযোগ যাচাই হচ্ছে…"
+    elif rows:
+        health = "বন্ধ আছে"
+    else:
+        health = ""
+    return {
+        "status": status, "video": video,
+        "duration_minutes": duration_minutes,
+        "elapsed_seconds": elapsed,
+        "elapsed_text": "%02d:%02d:%02d" % (elapsed // 3600,
+                                            (elapsed % 3600) // 60,
+                                            elapsed % 60),
+        "health_text": health, "dests": rows,
+        "active_count": len(active), "last_reply": last_reply,
+    }
+
+
+def _live_quick_replies():
+    data = _admin_read_json(_LIVE_QUICK_FILE, {})
+    replies = data.get("replies") if isinstance(data, dict) else None
+    if not isinstance(replies, list):
+        return list(_LIVE_QUICK_DEFAULTS)
+    out = [str(r).strip()[:200] for r in replies if str(r or "").strip()]
+    return out[:12] or list(_LIVE_QUICK_DEFAULTS)
+
+
+def _live_save_quick_replies(replies):
+    out = [str(r).strip()[:200] for r in (replies or [])
+           if str(r or "").strip()][:12]
+    tmp = _LIVE_QUICK_FILE.with_suffix(".tmp")
+    tmp.write_text(_admin_json.dumps({"replies": out}, ensure_ascii=False,
+                                     indent=2) + "\n", encoding="utf-8")
+    _admin_os.chmod(tmp, 0o600)
+    tmp.replace(_LIVE_QUICK_FILE)
+    return out
+
+
+# -- live comments (Facebook + YouTube) --------------------------------
+def _live_comment_targets():
+    """Comment-capable platforms live right now (multi or single)."""
+    targets = [d for d in _live_multi_active_dests()
+               if d in _LIVE_COMMENT_PLATFORMS]
+    with _LIVE_LOCK:
+        single_dest = (_LIVE_STATE.get("session") or {}).get("destination")
+        single_active = _LIVE_STATE["status"] in ("starting", "live")
+    if single_active and single_dest in _LIVE_COMMENT_PLATFORMS \
+            and single_dest not in targets:
+        targets.append(single_dest)
+    return targets
+
+
+def _live_parse_time(value):
+    try:
+        text = str(value or "").strip().replace("Z", "+00:00")
+        return _sched_dt.datetime.fromisoformat(text).timestamp()
+    except Exception:
+        return 0.0
+
+
+def _live_parse_fb_comments(body):
+    out = []
+    for row in (body or {}).get("data") or []:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        author = row.get("from") if isinstance(row.get("from"), dict) else {}
+        picture = ""
+        pic = author.get("picture") if isinstance(author.get("picture"), dict) else {}
+        pic_data = pic.get("data") if isinstance(pic.get("data"), dict) else {}
+        picture = str(pic_data.get("url") or "")
+        out.append({
+            "id": "facebook:" + str(row["id"]), "platform": "facebook",
+            "author": str(author.get("name") or "Facebook দর্শক"),
+            "picture_url": picture,
+            "text": str(row.get("message") or ""),
+            "likes": _insights_number(row.get("like_count")),
+            "created_at": _live_parse_time(row.get("created_time")),
+        })
+    return out
+
+
+def _live_parse_yt_comments(body):
+    out = []
+    for item in (body or {}).get("items") or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        snippet = item.get("snippet") if isinstance(item.get("snippet"), dict) else {}
+        details = snippet.get("textMessageDetails") \
+            if isinstance(snippet.get("textMessageDetails"), dict) else {}
+        author = item.get("authorDetails") \
+            if isinstance(item.get("authorDetails"), dict) else {}
+        out.append({
+            "id": "youtube:" + str(item["id"]), "platform": "youtube",
+            "author": str(author.get("displayName") or "YouTube দর্শক"),
+            "picture_url": str(author.get("profileImageUrl") or ""),
+            "text": str(details.get("messageText")
+                        or snippet.get("displayMessage") or ""),
+            "likes": None,
+            "created_at": _live_parse_time(snippet.get("publishedAt")),
+        })
+    return out
+
+
+def _live_merge_comments(existing, new_rows):
+    """Merge + dedupe by platform:id, newest first, cap 200."""
+    by_id = {c["id"]: c for c in (existing or []) if isinstance(c, dict)}
+    for row in new_rows or []:
+        if isinstance(row, dict) and row.get("id"):
+            by_id[row["id"]] = row
+    merged = sorted(by_id.values(),
+                    key=lambda c: float(c.get("created_at") or 0),
+                    reverse=True)
+    return merged[:200]
+
+
+def _live_fb_discover(acct, data):
+    """Find the Page's currently-live video. Returns (live_id, error)."""
+    token, err = _social_access_token(acct, data)
+    if err:
+        return "", str(err)
+    page_id = str(acct.get("remote_id") or "")
+    if not page_id:
+        return "", "Facebook Page যুক্ত নেই — সোশ্যাল মিডিয়া পেজ থেকে যুক্ত করুন।"
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/" + page_id + "/live_videos",
+            params={"fields": "id,status,permalink_url,creation_time",
+                    "access_token": token}, timeout=20)
+        body = _social_http_ok(resp)
+    except Exception as exc:
+        return "", "Facebook লাইভ খুঁজতে সংযোগ ব্যর্থ: " + \
+            _social_clean_log(str(exc))[:200]
+    if resp.status_code != 200:
+        return "", _social_error_text(
+            body, "Facebook লাইভের তথ্য পাওয়া যায়নি — অনুমতি লাগতে পারে।")
+    live_rows = [r for r in (body.get("data") or [])
+                 if isinstance(r, dict)
+                 and str(r.get("status") or "").upper() == "LIVE"]
+    if not live_rows:
+        return "", ("Facebook-এ এখনো LIVE ভিডিও পাওয়া যায়নি — লাইভ "
+                    "শুরু হতে একটু সময় লাগতে পারে, অথবা Live Producer-এ "
+                    "Go Live চাপা বাকি আছে।")
+    live_rows.sort(key=lambda r: _live_parse_time(r.get("creation_time")),
+                   reverse=True)
+    return str(live_rows[0].get("id") or ""), ""
+
+
+def _live_yt_discover(acct, data):
+    """Find the active YouTube broadcast. Returns (chat_id, video_id, error)."""
+    token, err = _social_access_token(acct, data)
+    if err:
+        return "", "", str(err)
+    try:
+        resp = requests.get(
+            "https://www.googleapis.com/youtube/v3/liveBroadcasts",
+            params={"part": "snippet,status", "broadcastStatus": "active",
+                    "mine": "true"},
+            headers={"Authorization": "Bearer " + token}, timeout=20)
+        body = _social_http_ok(resp)
+    except Exception as exc:
+        return "", "", "YouTube লাইভ খুঁজতে সংযোগ ব্যর্থ: " + \
+            _social_clean_log(str(exc))[:200]
+    if resp.status_code != 200:
+        return "", "", _social_error_text(
+            body, "YouTube লাইভের তথ্য পাওয়া যায়নি — অনুমতি লাগতে পারে।")
+    for item in body.get("items") or []:
+        snippet = item.get("snippet") if isinstance(item, dict) else {}
+        chat_id = str((snippet or {}).get("liveChatId") or "")
+        if chat_id:
+            return chat_id, str(item.get("id") or ""), ""
+    return "", "", ("YouTube-এ এখনো active লাইভ পাওয়া যায়নি — লাইভ "
+                    "শুরু হতে একটু সময় লাগতে পারে।")
+
+
+def _live_poll_comments(force=False):
+    """Poll FB + YT comments/stats for live destinations (throttled).
+    Returns the public comments payload. Never invents a number."""
+    targets = _live_comment_targets()
+    now = time.time()
+    with _LIVE_LOCK:
+        state = _LIVE_MULTI["comment_state"]
+        fresh = now - float(state.get("last_poll") or 0) \
+            < _LIVE_COMMENT_POLL_SECONDS
+    if targets and (force or not fresh):
+        data = _social_load()
+        errors = {}
+        new_rows = []
+        if "facebook" in targets:
+            acct = next(iter(_social_accounts("facebook")), None)
+            if not acct:
+                errors["facebook"] = ("Facebook Page যুক্ত নেই — কমেন্ট "
+                                      "দেখতে সোশ্যাল মিডিয়া পেজ থেকে যুক্ত করুন।")
+            else:
+                with _LIVE_LOCK:
+                    live_id = _LIVE_MULTI["comment_state"].get("fb_live_id") or ""
+                if not live_id:
+                    live_id, error = _live_fb_discover(acct, data)
+                    if error:
+                        errors["facebook"] = error
+                    else:
+                        with _LIVE_LOCK:
+                            _LIVE_MULTI["comment_state"]["fb_live_id"] = live_id
+                if live_id:
+                    token, err = _social_access_token(acct, data)
+                    if err:
+                        errors["facebook"] = str(err)
+                    else:
+                        try:
+                            resp = requests.get(
+                                _social_graph_base() + "/" + live_id + "/comments",
+                                params={"fields": "id,message,from{id,name,picture},created_time,like_count",
+                                        "order": "reverse_chronological",
+                                        "limit": "50",
+                                        "access_token": token}, timeout=20)
+                            body = _social_http_ok(resp)
+                            if resp.status_code != 200:
+                                errors["facebook"] = _social_error_text(
+                                    body, "Facebook কমেন্ট আনা যায়নি — অনুমতি লাগতে পারে।")
+                                with _LIVE_LOCK:
+                                    _LIVE_MULTI["comment_state"]["fb_live_id"] = ""
+                            else:
+                                new_rows += _live_parse_fb_comments(body)
+                            stats_resp = requests.get(
+                                _social_graph_base() + "/" + live_id,
+                                params={"fields": "live_views,likes.summary(true),comments.summary(true)",
+                                        "access_token": token}, timeout=20)
+                            stats_body = _social_http_ok(stats_resp)
+                            if stats_resp.status_code == 200:
+                                likes = (stats_body.get("likes") or {}).get("summary") or {}
+                                comments = (stats_body.get("comments") or {}).get("summary") or {}
+                                _live_set_dest_stats("facebook", {
+                                    "viewers": _insights_number(stats_body.get("live_views")),
+                                    "likes": _insights_number(likes.get("total_count")),
+                                    "comments": _insights_number(comments.get("total_count")),
+                                })
+                        except Exception as exc:
+                            errors["facebook"] = ("Facebook কমেন্ট আনতে "
+                                                  "সংযোগ ব্যর্থ: " +
+                                                  _social_clean_log(str(exc))[:200])
+        if "youtube" in targets:
+            acct = next(iter(_social_accounts("youtube")), None)
+            if not acct:
+                errors["youtube"] = ("YouTube অ্যাকাউন্ট যুক্ত নেই — কমেন্ট "
+                                     "দেখতে সোশ্যাল মিডিয়া পেজ থেকে যুক্ত করুন।")
+            else:
+                with _LIVE_LOCK:
+                    chat_id = _LIVE_MULTI["comment_state"].get("yt_chat_id") or ""
+                    video_id = _LIVE_MULTI["comment_state"].get("yt_video_id") or ""
+                    page_token = _LIVE_MULTI["comment_state"].get("yt_page_token") or ""
+                if not chat_id:
+                    chat_id, video_id, error = _live_yt_discover(acct, data)
+                    if error:
+                        errors["youtube"] = error
+                    else:
+                        with _LIVE_LOCK:
+                            _LIVE_MULTI["comment_state"]["yt_chat_id"] = chat_id
+                            _LIVE_MULTI["comment_state"]["yt_video_id"] = video_id
+                if chat_id:
+                    token, err = _social_access_token(acct, data)
+                    if err:
+                        errors["youtube"] = str(err)
+                    else:
+                        try:
+                            params = {"liveChatId": chat_id,
+                                      "part": "snippet,authorDetails",
+                                      "maxResults": "200"}
+                            if page_token:
+                                params["pageToken"] = page_token
+                            resp = requests.get(
+                                "https://www.googleapis.com/youtube/v3/liveChat/messages",
+                                params=params,
+                                headers={"Authorization": "Bearer " + token},
+                                timeout=20)
+                            body = _social_http_ok(resp)
+                            if resp.status_code != 200:
+                                errors["youtube"] = _social_error_text(
+                                    body, "YouTube কমেন্ট আনা যায়নি — অনুমতি লাগতে পারে।")
+                                with _LIVE_LOCK:
+                                    _LIVE_MULTI["comment_state"]["yt_chat_id"] = ""
+                                    _LIVE_MULTI["comment_state"]["yt_page_token"] = ""
+                            else:
+                                new_rows += _live_parse_yt_comments(body)
+                                with _LIVE_LOCK:
+                                    _LIVE_MULTI["comment_state"]["yt_page_token"] = \
+                                        str(body.get("nextPageToken") or page_token)
+                            if video_id:
+                                stats_resp = requests.get(
+                                    "https://www.googleapis.com/youtube/v3/videos",
+                                    params={"part": "liveStreamingDetails,statistics",
+                                            "id": video_id},
+                                    headers={"Authorization": "Bearer " + token},
+                                    timeout=20)
+                                stats_body = _social_http_ok(stats_resp)
+                                items = stats_body.get("items") or []
+                                if stats_resp.status_code == 200 and items:
+                                    details = items[0].get("liveStreamingDetails") or {}
+                                    statistics = items[0].get("statistics") or {}
+                                    _live_set_dest_stats("youtube", {
+                                        "viewers": _insights_number(details.get("concurrentViewers")),
+                                        "likes": _insights_number(statistics.get("likeCount")),
+                                        "comments": None,
+                                    })
+                        except Exception as exc:
+                            errors["youtube"] = ("YouTube কমেন্ট আনতে "
+                                                 "সংযোগ ব্যর্থ: " +
+                                                 _social_clean_log(str(exc))[:200])
+        with _LIVE_LOCK:
+            _LIVE_MULTI["comments"] = _live_merge_comments(
+                _LIVE_MULTI["comments"], new_rows)
+            _LIVE_MULTI["comment_state"]["errors"] = errors
+            _LIVE_MULTI["comment_state"]["last_poll"] = now
+    with _LIVE_LOCK:
+        comments = [dict(c) for c in _LIVE_MULTI["comments"]]
+        errors = dict(_LIVE_MULTI["comment_state"].get("errors") or {})
+    counts = {"all": len(comments),
+              "facebook": sum(1 for c in comments if c["platform"] == "facebook"),
+              "youtube": sum(1 for c in comments if c["platform"] == "youtube")}
+    return {"comments": comments, "counts": counts, "errors": errors,
+            "targets": targets}
+
+
+def _live_set_dest_stats(destination, stats):
+    with _LIVE_LOCK:
+        state = _LIVE_MULTI["dests"].get(destination)
+        if state is not None:
+            current = dict(state.get("stats") or {})
+            for key, value in (stats or {}).items():
+                if value is not None:
+                    current[key] = value
+            state["stats"] = current
+
+
+def _live_reply(target, text, pin=False):
+    """Send a reply to all / Facebook only / YouTube only.
+    Returns (ok, message, results) — per-target honest outcomes."""
+    text = str(text or "").strip()[:1000]
+    if not text:
+        return False, "উত্তরের লেখা দিন।", []
+    target = str(target or "all").strip()
+    live_targets = _live_comment_targets()
+    if target == "all":
+        wanted = [p for p in _LIVE_COMMENT_PLATFORMS if p in live_targets]
+    elif target in _LIVE_COMMENT_PLATFORMS:
+        wanted = [target] if target in live_targets else []
+    else:
+        return False, "সঠিক জায়গা বাছুন — সবগুলোতে, Facebook, বা YouTube।", []
+    if not wanted:
+        return False, ("এখন Facebook/YouTube লাইভ চলছে না — উত্তর "
+                       "পাঠানোর জায়গা নেই। TikTok/Instagram-এ কমেন্ট "
+                       "API নেই।"), []
+    # Make sure discovery has run so ids exist.
+    _live_poll_comments(force=True)
+    data = _social_load()
+    results = []
+    for platform in wanted:
+        label = "Facebook" if platform == "facebook" else "YouTube"
+        acct = next(iter(_social_accounts(platform)), None)
+        if not acct:
+            results.append({"platform": platform, "ok": False,
+                            "message": label + " অ্যাকাউন্ট যুক্ত নেই।"})
+            continue
+        token, err = _social_access_token(acct, data)
+        if err:
+            results.append({"platform": platform, "ok": False,
+                            "message": label + ": " + str(err)})
+            continue
+        try:
+            if platform == "facebook":
+                with _LIVE_LOCK:
+                    live_id = _LIVE_MULTI["comment_state"].get("fb_live_id") or ""
+                if not live_id:
+                    results.append({"platform": platform, "ok": False,
+                                    "message": "Facebook LIVE ভিডিও এখনো "
+                                               "পাওয়া যায়নি — একটু পরে আবার চেষ্টা করুন।"})
+                    continue
+                resp = requests.post(
+                    _social_graph_base() + "/" + live_id + "/comments",
+                    data={"message": text, "access_token": token}, timeout=30)
+                body = _social_http_ok(resp)
+                if resp.status_code != 200 or not body.get("id"):
+                    results.append({"platform": platform, "ok": False,
+                                    "message": label + " উত্তর যায়নি: " +
+                                    _social_error_text(body, f"HTTP {resp.status_code}")})
+                    continue
+                message = label + " উত্তর গেছে।"
+                if pin:
+                    pin_resp = requests.post(
+                        _social_graph_base() + "/" + str(body["id"]),
+                        data={"is_pinned": "true", "access_token": token},
+                        timeout=30)
+                    pin_body = _social_http_ok(pin_resp)
+                    if pin_resp.status_code == 200 \
+                            and not isinstance(pin_body.get("error"), dict):
+                        message = label + " উত্তর গেছে ও পিন হয়েছে।"
+                    else:
+                        message = (label + " উত্তর গেছে; পিন করা যায়নি: " +
+                                   _social_error_text(pin_body, f"HTTP {pin_resp.status_code}"))
+                results.append({"platform": platform, "ok": True,
+                                "message": message})
+            else:
+                with _LIVE_LOCK:
+                    chat_id = _LIVE_MULTI["comment_state"].get("yt_chat_id") or ""
+                if not chat_id:
+                    results.append({"platform": platform, "ok": False,
+                                    "message": "YouTube লাইভ চ্যাট এখনো "
+                                               "পাওয়া যায়নি — একটু পরে আবার চেষ্টা করুন।"})
+                    continue
+                resp = requests.post(
+                    "https://www.googleapis.com/youtube/v3/liveChat/messages",
+                    params={"part": "snippet"},
+                    json={"snippet": {
+                        "liveChatId": chat_id, "type": "textMessageEvent",
+                        "textMessageDetails": {"messageText": text}}},
+                    headers={"Authorization": "Bearer " + token}, timeout=30)
+                body = _social_http_ok(resp)
+                if resp.status_code not in (200, 201) or not body.get("id"):
+                    results.append({"platform": platform, "ok": False,
+                                    "message": label + " উত্তর যায়নি: " +
+                                    _social_error_text(body, f"HTTP {resp.status_code}") +
+                                    " (YouTube উত্তরে বাড়তি অনুমতি লাগতে "
+                                    "পারে — আবার Connect করে দেখুন।)"})
+                    continue
+                message = label + " উত্তর গেছে।"
+                if pin:
+                    message += " YouTube চ্যাটে API দিয়ে পিন করা যায় না।"
+                results.append({"platform": platform, "ok": True,
+                                "message": message})
+        except Exception as exc:
+            results.append({"platform": platform, "ok": False,
+                            "message": label + " উত্তর যায়নি: " +
+                            _social_clean_log(str(exc))[:200]})
+    ok = any(r["ok"] for r in results)
+    message = " ".join(r["message"] for r in results)
+    with _LIVE_LOCK:
+        _LIVE_MULTI["last_reply"] = message
+    if ok:
+        _live_poll_comments(force=True)
+    return ok, message, results
 
 
 # -- Routes: loop live -----------------------------------------------
@@ -12248,6 +13195,34 @@ def _admin_social_live_page():
                 request.form.get("auto_reconnect") == "1")
         elif action == "stop":
             _ok, message = _live_stop()
+        elif action == "start_multi":
+            try:
+                duration = int(request.form.get("duration", "0") or 0)
+            except (TypeError, ValueError):
+                duration = 0
+            dests = request.form.getlist("destinations")
+            session_keys = {d: request.form.get("session_key_" + d, "")
+                            for d in _LIVE_DESTINATIONS}
+            session_urls = {d: request.form.get("session_url_" + d, "")
+                            for d in _LIVE_DESTINATIONS}
+            _ok, message, _results = _live_multi_start(
+                request.form.get("video", ""), dests, duration,
+                request.form.get("label_on") == "1",
+                session_keys, session_urls,
+                request.form.get("auto_reconnect") == "1")
+        elif action == "stop_multi":
+            _ok, message = _live_multi_stop_all()
+        elif action == "stop_one":
+            _ok, message = _live_multi_stop_one(
+                request.form.get("destination", ""))
+        elif action == "restart_one":
+            _ok, message = _live_multi_restart_one(
+                request.form.get("destination", ""))
+        elif action == "save_quick_replies":
+            lines = request.form.get("quick_replies", "").splitlines()
+            saved = _live_save_quick_replies(lines)
+            message = ("দ্রুত উত্তরের লেখা সংরক্ষণ হয়েছে (" +
+                       str(len(saved)) + "টি)।")
         else:
             message = "সঠিক কাজ নির্বাচন করুন।"
     videos = _social_finished_videos()
@@ -12266,6 +13241,13 @@ def _admin_social_live_page():
             "saved_key_masked": _social_mask(saved_key) if saved_key else "—",
             "has_key": bool(saved_key),
         })
+    accounts_by_platform = {}
+    for acct in _social_public_accounts():
+        accounts_by_platform.setdefault(acct["platform"], acct)
+    for dest in destinations:
+        acct = accounts_by_platform.get(dest["key"]) or {}
+        dest["account_label"] = acct.get("label") or ""
+        dest["account_picture"] = acct.get("picture_url") or ""
     titles = {v["name"]: str(v.get("title") or "") for v in videos}
     live_history = _live_history()
     for sess in live_history:
@@ -12284,6 +13266,9 @@ def _admin_social_live_page():
         durations=_LIVE_DURATIONS, state=state,
         history=live_history,
         youtube_restored=bool(keys.get("youtube_restored")),
+        multi=_live_multi_status(),
+        quick_replies=_live_quick_replies(),
+        comment_targets=_live_comment_targets(),
     )
 
 
@@ -12301,7 +13286,36 @@ def _admin_social_live_status():
         "reconnect_attempts": state["reconnect_attempts"],
         "loops": state["loops"], "loops_known": state["loops_known"],
         "last_error": state["last_error"],
+        "multi": _live_multi_status(),
     })
+
+
+@app.route("/admin/social/live/comments.json", methods=["GET"])
+def _admin_social_live_comments():
+    """Merged Facebook + YouTube live comments (polled, throttled).
+    Admin only; no token/key in the payload."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    payload = _live_poll_comments()
+    payload["multi"] = _live_multi_status()
+    return jsonify(payload)
+
+
+@app.route("/admin/social/live/reply", methods=["POST"])
+def _admin_social_live_reply():
+    """Send a live reply to all / Facebook / YouTube. CSRF-checked;
+    per-target honest results, never a fake sent."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if not _admin_csrf_ok():
+        abort(400)
+    ok, message, results = _live_reply(
+        request.form.get("target", "all"),
+        request.form.get("text", ""),
+        request.form.get("pin") == "1")
+    return jsonify({"ok": ok, "message": message, "results": results})
 
 
 # -- Routes ---------------------------------------------------------------

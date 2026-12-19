@@ -1,135 +1,236 @@
 {% extends "admin_base.html" %}
-{% block title %}লুপ লাইভ{% endblock %}
-{% block heading %}লুপ লাইভ{% endblock %}
-{% block subtitle %}তৈরি ভিডিও লুপ করে লাইভ হিসেবে চালান — Facebook / YouTube / TikTok / Instagram / অন্য RTMP{% endblock %}
+{% block title %}মাল্টি লাইভ{% endblock %}
+{% block heading %}মাল্টি লাইভ{% endblock %}
+{% block subtitle %}একই ভিডিও একসাথে অনেক সোশ্যাল মিডিয়ায় লুপ লাইভ — কমেন্ট এক জায়গায়, উত্তর আলাদা বা সবগুলোতে একসাথে{% endblock %}
 {% block content %}
-{% from "_social_brand.html" import brand_logo, warn_icon %}
-{# LOOP_LIVE_V1: one live session at a time, one destination. Stream keys
-   are secrets — masked on screen, never logged. The page works with
-   zero destinations configured (setup steps shown per platform). #}
+{% from "_social_brand.html" import brand_logo, avatar, warn_icon %}
+{# MULTI_LIVE_V1: multi-select destinations, per-destination FFmpeg,
+   unified Facebook+YouTube comments, reply all/one. Stream keys are
+   secrets — masked, never logged. TikTok/Instagram: no comment API. #}
 <style>
 .sp-live{box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .sp-badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .sp-badge.live{color:#7be495;border-color:#7be495}
 .sp-badge.starting{color:#f0c35c;border-color:#f0c35c}
 .sp-badge.failed{color:#ef8a8a;border-color:#ef8a8a}
-.sp-badge.stopped{color:var(--muted)}
 .sp-live-log{background:#111;color:#ddd;border-radius:8px;padding:10px;font-family:monospace;font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
 .sp-live-warn{border:1px solid rgba(251,191,36,.35);border-radius:12px;padding:12px 14px;margin:12px 0;background:rgba(251,191,36,.07);color:#fde68a;line-height:1.6}
 .sp-live-danger{border:1px solid rgba(253,164,175,.4);border-radius:12px;padding:12px 14px;margin:12px 0;background:rgba(225,29,72,.08);color:#fecdd3;line-height:1.6}
-.sp-live-dest{border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--inner)}
-.sp-live-dest form{margin:6px 0}
-@media(max-width:760px){.sp-live-dest input{width:100%}}
-.live-clock{font-size:34px;font-weight:800;letter-spacing:1px}
+.live-clock{font-size:30px;font-weight:900;font-variant-numeric:tabular-nums}
 .live-preview{width:118px;aspect-ratio:9/16;object-fit:cover;border-radius:12px;background:#000;border:1px solid var(--line)}
 button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
-.live-dest-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(170px,100%),1fr));gap:10px;margin:8px 0 4px}
-.live-dest-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--inner);cursor:pointer;font-weight:650;text-align:left;color:var(--text)}
-.live-dest-card:hover{border-color:rgba(103,232,249,.45)}
-.live-dest-card.selected{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue),0 8px 22px rgba(139,92,246,.30)}
-.live-dest-card .dest-state{font-size:12px;color:var(--muted);font-weight:600}
 .live-video-row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
 .live-video-row .live-video-pick{flex:1;min-width:min(320px,100%)}
+.step-num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:linear-gradient(135deg,#06b6d4,#8b5cf6);color:#fff;font-weight:800;font-size:14px;margin-right:8px;vertical-align:-6px}
+.dest-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:13px;margin:10px 0}
+.dest-card{border:1.5px solid var(--line);border-radius:16px;padding:14px;background:var(--inner);opacity:.72}
+.dest-card.on{border-color:#22d3ee;opacity:1;box-shadow:0 0 0 1px rgba(34,211,238,.35),0 8px 22px rgba(6,182,212,.16)}
+.dest-top{display:flex;align-items:center;gap:10px}
+.dest-top .pname{font-weight:800;font-size:15px;line-height:1.25}
+.dest-top .aname{color:var(--muted);font-size:12.5px}
+.dest-tick{margin-left:auto;width:26px;height:26px;flex:0 0 auto;accent-color:#8b5cf6;cursor:pointer}
+.dest-card label{font-size:12px;color:var(--muted);display:block;margin:10px 0 4px}
+.dest-card input[type=password],.dest-card input[type=text]{width:100%}
+.dest-note{font-size:12px;color:var(--muted);margin-top:9px;line-height:1.55}
+.dest-note.warn-note{color:#fbbf24}
+.dur-chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.dur-chip{padding:7px 14px;border-radius:999px;border:1px solid rgba(167,139,250,.45);color:var(--text);font-size:13.5px;font-weight:700;cursor:pointer;background:rgba(139,92,246,.10)}
+.dur-chip input{position:absolute;opacity:0;pointer-events:none}
+.dur-chip.sel{background:linear-gradient(90deg,#06b6d4,#8b5cf6);color:#fff;border-color:transparent}
+.start-multi{background:linear-gradient(90deg,#e11d48,#ec4899);color:#fff;border:none;padding:13px 26px;border-radius:14px;font-size:16px;font-weight:800;cursor:pointer;box-shadow:0 10px 26px rgba(225,29,72,.35)}
+.live-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.live-pill{display:inline-flex;align-items:center;gap:8px;background:#e11d48;color:#fff;font-weight:900;padding:6px 16px;border-radius:999px;font-size:14px}
+.live-pill .dot{width:9px;height:9px;border-radius:50%;background:#fff;box-shadow:0 0 0 4px rgba(255,255,255,.25)}
+.live-health{color:#6ee7b7;font-size:13.5px;font-weight:700}
+.stop-all{margin-left:auto;background:rgba(225,29,72,.14);border:1.5px solid #e11d48;color:#fda4af;padding:10px 20px;border-radius:12px;font-weight:800;cursor:pointer}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:13px}
+.stat-card{border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--inner)}
+.stat-card.failed{border-color:rgba(225,29,72,.55)}
+.stat-top{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+.stat-top .pname{font-weight:800;font-size:14.5px}
+.stat-nums{display:flex;gap:16px;font-size:13px;color:var(--muted)}
+.stat-nums b{display:block;font-size:19px;color:var(--text);font-variant-numeric:tabular-nums}
+.stop-one,.retry-one{margin-top:12px;width:100%;padding:7px;border-radius:10px;font-weight:700;font-size:13px;cursor:pointer;background:transparent}
+.stop-one{border:1px solid rgba(253,164,175,.5);color:#fda4af}
+.retry-one{border:1px solid rgba(245,158,11,.55);color:#fcd34d;background:rgba(245,158,11,.12)}
+.fail-note{font-size:12.5px;color:#fda4af;margin-top:8px;line-height:1.55}
+.comment-cols{display:grid;grid-template-columns:1.55fr 1fr;gap:18px;align-items:start}
+.comment-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:13px}
+.comment-tab{padding:7px 15px;border-radius:999px;border:1px solid rgba(103,232,249,.35);color:var(--text);font-size:13.5px;font-weight:700;cursor:pointer;background:transparent;display:inline-flex;align-items:center;gap:7px}
+.comment-tab.sel{background:linear-gradient(90deg,#06b6d4,#8b5cf6);color:#fff;border-color:transparent}
+.live-comment{display:flex;gap:11px;padding:11px 4px;border-bottom:1px solid var(--line)}
+.c-ava{width:38px;height:38px;border-radius:50%;flex:0 0 auto;position:relative;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;font-size:15px;background:linear-gradient(135deg,#334155,#1e2a63);overflow:visible}
+.c-ava img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.c-ava .badge{position:absolute;right:-3px;bottom:-3px;width:17px;height:17px;border-radius:50%;background:#0a0f2c;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.c-ava .badge svg{width:15px;height:15px;display:block}
+.c-body{min-width:0}
+.c-head{font-size:13px;color:var(--muted)}
+.c-head b{color:var(--text);font-size:14px}
+.c-text{font-size:14.5px;line-height:1.6;margin-top:2px;overflow-wrap:anywhere}
+.c-like{font-size:12.5px;color:#f9a8d4;margin-top:3px;font-weight:700}
+.noapi{margin-top:13px;border:1px dashed rgba(148,163,184,.45);border-radius:12px;padding:11px 14px;font-size:13.5px;color:var(--muted);line-height:1.65}
+.reply-targets{display:flex;flex-direction:column;gap:8px;margin-bottom:13px}
+.reply-target{display:flex;align-items:center;gap:9px;padding:10px 13px;border-radius:12px;cursor:pointer;border:1.5px solid var(--line);background:var(--inner);font-size:14px;font-weight:700}
+.reply-target.sel{border-color:#22d3ee;background:rgba(6,182,212,.13)}
+.quick-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:13px}
+.qchip{padding:8px 13px;border-radius:999px;background:rgba(139,92,246,.14);border:1px solid rgba(167,139,250,.5);color:var(--text);font-size:13.5px;font-weight:700;cursor:pointer}
+.reply-box{width:100%;min-height:74px;resize:vertical;line-height:1.6}
+.send-reply{width:100%;background:linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899);color:#fff;border:none;padding:14px;border-radius:14px;font-size:16px;font-weight:800;cursor:pointer}
+.sent-note{font-size:12.5px;color:#6ee7b7;margin-top:10px;text-align:center;line-height:1.6}
 .live-hist-row{display:flex;gap:14px;border:1px solid var(--line);border-radius:14px;padding:12px;margin:9px 0;background:var(--inner);align-items:flex-start}
 .live-hist-thumb{width:58px;aspect-ratio:9/16;object-fit:cover;border-radius:9px;background:#000;border:1px solid var(--line);flex-shrink:0}
-.live-hist-wrap{flex-shrink:0}.live-hist-wrap .thumb-placeholder{width:58px;aspect-ratio:9/16}
 .live-hist-main{flex:1;min-width:0}
-.live-key-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.sp-live-dest-acc>summary{display:flex;align-items:center;gap:10px}
+@media(max-width:820px){.comment-cols{grid-template-columns:1fr}.stop-all{margin-left:0}.start-multi{width:100%}}
 </style>
 {% if message %}<div class="card">{{ message }}</div>{% endif %}
 
+{% if state.status in ("starting", "live") %}
 <div class="card sp-live">
 <h2>লাইভের অবস্থা</h2>
-{% if state.status == "live" %}
-<p><span class="sp-badge live">● LIVE চলছে</span></p>
-{% elif state.status == "starting" %}
-<p><span class="sp-badge starting">● চালু হচ্ছে…</span></p>
-{% elif state.status == "failed" %}
-<p><span class="sp-badge failed">✖ ব্যর্থ হয়েছে</span></p>
-{% elif state.status == "stopped" %}
-<p><span class="sp-badge stopped">■ বন্ধ হয়েছে</span></p>
-{% else %}
-<p><span class="sp-badge">○ বন্ধ আছে</span></p>
-{% endif %}
-{% if state.session %}
-<p>{{ brand_logo(state.session.destination, 'logo-md') }} <b>{{ state.session.title or state.session.video }}</b> → {{ state.session.destination_label }}{% if state.session.title %}<br><span class="muted" style="font-size:12px">{{ state.session.video }}</span>{% endif %}</p>
-{% if state.status in ("starting", "live") %}
+<p><span class="sp-badge live">● LIVE চলছে</span> {{ brand_logo(state.session.destination, 'logo-md') }} <b>{{ state.session.title or state.session.video }}</b> → {{ state.session.destination_label }}</p>
 <p class="live-clock" id="liveClock">{{ state.elapsed_text }}</p>
-<p><b id="liveConnection">{{ state.connection_text }}</b>{% if state.reconnect_attempts %} <span class="muted">(আবার যুক্ত করার চেষ্টা: {{ state.reconnect_attempts|bn }} বার)</span>{% endif %}</p>
-<label class="switch-row"><input type="checkbox" id="liveAlertSound"> লাইভ ছিন্ন হলে শব্দে সতর্ক করুন</label>
-{% endif %}
-<p class="muted">শুরু: <span class="nowrap">{{ state.session.started_display }}</span> (ঢাকা সময়) · চলছে: <span id="liveElapsed">{{ state.elapsed_text }}</span>
-{% if state.loops_known %} · আনুমানিক লুপ: {{ state.loops }} বার{% endif %}
- · সময়: {{ durations[state.session.duration_minutes] }}
- · লেবেল: {% if state.session.label_on %}চালু (“Recorded video”){% else %}বন্ধ{% endif %}</p>
-{% endif %}
-{% if state.last_error %}<p style="color:#ef8a8a">{{ state.last_error }}</p>{% endif %}
-{% if state.status in ("starting", "live") %}
+<p><b id="liveConnection">{{ state.connection_text }}</b></p>
 <form method="post" action="/admin/social/live" onsubmit="return confirm('লাইভটি বন্ধ করবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="stop"><button type="submit" class="danger" style="font-size:17px;padding:12px 22px">■ লাইভ বন্ধ করুন</button></form>
-<script>
-(function(){
-  var alertBox=document.getElementById('liveAlertSound');
-  if(alertBox){alertBox.checked=localStorage.getItem('goince_live_alert')==='1';
-    alertBox.addEventListener('change',function(){localStorage.setItem('goince_live_alert',alertBox.checked?'1':'0');});}
-  function beep(){try{var ctx=new (window.AudioContext||window.webkitAudioContext)();
-    var o=ctx.createOscillator(),g=ctx.createGain();o.connect(g);g.connect(ctx.destination);
-    o.frequency.value=880;g.gain.value=0.15;o.start();o.stop(ctx.currentTime+0.6);}catch(e){}}
-  var lastStatus={{ state.status|tojson }};
-  function tick(){
-    fetch('/admin/social/live/status.json').then(function(r){return r.json();}).then(function(st){
-      var c=document.getElementById('liveClock');if(c)c.textContent=st.elapsed_text;
-      var e=document.getElementById('liveElapsed');if(e)e.textContent=st.elapsed_text;
-      var conn=document.getElementById('liveConnection');if(conn)conn.textContent=st.connection_text;
-      if(st.status!==lastStatus){
-        if(st.status==='failed'&&alertBox&&alertBox.checked)beep();
-        location.reload();return;
-      }
-      setTimeout(tick,5000);
-    }).catch(function(){setTimeout(tick,10000);});
-  }
-  setTimeout(tick,5000);
-})();
-</script>
-{% elif state.status == "failed" %}
-<p class="muted">FFmpeg-এর লগ (Key লুকানো আছে):</p>
-<pre class="sp-live-log">{{ state.log_tail | join("\n") }}</pre>
+<p class="muted">লাইভ চলার পুরো সময় অ্যাপ আর পিসি চালু থাকতে হবে।</p>
+</div>
 {% endif %}
-<p class="muted">লাইভ চলার পুরো সময় অ্যাপ আর পিসি চালু থাকতে হবে। অ্যাপ বন্ধ হলে লাইভও বন্ধ হয়ে যাবে। একবারে একটি গন্তব্যে একটি লাইভ চলে।</p>
+
+{% if multi.dests %}
+<div class="card sp-live" id="multiDashboard">
+<div class="live-head">
+{% if multi.active_count %}<span class="live-pill"><span class="dot"></span>LIVE</span>{% else %}<span class="sp-badge stopped">■ বন্ধ হয়েছে</span>{% endif %}
+<span class="live-clock" id="multiClock">{{ multi.elapsed_text }}</span>
+<span class="live-health" id="multiHealth">{{ multi.health_text }}</span>
+{% if multi.active_count %}
+<form method="post" action="/admin/social/live" style="margin-left:auto" onsubmit="return confirm('সব লাইভ বন্ধ করবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="stop_multi"><button type="submit" class="stop-all" style="margin-left:0">সব লাইভ বন্ধ করুন</button></form>
+{% endif %}
+</div>
+<div class="stat-grid">
+{% for r in multi.dests %}
+<div class="stat-card{% if r.status == 'failed' %} failed{% endif %}" data-stat-dest="{{ r.destination }}">
+<div class="stat-top">{{ brand_logo(r.destination, 'logo-md') }}<span class="pname">{{ r.label }}</span>
+<span style="margin-left:auto" data-stat-badge>
+{% if r.status == "live" %}<span class="sp-badge live">লাইভ চলছে</span>
+{% elif r.status == "starting" %}<span class="sp-badge starting">সংযোগ হচ্ছে…</span>
+{% elif r.status == "failed" %}<span class="sp-badge failed">বন্ধ হয়ে গেছে</span>
+{% elif r.status == "stopped" %}<span class="sp-badge stopped">বন্ধ</span>
+{% else %}<span class="sp-badge">{{ r.status }}</span>{% endif %}
+</span></div>
+<div class="stat-nums">
+<span><b data-stat-viewers>{{ r.viewers|bn if r.viewers is not none else "—" }}</b>দর্শক</span>
+<span><b data-stat-likes>{{ r.likes|bn if r.likes is not none else "—" }}</b>লাইক</span>
+<span><b data-stat-comments>{{ r.comments|bn if r.comments is not none else "—" }}</b>কমেন্ট</span>
+</div>
+{% if r.error %}<div class="fail-note">{{ r.error }}</div>{% endif %}
+{% if r.end_note %}<p class="muted" style="font-size:12.5px">{{ r.end_note }}</p>{% endif %}
+{% if r.status in ("starting", "live") %}
+<form method="post" action="/admin/social/live" onsubmit="return confirm('শুধু {{ r.label }} বন্ধ করবেন? বাকিগুলো চলবে।');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="stop_one"><input type="hidden" name="destination" value="{{ r.destination }}"><button type="submit" class="stop-one">শুধু {{ r.label }} বন্ধ করুন</button></form>
+{% elif r.status in ("failed", "stopped") %}
+<form method="post" action="/admin/social/live"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="restart_one"><input type="hidden" name="destination" value="{{ r.destination }}"><button type="submit" class="retry-one">{{ r.label }} আবার চালু করুন</button></form>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+<p class="muted">লাইভ চলার পুরো সময় অ্যাপ আর পিসি চালু থাকতে হবে। একটা গন্তব্য বন্ধ হলে বাকিগুলো চলতে থাকবে। দর্শক/লাইক সংখ্যা শুধু Facebook আর YouTube API থেকে আসে — TikTok/Instagram-এ “—” থাকবে।</p>
 </div>
 
-{% if state.status not in ("starting", "live") %}
-<div class="card sp-live">
-<h2>লাইভ চালু করুন</h2>
-{% if not videos %}<div class="empty-state"><p>এখনো কোনো তৈরি ভিডিও নেই — লাইভ চালাতে আগে একটি ভিডিও বানান।</p><a class="btn primary" href="/admin/generate">ভিডিও বানান</a></div>{% endif %}
+<div class="comment-cols">
+<div class="card sp-live" style="margin-bottom:0">
+<h2>সব কমেন্ট এক জায়গায়</h2>
+<p class="muted">Facebook আর YouTube-এর কমেন্ট একসাথে আসছে, নতুনটা উপরে।</p>
+<div class="comment-tabs">
+<button type="button" class="comment-tab sel" data-comment-filter="all">সব (<span data-count-all>০</span>)</button>
+<button type="button" class="comment-tab" data-comment-filter="facebook">{{ brand_logo('facebook', 'logo-sm') }} Facebook (<span data-count-facebook>০</span>)</button>
+<button type="button" class="comment-tab" data-comment-filter="youtube">{{ brand_logo('youtube', 'logo-sm') }} YouTube (<span data-count-youtube>০</span>)</button>
+</div>
+<div id="commentErrors"></div>
+<div id="commentList"><p class="muted">কমেন্ট আসছে… Facebook/YouTube লাইভ চালু থাকলে এখানে দেখা যাবে।</p></div>
+<div class="noapi">{{ brand_logo('tiktok', 'logo-sm') }} {{ brand_logo('instagram', 'logo-sm') }} TikTok আর Instagram-এ কমেন্ট API নেই — ওগুলোতে শুধু লাইভ যাবে, কমেন্ট এখানে আসবে না।</div>
+</div>
+
+<div class="card sp-live" style="margin-bottom:0">
+<h2>উত্তর পাঠান</h2>
+<p class="muted">কোথায় যাবে বেছে নিন — সবগুলোতে একসাথে, বা আলাদা একটাতে।</p>
+<form id="replyForm">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<div class="reply-targets">
+<label class="reply-target sel"><input type="radio" name="target" value="all" checked> সবগুলোতে পাঠান (Facebook + YouTube)</label>
+<label class="reply-target"><input type="radio" name="target" value="facebook"> {{ brand_logo('facebook', 'logo-sm') }} শুধু Facebook-এ</label>
+<label class="reply-target"><input type="radio" name="target" value="youtube"> {{ brand_logo('youtube', 'logo-sm') }} শুধু YouTube-এ</label>
+</div>
+<div class="quick-chips">
+{% for q in quick_replies %}<button type="button" class="qchip" data-quick="{{ q }}">{{ q }}</button>{% endfor %}
+</div>
+<textarea class="reply-box" name="text" id="replyText" placeholder="উত্তর লিখুন…" maxlength="1000"></textarea>
+<label class="switch-row"><input type="checkbox" name="pin" value="1" id="replyPin"> এই উত্তরটা পিন করে রাখুন (Facebook-এ হয়; YouTube চ্যাটে API দিয়ে পিন হয় না)</label>
+<button type="submit" class="send-reply" id="replySendBtn">উত্তর পাঠান</button>
+<div class="sent-note" id="replyResult">{{ multi.last_reply }}</div>
+</form>
+<details class="section" style="margin-top:14px">
+<summary>দ্রুত উত্তরের লেখা বদলান</summary>
+<div class="content">
 <form method="post" action="/admin/social/live">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
-<input type="hidden" name="action" value="start">
+<input type="hidden" name="action" value="save_quick_replies">
+<label>প্রতি লাইনে একটা করে লেখা (সর্বোচ্চ ১২টা)<br>
+<textarea name="quick_replies" rows="5" style="width:100%">{{ quick_replies|join("\n") }}</textarea></label>
+<button type="submit" class="secondary">সংরক্ষণ করুন</button>
+</form>
+</div>
+</details>
+</div>
+</div>
+{% endif %}
+
+{% if state.status not in ("starting", "live") and not multi.active_count %}
+<div class="card sp-live">
+<h2><span class="step-num">১</span>ভিডিও বাছুন</h2>
+{% if not videos %}<div class="empty-state"><p>এখনো কোনো তৈরি ভিডিও নেই — লাইভ চালাতে আগে একটি ভিডিও বানান।</p><a class="btn primary" href="/admin/generate">ভিডিও বানান</a></div>{% endif %}
+<form method="post" action="/admin/social/live" id="multiStartForm">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="start_multi">
 <div class="live-video-row">
 <div class="live-video-pick"><label>ভিডিও</label><select name="video" id="liveVideoSelect" required>
 {% for v in videos %}<option value="{{ v.name }}">{{ v.title or v.name }}{% if v.title %} — {{ v.name }}{% endif %} ({{ v.size_mb|bn }} MB)</option>{% endfor %}
 </select>
-<p class="muted">বাছা ভিডিওটাই লাইভে চলবে — ভুল ভিডিও হলে বদলে নিন।</p></div>
+<p class="muted">বাছা ভিডিওটাই সব জায়গায় ঘুরে ঘুরে চলবে।</p></div>
 {% if videos %}<img class="live-preview" id="liveVideoPreview" src="/admin/social/frame/{{ videos[0].name }}" alt="বাছা ভিডিওর প্রিভিউ" onerror="this.style.display='none'">{% endif %}
 </div>
-<label>গন্তব্য</label>
-<div class="live-dest-cards" role="radiogroup" aria-label="লাইভের গন্তব্য">
+
+<h2 style="margin-top:18px"><span class="step-num">২</span>কোথায় কোথায় লাইভ যাবে</h2>
+<p class="muted">টিক দেওয়া সব জায়গায় একসাথে লাইভ শুরু হবে। একটা জায়গা ব্যর্থ হলেও বাকিগুলো চলবে।</p>
+<div class="dest-grid">
 {% for d in destinations %}
-<button type="button" class="live-dest-card" data-dest-card="{{ d.key }}" role="radio" aria-checked="false">{{ brand_logo(d.key, 'logo-lg') }}<span>{{ d.label }}</span><span class="dest-state">{% if d.key == "youtube" and not youtube_restored %}চ্যানেল বন্ধ আছে{% elif d.has_key %}✓ Key বসানো আছে{% else %}Key সংরক্ষিত নেই{% endif %}</span></button>
+<div class="dest-card" data-dest-card="{{ d.key }}">
+<div class="dest-top">
+{% if d.account_label %}{{ avatar(d.key, d.account_label, d.account_picture) }}{% else %}{{ brand_logo(d.key, 'logo-lg') }}{% endif %}
+<div><div class="pname">{{ d.label }}</div><div class="aname">{{ d.account_label or ("Key বসানো আছে" if d.has_key else "Key সংরক্ষিত নেই") }}</div></div>
+<input type="checkbox" class="dest-tick" name="destinations" value="{{ d.key }}" aria-label="{{ d.label }}-এ লাইভ যাবে">
+</div>
+{% if not d.persistent_key or d.key == "custom" %}
+<label>Server URL (এই লাইভের জন্য)</label>
+<input type="text" name="session_url_{{ d.key }}" placeholder="{{ d.saved_url or d.default_rtmp or 'rtmp(s)://…' }}" autocomplete="off">
+{% endif %}
+<label>Stream Key{% if d.has_key %} (সংরক্ষিত আছে — ফাঁকা রাখলেই চলবে){% endif %}</label>
+<input type="password" name="session_key_{{ d.key }}" placeholder="{% if d.has_key %}•••••• — ফাঁকা রাখুন{% else %}এখানে বসান{% endif %}" autocomplete="off">
+<div class="dest-note{% if d.key == 'youtube' and not youtube_restored %} warn-note{% endif %}">
+{% if d.key == "youtube" and not youtube_restored %}চ্যানেল ফিরে এলেই চালু হবে — এখন বন্ধ রাখা আছে
+{% elif d.key in ("facebook", "youtube") %}কমেন্ট দেখা + উত্তর দেওয়া যাবে
+{% else %}শুধু লাইভ যাবে — কমেন্ট API নেই{% endif %}
+</div>
+</div>
 {% endfor %}
 </div>
-<select name="destination" id="liveDestSelect" required hidden>
-{% for d in destinations %}<option value="{{ d.key }}">{{ d.label }}{% if not d.has_key and d.key != "youtube" %} — Key সংরক্ষিত নেই{% endif %}{% if d.key == "youtube" and not youtube_restored %} — চ্যানেল বন্ধ আছে{% endif %}</option>{% endfor %}
-</select>
-<p><label>কতক্ষণ চলবে<br><select name="duration">
-{% for mins, label in durations.items() %}<option value="{{ mins }}">{{ label }}</option>{% endfor %}
-</select></label></p>
+
+<div class="dur-chips"><span style="font-weight:700">নিজে থেকে বন্ধ হবে:</span>
+{% for mins, label in durations.items() %}
+<label class="dur-chip{% if mins == 60 %} sel{% endif %}"><input type="radio" name="duration" value="{{ mins }}"{% if mins == 60 %} checked{% endif %}>{% if mins == 0 %}বন্ধ করবো না{% else %}{{ mins|bn }} মিনিট{% endif %}</label>
+{% endfor %}
+</div>
 <label class="switch-row"><input type="checkbox" name="label_on" value="1" checked> ভিডিওতে “Recorded video” লেখা জ্বালিয়ে রাখুন (Facebook-এর নিয়মে এটা বাধ্যতামূলক)</label>
-<p><label><span id="sessionKeyLabel">শুধু এই লাইভের Key (ঐচ্ছিক — সংরক্ষণ হবে না)</span><br><input type="password" name="session_key" id="sessionKeyInput" placeholder="ফাঁকা রাখলে সংরক্ষিত Key চলবে" autocomplete="off"></label></p>
-<p class="muted" id="destKeyState"></p>
-<label class="switch-row"><input type="checkbox" name="auto_reconnect" value="1" checked> সংযোগ ছিন্ন হলে নিজে থেকে আবার যুক্ত করার চেষ্টা করুন (সর্বোচ্চ ৩ বার)</label>
-<div class="sp-live-warn">{{ warn_icon() }} <b>শুরু করার আগে:</b> প্ল্যাটফর্মে লাইভের শিরোনামে “রেকর্ড করা ভিডিও” লিখে দিন — দর্শককে জানাতে হবে এটা আগে থেকে বানানো ভিডিও, এখনকার ঘটনা নয়। Instagram-এ লাইভ শুরুর পর সেখানে “Go live” চাপতে হবে।</div>
-<button type="submit" class="primary" id="liveStartBtn" {% if not videos %}disabled{% endif %}>লাইভ চালু করুন</button>
+<label class="switch-row"><input type="checkbox" name="auto_reconnect" value="1" checked> সংযোগ ছিন্ন হলে নিজে থেকে আবার যুক্ত করার চেষ্টা করুন (প্রতি গন্তব্যে সর্বোচ্চ ৩ বার)</label>
+<div class="sp-live-warn">{{ warn_icon() }} <b>শুরু করার আগে:</b> একসাথে যত জায়গায় লাইভ, আপলোড স্পিড তত বেশি লাগবে (প্রতি জায়গায় প্রায় ৪–৬ Mbps)। প্ল্যাটফর্মে লাইভের শিরোনামে “রেকর্ড করা ভিডিও” লিখে দিন। Instagram-এ লাইভ শুরুর পর সেখানে “Go live” চাপতে হবে। অ্যাপ আর পিসি চালু থাকতে হবে।</div>
+<button type="submit" class="start-multi" id="liveStartBtn" {% if not videos %}disabled{% endif %}>লাইভ শুরু করুন</button>
 {% if not videos %}<p class="muted">ভিডিও নেই বলে লাইভ চালু করা যাবে না — আগে একটি ভিডিও বানান।</p>{% endif %}
 </form>
 </div>
@@ -137,9 +238,9 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 
 <div class="card sp-live">
 <h2>গন্তব্য আর Stream Key</h2>
-<p class="muted">Stream Key পাসওয়ার্ডের মতো গোপন — কাউকে দেখাবেন না, কোথাও পোস্ট করবেন না। এখানে Key শুধু •••• + শেষ ৪ অক্ষর দেখা যাবে।</p>
+<p class="muted">Stream Key পাসওয়ার্ডের মতো গোপন — কাউকে দেখাবেন না। এখানে Key শুধু •••• + শেষ ৪ অক্ষর দেখা যাবে।</p>
 {% for d in destinations %}
-<details class="section sp-live-dest-acc" data-dest-panel="{{ d.key }}" data-has-key="{{ '1' if d.has_key else '0' }}" data-persistent="{{ '1' if d.persistent_key else '0' }}" data-label="{{ d.label }}">
+<details class="section" data-dest-panel="{{ d.key }}">
 <summary>{{ brand_logo(d.key, 'logo-md') }} {{ d.label }} {% if d.has_key %}<span class="badge on">✓ Key বসানো আছে</span>{% else %}<span class="badge off">Key বসানো হয়নি</span>{% endif %}</summary>
 <div class="content">
 <p class="muted">Key: {{ d.saved_key_masked }} · Server URL: {{ d.saved_url or "—" }}</p>
@@ -147,9 +248,7 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 {% if d.key == "youtube" %}
 <form method="post" action="/admin/social/live"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="set_youtube_restored"><label class="switch-row"><input type="checkbox" name="youtube_restored" value="1" {% if youtube_restored %}checked{% endif %}> আমার YouTube চ্যানেল ফিরে এসেছে — YouTube লাইভ চালু করতে দাও</label> <button type="submit" class="secondary">সংরক্ষণ করুন</button></form>
 {% endif %}
-<ol class="muted">
-{% for step in d.guide %}<li>{{ step }}</li>{% endfor %}
-</ol>
+<ol class="muted">{% for step in d.guide %}<li>{{ step }}</li>{% endfor %}</ol>
 <p class="muted">{{ d.key_note }}</p>
 <form method="post" action="/admin/social/live">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
@@ -157,7 +256,7 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 <input type="hidden" name="destination" value="{{ d.key }}">
 <label>Server URL<br><input type="text" name="rtmp_url" value="{{ d.saved_url }}" placeholder="{{ d.default_rtmp or 'rtmp(s)://…' }}"></label>
 <label>Stream Key<br><input type="password" name="stream_key" placeholder="নতুন Key বসান" autocomplete="off"></label>
-<div class="live-key-row"><button type="submit" class="secondary">Key সংরক্ষণ করুন</button></div>
+<button type="submit" class="secondary">Key সংরক্ষণ করুন</button>
 </form>
 {% if d.has_key %}
 <form method="post" action="/admin/social/live" style="margin-top:8px" onsubmit="return confirm('{{ d.label }}-এর সংরক্ষিত Key মুছে ফেলবেন?');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_key"><input type="hidden" name="destination" value="{{ d.key }}"><button type="submit" class="quiet">Key মুছুন</button></form>
@@ -167,60 +266,12 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 {% endfor %}
 </div>
 
-<script>
-(function(){
-  var videoSel=document.getElementById('liveVideoSelect'),
-      preview=document.getElementById('liveVideoPreview'),
-      startBtn=document.getElementById('liveStartBtn'),
-      destSel=document.getElementById('liveDestSelect'),
-      keyState=document.getElementById('destKeyState'),
-      keyLabel=document.getElementById('sessionKeyLabel');
-  function updVideo(){
-    if(preview&&videoSel&&videoSel.value){
-      preview.style.display='';
-      preview.src='/admin/social/frame/'+encodeURIComponent(videoSel.value);
-    }
-    if(startBtn){startBtn.disabled=!(videoSel&&videoSel.value);}
-  }
-  if(videoSel){videoSel.addEventListener('change',updVideo);updVideo();}
-  function updDest(){
-    if(!destSel)return;
-    var key=destSel.value;
-    document.querySelectorAll('[data-dest-card]').forEach(function(card){
-      var on=card.getAttribute('data-dest-card')===key;
-      card.classList.toggle('selected',on);
-      card.setAttribute('aria-checked',on?'true':'false');
-    });
-    document.querySelectorAll('[data-dest-panel]').forEach(function(panel){
-      var match=panel.getAttribute('data-dest-panel')===key;
-      panel.style.display=match?'':'none';
-      if(match){panel.open=panel.getAttribute('data-has-key')!=='1';
-        var has=panel.getAttribute('data-has-key')==='1',
-            persistent=panel.getAttribute('data-persistent')==='1',
-            label=panel.getAttribute('data-label');
-        if(keyState)keyState.textContent=has
-          ?label+'-এর সংরক্ষিত Key আছে — উপরের ঘর ফাঁকা রাখলেই সেটা চলবে। নিচে শুধু '+label+'-এর Key বদলানোর জায়গা দেখাচ্ছে।'
-          :label+'-এর কোনো সংরক্ষিত Key নেই — উপরের ঘরে এই লাইভের Key বসান, অথবা নিচে সংরক্ষণ করুন।';
-        if(keyLabel)keyLabel.textContent=persistent
-          ?'শুধু এই লাইভের Key (ঐচ্ছিক — সংরক্ষণ হবে না)'
-          :'এই লাইভের নতুন Key (প্রতি লাইভে নতুন লাগে — সংরক্ষণ হবে না)';
-      }
-    });
-  }
-  document.querySelectorAll('[data-dest-card]').forEach(function(card){
-    card.addEventListener('click',function(){
-      if(destSel){destSel.value=card.getAttribute('data-dest-card');updDest();}
-    });
-  });
-  if(destSel){destSel.addEventListener('change',updDest);updDest();}
-})();
-</script>
 <div class="card sp-live">
 <h2>আগের লাইভগুলো ({{ history|length|bn }}টি)</h2>
-{% if not history %}<div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2.5 3.5 3.5L17 9.5"/><path d="M3.5 12.5v-1A4.5 4.5 0 0 1 8 7h12.5"/><path d="m7 21.5-3.5-3.5L7 14.5"/><path d="M20.5 11.5v1A4.5 4.5 0 0 1 16 17H3.5"/></svg></div><p>এখনো কোনো লাইভ চালানো হয়নি। উপরে থেকে প্রথম লাইভটি চালু করুন।</p></div>{% endif %}
+{% if not history %}<div class="empty-state"><p>এখনো কোনো লাইভ চালানো হয়নি। উপরে থেকে প্রথম লাইভটি চালু করুন।</p></div>{% endif %}
 {% for s in history %}
 <div class="live-hist-row">
-<div class="live-hist-wrap"><img class="live-hist-thumb" src="/admin/social/frame/{{ s.video }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="thumb-placeholder" style="display:none" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg></span></div>
+<img class="live-hist-thumb" src="/admin/social/frame/{{ s.video }}" alt="" onerror="this.style.display='none'">
 <div class="live-hist-main">
 <p>{{ brand_logo(s.destination, 'logo-sm') }} <b>{{ s.title or s.video }}</b> → {{ s.destination_label }} —
 {% if s.status == "live" %}<span class="sp-badge live">LIVE</span>
@@ -229,10 +280,164 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 {% elif s.status == "stopped" %}<span class="sp-badge stopped">বন্ধ হয়েছে</span>
 {% elif s.status == "ended" %}<span class="sp-badge stopped">অ্যাপ বন্ধ হয়েছিল</span>
 {% else %}<span class="sp-badge">{{ s.status }}</span>{% endif %}</p>
-{% if s.title %}<p class="muted" style="font-size:12px">{{ s.video }}</p>{% endif %}
 <p class="muted">শুরু: <span class="nowrap">{{ s.started_display }}</span> (ঢাকা সময়){% if s.end_note %} · {{ s.end_note }}{% endif %}{% if s.error %} · <span style="color:#ef8a8a">{{ s.error }}</span>{% endif %}</p>
 </div>
 </div>
 {% endfor %}
 </div>
+
+<script>
+(function(){
+  var BN='০১২৩৪৫৬৭৮৯';
+  function bn(n){return String(n).replace(/[0-9]/g,function(c){return BN[+c];});}
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+  // setup: video preview + destination ticks + duration chips
+  var videoSel=document.getElementById('liveVideoSelect'),
+      preview=document.getElementById('liveVideoPreview'),
+      startBtn=document.getElementById('liveStartBtn');
+  function updStart(){
+    if(!startBtn)return;
+    var n=document.querySelectorAll('.dest-tick:checked').length;
+    startBtn.disabled=!(videoSel&&videoSel.value&&n>0);
+    startBtn.textContent=n>0?('🔴 '+bn(n)+' জায়গায় লাইভ শুরু করুন'):'লাইভ শুরু করুন';
+  }
+  if(videoSel){videoSel.addEventListener('change',function(){
+    if(preview&&videoSel.value){preview.style.display='';
+      preview.src='/admin/social/frame/'+encodeURIComponent(videoSel.value);}
+    updStart();});}
+  document.querySelectorAll('.dest-card').forEach(function(card){
+    var tick=card.querySelector('.dest-tick');
+    function sync(){card.classList.toggle('on',tick.checked);updStart();}
+    tick.addEventListener('change',sync);sync();
+  });
+  document.querySelectorAll('.dur-chip').forEach(function(chip){
+    chip.addEventListener('click',function(){
+      document.querySelectorAll('.dur-chip').forEach(function(c){c.classList.remove('sel');});
+      chip.classList.add('sel');
+    });
+  });
+  updStart();
+  // reply targets + quick chips
+  document.querySelectorAll('.reply-target').forEach(function(row){
+    row.addEventListener('click',function(){
+      document.querySelectorAll('.reply-target').forEach(function(r){r.classList.remove('sel');});
+      row.classList.add('sel');
+    });
+  });
+  var replyText=document.getElementById('replyText');
+  document.querySelectorAll('[data-quick]').forEach(function(chip){
+    chip.addEventListener('click',function(){
+      if(replyText){replyText.value=chip.getAttribute('data-quick');replyText.focus();}
+    });
+  });
+  var replyForm=document.getElementById('replyForm');
+  if(replyForm){replyForm.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    var btn=document.getElementById('replySendBtn'),
+        out=document.getElementById('replyResult');
+    btn.disabled=true;out.textContent='পাঠানো হচ্ছে…';
+    fetch('/admin/social/live/reply',{method:'POST',body:new FormData(replyForm)})
+      .then(function(r){return r.json();})
+      .then(function(res){out.textContent=(res.ok?'✓ ':'✖ ')+res.message;
+        if(res.ok&&replyText)replyText.value='';pollComments();})
+      .catch(function(){out.textContent='✖ উত্তর পাঠানো যায়নি — সংযোগ যাচাই করুন।';})
+      .finally(function(){btn.disabled=false;});
+  });}
+  // comments filter + polling
+  var filter='all', lastComments=[];
+  document.querySelectorAll('[data-comment-filter]').forEach(function(tab){
+    tab.addEventListener('click',function(){
+      document.querySelectorAll('[data-comment-filter]').forEach(function(t){t.classList.remove('sel');});
+      tab.classList.add('sel');filter=tab.getAttribute('data-comment-filter');
+      renderComments();
+    });
+  });
+  function ago(ts){
+    if(!ts)return '';
+    var s=Math.max(0,Math.floor(Date.now()/1000-ts));
+    if(s<60)return 'এইমাত্র';
+    if(s<3600)return bn(Math.floor(s/60))+' মিনিট আগে';
+    return bn(Math.floor(s/3600))+' ঘণ্টা আগে';
+  }
+  function renderComments(){
+    var list=document.getElementById('commentList');
+    if(!list)return;
+    var rows=lastComments.filter(function(c){return filter==='all'||c.platform===filter;});
+    if(!rows.length){
+      list.innerHTML='<p class="muted">এখনো কোনো কমেন্ট আসেনি। Facebook/YouTube লাইভ চললে কমেন্ট এখানে আসবে।</p>';
+      return;
+    }
+    list.innerHTML=rows.map(function(c){
+      var plat=c.platform==='facebook'?'Facebook':'YouTube';
+      var initial=esc((c.author||'?').charAt(0));
+      var ava=c.picture_url
+        ?'<img src="'+esc(c.picture_url)+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()">'+initial
+        :initial;
+      return '<div class="live-comment"><div class="c-ava">'+ava+
+        '<span class="badge" data-platform-logo="'+esc(c.platform)+'"></span></div>'+
+        '<div class="c-body"><div class="c-head"><b>'+esc(c.author)+'</b> · '+plat+
+        (c.created_at?' · '+ago(c.created_at):'')+'</div>'+
+        '<div class="c-text">'+esc(c.text)+'</div>'+
+        (c.likes!=null?'<div class="c-like">♥ '+bn(c.likes)+'</div>':'')+
+        '</div></div>';
+    }).join('');
+    // copy real logo SVGs into comment badges
+    list.querySelectorAll('[data-platform-logo]').forEach(function(badge){
+      var src=document.querySelector('.comment-tab [data-platform-logo="'+
+        badge.getAttribute('data-platform-logo')+'"] svg');
+      if(src)badge.innerHTML=src.outerHTML;
+      var svg=badge.querySelector('svg');
+      if(svg){svg.setAttribute('width','13');svg.setAttribute('height','13');}
+    });
+  }
+  function pollComments(){
+    if(!document.getElementById('commentList'))return;
+    fetch('/admin/social/live/comments.json').then(function(r){return r.json();})
+    .then(function(data){
+      lastComments=data.comments||[];
+      var counts=data.counts||{};
+      ['all','facebook','youtube'].forEach(function(k){
+        var el=document.querySelector('[data-count-'+k+']');
+        if(el)el.textContent=bn(counts[k]||0);
+      });
+      var errBox=document.getElementById('commentErrors');
+      var errs=Object.keys(data.errors||{}).map(function(k){return data.errors[k];});
+      errBox.innerHTML=errs.map(function(e){
+        return '<div class="sp-live-warn">'+esc(e)+'</div>';}).join('');
+      renderComments();
+      var multi=data.multi||{};
+      var clock=document.getElementById('multiClock');
+      if(clock&&multi.elapsed_text)clock.textContent=multi.elapsed_text;
+      var health=document.getElementById('multiHealth');
+      if(health&&multi.health_text)health.textContent=multi.health_text;
+      (multi.dests||[]).forEach(function(r){
+        var card=document.querySelector('[data-stat-dest="'+r.destination+'"]');
+        if(!card)return;
+        [['viewers','[data-stat-viewers]'],['likes','[data-stat-likes]'],
+         ['comments','[data-stat-comments]']].forEach(function(pair){
+          var el=card.querySelector(pair[1]);
+          if(el)el.textContent=r[pair[0]]==null?'—':bn(r[pair[0]]);
+        });
+      });
+    }).catch(function(){});
+  }
+  if(document.getElementById('commentList')){
+    pollComments();setInterval(pollComments,8000);
+  }
+  // single-live clock poll (legacy session)
+  var liveClock=document.getElementById('liveClock');
+  if(liveClock){
+    setInterval(function(){
+      fetch('/admin/social/live/status.json').then(function(r){return r.json();})
+      .then(function(st){
+        liveClock.textContent=st.elapsed_text;
+        var conn=document.getElementById('liveConnection');
+        if(conn)conn.textContent=st.connection_text;
+        if(st.status!=='live'&&st.status!=='starting')location.reload();
+      }).catch(function(){});
+    },5000);
+  }
+})();
+</script>
 {% endblock %}

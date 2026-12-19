@@ -372,7 +372,7 @@ class LoopLiveTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
         self.assertIn("লুপ লাইভ", html)
-        self.assertIn("লাইভ চালু করুন", html)
+        self.assertIn("লাইভ শুরু করুন", html)  # MULTI_LIVE_V1 button label
         self.assertIn("Facebook", html)
         self.assertIn("pre-recorded", html)
         self.assertIn("চ্যানেল", html)  # YouTube blocked note
