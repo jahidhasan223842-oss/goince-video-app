@@ -62,7 +62,7 @@
   <h3>প্রোডাক্ট লিংক</h3>
   <p class="gen-note">প্রতি লাইনে একটি লিংক দিন — একবারে ১–১০টি।</p>
   <label for="urls">প্রোডাক্ট লিংক (প্রতি লাইনে একটি; ১–১০টি)</label>
-  <textarea id="urls" name="urls" rows="8" maxlength="12000" required placeholder="https://example.com/product-1&#10;https://example.com/product-2"></textarea>
+  <textarea id="urls" name="urls" rows="8" maxlength="12000" required placeholder="https://example.com/product-1&#10;https://example.com/product-2">{{ (form_state or {}).urls or "" }}</textarea>
   <div class="gen-count" id="urls-count">০টি লিংক</div>
   <div class="gen-note" id="urls-video-counts"></div>
 </div>
@@ -73,32 +73,32 @@
   <p class="gen-note">কোথায় পোস্ট করবেন, সেটা বেছে নিন — ভিডিওর সাইজ নিজে থেকে ঠিক হয়ে যাবে। এই ব্যাচের সব ভিডিওতে একই সাইজ ও ভয়েস ব্যবহার হবে।</p>
   <label for="video-size">ভিডিও সাইজ — কোথায় পোস্ট করবেন?</label>
   <select id="video-size" name="video_size">
-    <option value="reels" selected>Reels — 9:16 খাড়া</option>
-    <option value="feed_square">Facebook — 1:1 বর্গ</option>
-    <option value="feed_vertical">Facebook — 4:5 খাড়া</option>
-    <option value="website">ওয়েবসাইট — 16:9 আড়াআড়ি</option>
+    <option value="reels"{% if (form_state or {}).video_size == "reels" or (not (form_state or {}).video_size and "reels" == "reels") %} selected{% endif %}>Reels — 9:16 খাড়া</option>
+    <option value="feed_square"{% if (form_state or {}).video_size == "feed_square" or (not (form_state or {}).video_size and "feed_square" == "reels") %} selected{% endif %}>Facebook — 1:1 বর্গ</option>
+    <option value="feed_vertical"{% if (form_state or {}).video_size == "feed_vertical" or (not (form_state or {}).video_size and "feed_vertical" == "reels") %} selected{% endif %}>Facebook — 4:5 খাড়া</option>
+    <option value="website"{% if (form_state or {}).video_size == "website" or (not (form_state or {}).video_size and "website" == "reels") %} selected{% endif %}>ওয়েবসাইট — 16:9 আড়াআড়ি</option>
   </select>
   <!-- SINGLE_VOICE_SELECTOR_V1: one voice selector — provider + Edge
        gender together. No separate Edge-voice dropdown anymore. -->
   <label for="tts-provider" style="margin-top:14px">ভয়েস — কেমন শোনাবে?</label>
   <select id="tts-provider" name="voice_provider">
     <optgroup label="স্বয়ংক্রিয় (Auto)">
-      <option value="auto" selected>স্বয়ংক্রিয় (মেয়ে ভয়েস)</option>
-      <option value="auto_male">স্বয়ংক্রিয় (ছেলে ভয়েস)</option>
+      <option value="auto"{% if (form_state or {}).voice_provider == "auto" or (not (form_state or {}).voice_provider and "auto" == "auto") %} selected{% endif %}>স্বয়ংক্রিয় (মেয়ে ভয়েস)</option>
+      <option value="auto_male"{% if (form_state or {}).voice_provider == "auto_male" or (not (form_state or {}).voice_provider and "auto_male" == "auto") %} selected{% endif %}>স্বয়ংক্রিয় (ছেলে ভয়েস)</option>
     </optgroup>
     <optgroup label="ফ্রি — Edge TTS (কোনো API key লাগে না)">
-      <option value="edge_female">মেয়ে — নবনীতা (bn-BD)</option>
-      <option value="edge_male">ছেলে — প্রদীপ (bn-BD)</option>
+      <option value="edge_female"{% if (form_state or {}).voice_provider == "edge_female" or (not (form_state or {}).voice_provider and "edge_female" == "auto") %} selected{% endif %}>মেয়ে — নবনীতা (bn-BD)</option>
+      <option value="edge_male"{% if (form_state or {}).voice_provider == "edge_male" or (not (form_state or {}).voice_provider and "edge_male" == "auto") %} selected{% endif %}>ছেলে — প্রদীপ (bn-BD)</option>
     </optgroup>
     <optgroup label="Gemini (API key লাগবে)">
-      <option value="gemini">Gemini — অ্যাকাউন্ট ১</option>
-      <option value="gemini2">Gemini — অ্যাকাউন্ট ২</option>
-      <option value="gemini3">Gemini — অ্যাকাউন্ট ৩</option>
-      <option value="gemini4">Gemini — অ্যাকাউন্ট ৪</option>
-      <option value="gemini5">Gemini — অ্যাকাউন্ট ৫</option>
-      <option value="gemini6">Gemini — অ্যাকাউন্ট ৬</option>
-      <option value="gemini7">Gemini — অ্যাকাউন্ট ৭</option>
-      <option value="gemini8">Gemini — অ্যাকাউন্ট ৮</option>
+      <option value="gemini"{% if (form_state or {}).voice_provider == "gemini" or (not (form_state or {}).voice_provider and "gemini" == "auto") %} selected{% endif %}>Gemini — অ্যাকাউন্ট ১</option>
+      <option value="gemini2"{% if (form_state or {}).voice_provider == "gemini2" or (not (form_state or {}).voice_provider and "gemini2" == "auto") %} selected{% endif %}>Gemini — অ্যাকাউন্ট ২</option>
+      <option value="gemini3"{% if (form_state or {}).voice_provider == "gemini3" or (not (form_state or {}).voice_provider and "gemini3" == "auto") %} selected{% endif %}>Gemini — অ্যাকাউন্ট ৩</option>
+      <option value="gemini4"{% if (form_state or {}).voice_provider == "gemini4" or (not (form_state or {}).voice_provider and "gemini4" == "auto") %} selected{% endif %}>Gemini — অ্যাকাউন্ট ৪</option>
+      <option value="gemini5"{% if (form_state or {}).voice_provider == "gemini5" or (not (form_state or {}).voice_provider and "gemini5" == "auto") %} selected{% endif %}>Gemini — অ্যাকাউন্ট ৫</option>
+      <option value="gemini6"{% if (form_state or {}).voice_provider == "gemini6" or (not (form_state or {}).voice_provider and "gemini6" == "auto") %} selected{% endif %}>Gemini — অ্যাকাউন্ট ৬</option>
+      <option value="gemini7"{% if (form_state or {}).voice_provider == "gemini7" or (not (form_state or {}).voice_provider and "gemini7" == "auto") %} selected{% endif %}>Gemini — অ্যাকাউন্ট ৭</option>
+      <option value="gemini8"{% if (form_state or {}).voice_provider == "gemini8" or (not (form_state or {}).voice_provider and "gemini8" == "auto") %} selected{% endif %}>Gemini — অ্যাকাউন্ট ৮</option>
     </optgroup>
   </select>
   <small class="muted">নির্দিষ্ট ভয়েস ব্যর্থ হলে পরেরটি চেষ্টা করা হবে — Gemini অ্যাকাউন্ট ১–৮ ক্রমে, তারপর ফ্রি Edge।</small>
@@ -106,18 +106,19 @@
 
 <div class="gen-box" id="manual-script-fields">
   <h3>নিজের বিজ্ঞাপনের স্ক্রিপ্ট লিখুন</h3>
-  <p class="gen-note">প্রতিটি অংশ ঐচ্ছিক। অন্তত একটি ঘরে লিখুন; ফাঁকা অংশ বাদ যাবে। একই স্ক্রিপ্ট এই ব্যাচের সব প্রোডাক্টে ব্যবহার হবে। প্রতিটি অংশ সর্বোচ্চ ৯০০ অক্ষর। ভিডিও তৈরির সময় AI স্বয়ংক্রিয়ভাবে স্ক্রিপ্ট তৈরি করবে না।</p>
+  <p class="gen-note">৫টি ঘরেই নিজের লেখা দিন — ভিডিও বানান পেজের মতোই সবগুলো লাগবে। একই স্ক্রিপ্ট এই ব্যাচের সব প্রোডাক্টে ব্যবহার হবে। প্রতিটি অংশ সর্বোচ্চ ৯০০ অক্ষর। ভিডিও তৈরির সময় AI স্বয়ংক্রিয়ভাবে স্ক্রিপ্ট তৈরি করবে না।</p>
   <label for="scene_HOOK">HOOK — শুরুতে আকর্ষণীয় কথা</label>
-  <textarea id="scene_HOOK" name="scene_HOOK" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+  <textarea id="scene_HOOK" name="scene_HOOK" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_HOOK or "" }}</textarea>
   <label for="scene_PRODUCT">PRODUCT — পণ্যের পরিচয়</label>
-  <textarea id="scene_PRODUCT" name="scene_PRODUCT" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+  <textarea id="scene_PRODUCT" name="scene_PRODUCT" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_PRODUCT or "" }}</textarea>
   <label for="scene_DETAILS">DETAILS — সুবিধা ও বৈশিষ্ট্য</label>
-  <textarea id="scene_DETAILS" name="scene_DETAILS" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+  <textarea id="scene_DETAILS" name="scene_DETAILS" rows="3" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_DETAILS or "" }}</textarea>
   <label for="scene_PRICE">PRICE — দাম</label>
-  <textarea id="scene_PRICE" name="scene_PRICE" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+  <textarea id="scene_PRICE" name="scene_PRICE" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_PRICE or "" }}</textarea>
   <label for="scene_CTA">CTA — অর্ডারের আহ্বান</label>
-  <textarea id="scene_CTA" name="scene_CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..."></textarea>
+  <textarea id="scene_CTA" name="scene_CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন...">{{ (form_state or {}).scene_CTA or "" }}</textarea>
   {% set duration_prefix = "scene_" %}{% include "_script_duration.html" %}
+  <div id="gen-draft-row"><span id="gen-draft-status"></span><button type="button" id="gen-draft-clear" class="gen-btn gen-btn-secondary">খসড়া মুছুন</button></div>
 </div>
 
 <!-- ADMIN_BATCH_SCENE_MOTION_UI_V1: same flex-card layout as /admin/generate --><!-- MOTION_LABELS_HONEST_V1 -->
@@ -129,10 +130,11 @@
        The hidden "off" makes an unchecked tick explicit in plain form
        posts; a form with no field at all keeps motion on. -->
   <input type="hidden" name="motion_enabled" value="off">
-  <label class="switch-row" style="margin:0 0 14px"><input type="checkbox" id="motion-enabled" name="motion_enabled" value="on" checked> দৃশ্যের মোশন চালু রাখুন (টিক বন্ধ থাকলে ছবি স্থির থাকবে — শুধু ছবি বদলানোর ট্রানজিশন হবে)</label>
+  <label class="switch-row" style="margin:0 0 14px"><input type="checkbox" id="motion-enabled" name="motion_enabled" value="on" {% if not form_state or form_state.motion_enabled %}checked{% endif %}> দৃশ্যের মোশন চালু রাখুন (টিক বন্ধ থাকলে ছবি স্থির থাকবে — শুধু ছবি বদলানোর ট্রানজিশন হবে)</label>
   {# MOTION_EFFECTS_ALL_V1: every zoom/pan effect FFmpeg zoompan can do
      on a still photo — honest labels only, no hand/rotation/orbit. #}
   {% set motion_groups = [
+    ("স্বয়ংক্রিয়", [("auto","স্বয়ংক্রিয় — ভিন্নতা অনুযায়ী মোশন")]),
     ("বন্ধ", [("off","মোশন বন্ধ")]),
     ("জুম ইন", [("default","আলতো জুম ইন"),("zoom_in_slow","ধীরে জুম ইন"),("zoom_in_fast","দ্রুত জুম ইন"),("camera_push","ক্যামেরা এগিয়ে যাওয়া"),("hand_interaction","ধীরে জুম ইন (কম)"),("sewing_demo","জুম ইন + ভেসে যাওয়া")]),
     ("জুম আউট", [("product_rotate","জুম আউট"),("zoom_out_slow","ধীরে জুম আউট"),("zoom_out_fast","দ্রুত জুম আউট")]),
@@ -149,7 +151,7 @@
         {% for gname, gopts in motion_groups %}
         <optgroup label="{{ gname }}">
           {% for value, label in gopts %}
-          <option value="{{ value }}">{{ label }}</option>
+          <option value="{{ value }}" {% if (form_state or {})["motion_preset_" ~ n] == value %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </optgroup>
         {% endfor %}
@@ -163,7 +165,7 @@
   {% endfor %}
   </div>
   <button type="button" id="batch-apply-motion-all" class="gen-btn gen-btn-secondary">দৃশ্য ১-এর মোশন সব দৃশ্যে বসান</button>
-  <p class="gen-note" style="margin-top:8px">ভিন্নতা স্বয়ংক্রিয় থাকলে ভিডিওতে মোশন আলাদা হতে পারে — তবে 'মোশন বন্ধ' বেছে নিলে ওই দৃশ্য স্থিরই থাকবে।</p>
+  <p class="gen-note" style="margin-top:8px">'স্বয়ংক্রিয়' রাখলে প্রতিবার আলাদা মোশন আসবে। নিজে বেছে নিলে সেই মোশনই হবে, আর 'মোশন বন্ধ' বেছে নিলে ওই দৃশ্য স্থিরই থাকবে।</p>
 </div>
 
 <!-- VARIATION_V1 -->
@@ -172,26 +174,27 @@
   <p class="gen-note">একই ছবি দিয়ে অনেক ভিডিও বানালেও প্রতিবার আলাদা দেখাবে — ফ্রেম, রঙ, মোশন, ট্রানজিশন, সাবটাইটেল, লোগো বদলে যাবে। একই প্রোডাক্টে আগের ভিন্নতা আবার আসবে না, কয়টা ভিডিও হয়েছে তাও গোনা থাকবে। এই ব্যাচের প্রতিটি ভিডিও আলাদা ভিন্নতা পাবে।</p>
   <label for="variation-strength">ভিন্নতার মাত্রা</label>
   <select id="variation-strength" name="variation_strength">
-    <option value="light">হালকা — সামান্য বদল</option>
-    <option value="medium" selected>মাঝারি — প্রতিবার স্পষ্ট আলাদা</option>
-    <option value="strong">বেশি — সবচেয়ে বেশি বদল</option>
+    <option value="light"{% if (form_state or {}).variation_strength == "light" %} selected{% endif %}>হালকা — সামান্য বদল</option>
+    <option value="medium"{% if not form_state or (form_state or {}).variation_strength == "medium" %} selected{% endif %}>মাঝারি — প্রতিবার স্পষ্ট আলাদা</option>
+    <option value="strong"{% if (form_state or {}).variation_strength == "strong" %} selected{% endif %}>বেশি — সবচেয়ে বেশি বদল</option>
   </select>
   <label for="variation-mode">ভিন্নতা</label>
   <select id="variation-mode" name="variation_mode">
-    <option value="auto" selected>স্বয়ংক্রিয় — প্রতিবার নতুন ভিন্নতা</option>
-    <option value="off">বন্ধ — নিজের মোশন সেটিংসই ব্যবহার হবে</option>
+    <option value="auto"{% if not form_state or (form_state or {}).variation_mode == "auto" %} selected{% endif %}>স্বয়ংক্রিয় — প্রতিবার নতুন ভিন্নতা</option>
+    <option value="off"{% if (form_state or {}).variation_mode == "off" %} selected{% endif %}>বন্ধ — নিজের মোশন সেটিংসই ব্যবহার হবে</option>
   </select>
   <label for="variation-seed">ভিন্নতার নম্বর (ঐচ্ছিক)</label>
   <div class="gen-row">
-    <input id="variation-seed" name="variation_seed" type="number" min="1" max="999999999" placeholder="খালি রাখলে নতুন নম্বর" style="flex:1;min-width:180px">
+    <input id="variation-seed" name="variation_seed" type="number" min="1" max="999999999" placeholder="খালি রাখলে নতুন নম্বর" value="{{ (form_state or {}).variation_seed or "" }}" style="flex:1;min-width:180px">
     <button type="button" id="variation-reroll" class="gen-btn gen-btn-secondary">নতুন ভিন্নতা</button>
   </div>
-  <label class="switch-row"><input type="checkbox" id="vary-voice" name="vary_voice"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
-  <label class="switch-row"><input type="checkbox" id="vary-bgm" name="vary_bgm"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
-  <label class="switch-row"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" checked> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
-  <label class="switch-row"><input type="checkbox" id="subtitles-enabled" name="subtitles_enabled" checked> সাবটাইটেল চালু রাখুন (ভয়েসের সাথে সাথে লেখা ভেসে উঠবে)</label>
+  <label class="switch-row"><input type="checkbox" id="vary-voice" name="vary_voice" {% if form_state and form_state.vary_voice %}checked{% endif %}> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
+  <label class="switch-row"><input type="checkbox" id="vary-bgm" name="vary_bgm" {% if form_state and form_state.vary_bgm %}checked{% endif %}> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
+  <label class="switch-row"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" {% if not form_state or form_state.bgm_enabled %}checked{% endif %}> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
+  <label class="switch-row"><input type="checkbox" id="subtitles-enabled" name="subtitles_enabled" {% if not form_state or form_state.subtitles_enabled %}checked{% endif %}> সাবটাইটেল চালু রাখুন (ভয়েসের সাথে সাথে লেখা ভেসে উঠবে)</label>
+  {% if bgm_track_count %}<p class="gen-note">{{ bgm_track_count }}টি গান যোগ করা আছে — ভিডিওতে বাজবে।</p>{% else %}<p class="gen-note" style="color:#fbbf24">এখনো কোনো গান যোগ করা হয়নি — এই অবস্থায় ভিডিওতে মিউজিক বাজবে না। <a href="/admin/bgm">BGM পেজে গান যোগ করুন</a>।</p>{% endif %}
   <label for="photo-interval">প্রতি ছবি কত সেকেন্ড (ছবি বদলানোর সময়)</label>
-  <input id="photo-interval" name="photo_interval" type="number" min="1" max="10" step="0.5" value="3">
+  <input id="photo-interval" name="photo_interval" type="number" min="1" max="10" step="0.5" value="{{ (form_state or {}).photo_interval or 3 }}">
   <p class="gen-note">ডিফল্ট ৩ সেকেন্ড। কমালে বেশি ছবি দেখাবে, বাড়ালে কম ছবি বেশিক্ষণ থাকবে। শেষের (CTA) ছবিটা পুরো শেষ দৃশ্য ধরে থাকবে।</p>
   <script>
   (function(){
@@ -251,12 +254,12 @@
   <p id="supplier-clip-status" class="gen-note" style="margin:8px 0 0"></p>
   <label for="supplier-clip-placement">ক্লিপ কোথায় চলবে?</label>
   <select id="supplier-clip-placement" name="supplier_clip_placement">
-      <option value="details" selected>DETAILS দৃশ্যে (সুবিধার সময়)</option>
-      <option value="hook">HOOK দৃশ্যে (শুরুতেই)</option>
-      <option value="product">PRODUCT দৃশ্যে (পরিচয়ে)</option>
-      <option value="price">PRICE দৃশ্যে (দামের সময়)</option>
-      <option value="cta">CTA দৃশ্যে (শেষে)</option>
-      <option value="rotate">ছবির সাথে ঘুরবে</option>
+      <option value="details"{% if not form_state or (form_state or {}).supplier_clip_placement == "details" %} selected{% endif %}>DETAILS দৃশ্যে (সুবিধার সময়)</option>
+      <option value="hook"{% if (form_state or {}).supplier_clip_placement == "hook" %} selected{% endif %}>HOOK দৃশ্যে (শুরুতেই)</option>
+      <option value="product"{% if (form_state or {}).supplier_clip_placement == "product" %} selected{% endif %}>PRODUCT দৃশ্যে (পরিচয়ে)</option>
+      <option value="price"{% if (form_state or {}).supplier_clip_placement == "price" %} selected{% endif %}>PRICE দৃশ্যে (দামের সময়)</option>
+      <option value="cta"{% if (form_state or {}).supplier_clip_placement == "cta" %} selected{% endif %}>CTA দৃশ্যে (শেষে)</option>
+      <option value="rotate"{% if (form_state or {}).supplier_clip_placement == "rotate" %} selected{% endif %}>ছবির সাথে ঘুরবে</option>
   </select>
   <p class="gen-note">ক্লিপ লম্বা হলে মাঝের অংশ চলবে, ছোট হলে ঘুরে ঘুরে চলবে — ভিডিওর মোট সময় ভয়েস অনুযায়ীই থাকবে।</p>
 </div>
@@ -347,8 +350,19 @@ document.addEventListener("DOMContentLoaded", function(){
   var countEl = document.getElementById("urls-count");
   function updateCount(){
     if (!urlsBox || !countEl) return;
-    var n = urlsBox.value.split(/\r?\n/).map(function(s){ return s.trim(); }).filter(Boolean).length;
-    countEl.textContent = n + "টি লিংক" + (n > 10 ? " — সর্বোচ্চ ১০টি দেওয়া যাবে" : "");
+    var lines = urlsBox.value.split(/\r?\n/).map(function(s){ return s.trim(); }).filter(Boolean);
+    var n = lines.length;
+    var bn = function(x){ return String(x).replace(/[0-9]/g, function(d){ return '০১২৩৪৫৬৭৮৯'[+d]; }); };
+    var msg = bn(n) + "টি লিংক" + (n > 10 ? " — সর্বোচ্চ ১০টি দেওয়া যাবে" : "");
+    var seen = {}, dup = 0, bad = 0;
+    lines.forEach(function(u){
+      if (seen[u]) dup++; seen[u] = 1;
+      if (!/^https?:\/\//i.test(u)) bad++;
+    });
+    if (dup) msg += " — একই লিংক " + bn(dup) + "বার বেশি আছে, একবারই নেওয়া হবে";
+    if (bad) msg += " — " + bn(bad) + "টি লাইন সঠিক লিংক নয় (https:// দিয়ে শুরু হতে হবে)";
+    countEl.textContent = msg;
+    countEl.style.color = (n > 10 || dup || bad) ? '#fbbf24' : '';
   }
   if (urlsBox) { urlsBox.addEventListener("input", updateCount); updateCount(); }
   // ANTI_REUSE_V2: remember strength; PRODUCT_VIDEO_COUNT_V1 counts.
@@ -409,7 +423,7 @@ document.addEventListener("DOMContentLoaded", function(){
     'pan_up':['mp-pan-up','4s'],'pan_down':['mp-pan-down','4s'],
     'diag_up_right':['mp-diag-ur','4s'],'diag_down_left':['mp-diag-dl','4s'],
     'zoom_in_pan_left':['mp-zin-pan-left','4s'],'zoom_in_pan_right':['mp-zin-pan-right','4s'],
-    'zoom_out_pan':['mp-zout-pan','4s'],'static':['none','0s'],'off':['none','0s']
+    'zoom_out_pan':['mp-zout-pan','4s'],'static':['none','0s'],'off':['none','0s'],'auto':['mp-zoom-in','4s']
   };
   window.refreshBatchMotionPreviews = function(){
     [1,2,3,4].forEach(function(n){
@@ -479,13 +493,6 @@ document.addEventListener("DOMContentLoaded", function(){
 })();
 </script>
 
-<script>
-document.addEventListener("DOMContentLoaded", function(){
-  if(window.performance && window.performance.navigation.type === 1){
-    // যদি ইউজার F5 বা রিফ্রেশ দেয়, তবে ফর্মটা ক্লিয়ার করে দেবে
-    var urls = document.getElementById("urls");
-    if(urls) { urls.value = ""; }
-  }
-});
-</script>
+<script>window.GEN_DRAFT = {key: 'goince_batch_draft', fields: ['urls','scene_HOOK','scene_PRODUCT','scene_DETAILS','scene_PRICE','scene_CTA']};</script>
+{% include "_gen_controls.html" %}
 {% endblock %}

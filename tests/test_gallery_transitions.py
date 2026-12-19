@@ -244,7 +244,9 @@ class GalleryAllPhotosTests(unittest.TestCase):
             self.assertIn('min="1"', text, name)
             self.assertIn('max="10"', text, name)
             self.assertIn('step="0.5"', text, name)
-            self.assertIn('value="3"', text, name)
+            # default 3s (literal on generate, form-state conditional
+            # on batch since BATCH_FORM_PRESERVE_V1)
+            self.assertRegex(text, r'value="3"|photo_interval or 3', name)
             self.assertIn("goince_photo_interval", text, name)
 
 

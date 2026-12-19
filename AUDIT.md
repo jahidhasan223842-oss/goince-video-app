@@ -3549,3 +3549,86 @@ path (post-now, scheduled, bulk, history retry all identical):
   in the count. NOT live-verified on donal's PC: `git pull` +
   restart, make 3–4 videos of one product and check the counter
   line, ভিন্নতা নম্বর and that each looks different; try হালকা/বেশি.
+
+## 53. Generate/batch/scheduled audit + fixes (GEN_BATCH_SCHED_AUDIT_V1, 2026-12-19, donal: "dekho oi page ta ro kono kichur komti roye gelo ki na. ki ki issue ache ta khuje ber kore fix koro. aro sundor UI and professional look dite hole demo dekhao. issue fix kore bolo" + scheduled page "eta o")
+
+- **Audit method:** booted a scratch copy with dummy data, screenshotted
+  /admin/generate, /admin/batch and /admin/social/scheduled at
+  1440 + 390 (0px overflow on all), and click-tested every control
+  (empty submit, toggles, seed reroll, AI-photos without link, batch
+  duplicate/invalid/>10 links, bulk empty submit, edit-time to the
+  past, caption edit, retry labels).
+- **MAJOR fault — untouched form meant still photos:** the per-scene
+  motion selects defaulted to their first option, "মোশন বন্ধ"
+  (preset `off`), and explicit off wins over Variation Auto in
+  `_effective_scene_motions`. So a video made without touching the
+  motion selects had STILL photos in scenes 1–4 despite the motion
+  tick and Variation Auto both being ON (verified by direct call:
+  off x4 → static x4). The earlier belief "variation auto will add
+  motion anyway" was wrong. Fix (MOTION_AUTO_DEFAULT_V1): new first
+  option "স্বয়ংক্রিয় — ভিন্নতা অনুযায়ী মোশন" (`auto`) is the default
+  on generate + batch; variation auto picks the motion, variation
+  off falls back to the gentle default zoom, explicit "মোশন বন্ধ"
+  still stills that scene, motion tick OFF still stills everything.
+- **Generate fixes:** motion tick OFF now disables the scene selects
+  + apply-all button; Variation OFF disables strength/seed/reroll/
+  vary-voice/vary-bgm (shared `_gen_controls.html`); live character
+  counter (n/৯০০) on every scene; draft autosave of link + script to
+  localStorage with restore notice + "খসড়া মুছুন" (cleared after a
+  successful render); honest BGM state line (track count, or a
+  warning + link when no music is uploaded — the toggle alone never
+  meant music would play); `[hidden]{display:none!important}` so the
+  AI "আবার বানান" button no longer shows before any photo exists.
+- **Batch fixes:** all five manual scenes are now required
+  (BATCH_FIVE_SCENES_V1 — blank scenes were silently dropped, making
+  a shortened video, unlike /admin/generate); a form error no longer
+  wipes the typed links/script/settings (BATCH_FORM_PRESERVE_V1,
+  session-held for one render; success clears it); duplicate product
+  links are taken once with a note (BATCH_DEDUPE_URLS_V1) and the
+  live link counter warns in Bangla digits about duplicates,
+  non-URL lines and >10; draft autosave like generate (the old
+  refresh-clears-urls script removed); same motion/variation/BGM
+  fixes as generate.
+- **Scheduled fixes:** the page printed its message twice (base
+  notice + template card) — card removed; week strip marks today
+  ("আজ" + gold ring, `is_today`); edit-time and bulk start date get
+  `min` = now/today (Dhaka); caption edit + bulk caption carry
+  maxlength 5000 with a live counter; bulk submit stays disabled
+  until ≥1 video and ≥1 account are chosen, with a Bangla hint;
+  first-comment text field disables with its tick; finished posts
+  (sent/partial/failed/cancelled/skipped) can be deleted from the
+  list (`_schedule_delete_done` — upcoming/sending/processing can
+  never be deleted); search filter across upcoming + done rows;
+  gentle 30s auto-refresh while a post is sending/processing (never
+  while a field is focused); invalid `<p><details>` nesting fixed;
+  aria-labels on time/caption fields.
+- **Tests:** 7 new in `tests/test_generate_batch_scheduled_audit.py`
+  (motion auto on/off/explicit-off, page defaults + draft/controls
+  present, BGM hint both states, batch five-scenes + form preserve,
+  batch dedupe, scheduled delete rules, message-once/today/caption
+  limit). Two older source-text assertions updated for the new
+  conditional markup (supplier DETAILS default, photo-interval
+  default — rendered behaviour unchanged). Full suite: **359
+  unittest tests PASS** (352 baseline + 7 new), `py_compile` clean.
+  Browser-verified in scratch: motion default `auto` x4, draft
+  restore after reload, tick/variation disabling, char counters,
+  BGM warning, batch error preserving form, bulk validation +
+  search filter, scheduled today highlight + delete buttons.
+- **UI demo (mockup only, NOT applied):**
+  `frame-samples/generate-ui/demo_generate.html` (variant 1: step
+  flow + sticky live Reel preview + settings summary),
+  `demo_generate_v2.html` (variant 2: simple 3-step, advanced
+  options folded), `demo_scheduled.html` (stat cards, today week
+  strip, status tabs, search, bulk folded) — desktop + mobile
+  screenshots beside each. Donal picks before any redesign is built.
+- **Still missing / his decision:** voice preview button on the
+  generate page (preview exists on the voice settings page; demo
+  variant 1 shows a "শুনুন" chip), product photo/name preview before
+  render, scheduled done-list pagination/filter tabs (search added;
+  tabs are in the demo), duplicate message card also exists on
+  jobs/library/history/live/post templates (out of this scope).
+- **Honest limits:** not live-verified on donal's PC — `git pull` +
+  restart, then: make a video without touching motion selects and
+  confirm photos move; type a script, refresh, confirm draft
+  returns; batch with a blank scene and confirm the error keeps the
+  form; scheduled page message once + delete a cancelled post.

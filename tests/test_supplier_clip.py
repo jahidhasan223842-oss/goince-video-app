@@ -255,7 +255,9 @@ class SupplierClipUiTests(unittest.TestCase):
             html = (ROOT / "templates" / name).read_text(encoding="utf-8")
             self.assertIn('id="supplier-clip-file"', html, name)
             self.assertIn('id="supplier-clip-placement"', html, name)
-            self.assertIn('value="details" selected', html, name)
+            # DETAILS is the default placement (literal on generate,
+            # form-state conditional on batch since BATCH_FORM_PRESERVE_V1).
+            self.assertRegex(html, r'value="details"[^>]*selected', name)
             self.assertIn("ছবির সাথে ঘুরবে", html, name)
             self.assertIn('id="supplier-clip-preview"', html, name)
             self.assertIn('id="supplier-clip-remove"', html, name)

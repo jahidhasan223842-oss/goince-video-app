@@ -1,0 +1,136 @@
+{# GEN_CONTROLS_FIX_V1: shared generate/batch control behaviour.
+   - Motion tick OFF disables the per-scene motion selects + apply
+     button (they cannot change anything while photos stay still).
+   - Variation OFF disables strength / seed / reroll / vary toggles.
+   - Every script scene shows a live character counter (n/৯০০).
+   - Draft autosave: link + script survive refresh / accidental close.
+     window.GEN_DRAFT = {key, fields:[element ids]} set by the page.
+     Server-preserved values (batch error) win over the draft. #}
+<style>
+.gen-char-count{display:block;text-align:right;font-size:12px;color:#8b96c4;margin:3px 0 8px}
+.gen-controls-off{opacity:.45}
+#gen-draft-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+#gen-draft-status{font-size:13px;color:#8b96c4}
+</style>
+<script>
+(function(){
+  var BN = function(n){ return String(n).replace(/[0-9]/g, function(d){ return '০১২৩৪৫৬৭৮৯'[+d]; }); };
+
+  // --- motion tick OFF -> scene selects cannot do anything ---
+  var motionTick = document.getElementById('motion-enabled');
+  function motionSelects(){
+    return [1,2,3,4].map(function(n){
+      return document.getElementById('motion-preset-' + n) ||
+             document.getElementById('motion_preset_' + n);
+    }).filter(Boolean);
+  }
+  function syncMotion(){
+    if(!motionTick) return;
+    var off = !motionTick.checked;
+    motionSelects().forEach(function(sel){
+      sel.disabled = off;
+      var card = sel.closest('.gen-motion-card');
+      if(card) card.classList.toggle('gen-controls-off', off);
+    });
+    ['apply-motion-all','batch-apply-motion-all'].forEach(function(id){
+      var b = document.getElementById(id);
+      if(b) b.disabled = off;
+    });
+  }
+  if(motionTick){
+    motionTick.addEventListener('change', syncMotion);
+    syncMotion();
+  }
+
+  // --- variation OFF -> its sub-controls cannot do anything ---
+  var modeEl = document.getElementById('variation-mode');
+  function syncVariation(){
+    if(!modeEl) return;
+    var off = modeEl.value === 'off';
+    ['variation-strength','variation-seed','variation-reroll',
+     'vary-voice','vary-bgm'].forEach(function(id){
+      var el = document.getElementById(id);
+      if(!el) return;
+      el.disabled = off;
+      var label = el.closest('label');
+      if(label) label.classList.toggle('gen-controls-off', off);
+    });
+  }
+  if(modeEl){
+    modeEl.addEventListener('change', syncVariation);
+    syncVariation();
+  }
+
+  // --- character counters on script scenes ---
+  document.querySelectorAll('textarea[maxlength="900"]').forEach(function(ta){
+    var out = document.createElement('span');
+    out.className = 'gen-char-count';
+    out.setAttribute('aria-hidden', 'true');
+    ta.insertAdjacentElement('afterend', out);
+    function upd(){ out.textContent = BN(ta.value.length) + ' / ' + BN(900) + ' অক্ষর'; }
+    ta.addEventListener('input', upd);
+    upd();
+  });
+
+  // --- draft autosave (link + script) ---
+  var cfg = window.GEN_DRAFT;
+  if(cfg && cfg.key && cfg.fields){
+    var els = cfg.fields.map(function(id){ return document.getElementById(id); })
+                        .filter(Boolean);
+    var status = document.getElementById('gen-draft-status');
+    var clearBtn = document.getElementById('gen-draft-clear');
+    var restored = false;
+    try{
+      var saved = JSON.parse(localStorage.getItem(cfg.key) || 'null');
+      if(saved && saved.values){
+        els.forEach(function(el){
+          // Server-preserved values win; draft fills only empty fields.
+          if(!el.value && saved.values[el.id]){
+            el.value = saved.values[el.id];
+            restored = true;
+            el.dispatchEvent(new Event('input', {bubbles:true}));
+          }
+        });
+      }
+    }catch(e){}
+    if(restored && status){
+      status.textContent = 'আগের খসড়া ফিরিয়ে আনা হয়েছে — লেখা হারায়নি।';
+    }
+    var timer = null;
+    function save(){
+      try{
+        var values = {};
+        var any = false;
+        els.forEach(function(el){
+          values[el.id] = el.value;
+          if(el.value.trim()) any = true;
+        });
+        if(any){
+          localStorage.setItem(cfg.key, JSON.stringify(
+            {values: values, saved_at: Date.now()}));
+          if(status) status.textContent = 'খসড়া সেভ হয়েছে — পেজ রিফ্রেশ হলেও লেখা থাকবে।';
+        } else {
+          localStorage.removeItem(cfg.key);
+          if(status) status.textContent = '';
+        }
+      }catch(e){}
+    }
+    els.forEach(function(el){
+      el.addEventListener('input', function(){
+        clearTimeout(timer);
+        timer = setTimeout(save, 500);
+      });
+    });
+    if(clearBtn){
+      clearBtn.addEventListener('click', function(){
+        els.forEach(function(el){
+          el.value = '';
+          el.dispatchEvent(new Event('input', {bubbles:true}));
+        });
+        try{ localStorage.removeItem(cfg.key); }catch(e){}
+        if(status) status.textContent = 'খসড়া মুছে ফেলা হয়েছে।';
+      });
+    }
+  }
+})();
+</script>

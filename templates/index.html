@@ -24,6 +24,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 .product-gallery{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .productthumb{width:76px;height:76px;object-fit:contain;background:rgba(8,12,32,.85);border:1px solid rgba(129,140,248,.35);border-radius:10px;padding:4px}
 .accent{color:#22d3ee}
+[hidden]{display:none!important}
 /* AI_EXTRA_PHOTOS_V1 */
 .ai-photo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0 4px}
 .ai-photo-card{border:1px solid rgba(103,232,249,.25);border-radius:14px;padding:10px;background:rgba(9,13,34,.65)}
@@ -115,6 +116,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
   <label for="manual-scene-CTA">CTA — অর্ডারের আহ্বান</label>
   <textarea id="manual-scene-CTA" name="manual-scene-CTA" rows="2" maxlength="900" placeholder="এখানে নিজের লেখা দিন..." style="width:100%;padding:12px;border-radius:10px;background:rgba(8,12,32,.85);color:white;border:1px solid rgba(129,140,248,.35);font:inherit"></textarea>
 {% set duration_prefix = "manual-scene-" %}{% include "_script_duration.html" %}
+  <div id="gen-draft-row"><span id="gen-draft-status"></span><button type="button" id="gen-draft-clear" class="secondary">খসড়া মুছুন</button></div>
 </div>
 
 <div id="tts-provider-choice" style="margin:14px 0">
@@ -133,6 +135,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
       {# MOTION_EFFECTS_ALL_V1: every zoom/pan effect FFmpeg zoompan can do
          on a still photo — honest labels only, no hand/rotation/orbit. #}
       {% set motion_groups = [
+        ("স্বয়ংক্রিয়", [("auto","স্বয়ংক্রিয় — ভিন্নতা অনুযায়ী মোশন")]),
         ("বন্ধ", [("off","মোশন বন্ধ")]),
         ("জুম ইন", [("default","আলতো জুম ইন"),("zoom_in_slow","ধীরে জুম ইন"),("zoom_in_fast","দ্রুত জুম ইন"),("camera_push","ক্যামেরা এগিয়ে যাওয়া"),("hand_interaction","ধীরে জুম ইন (কম)"),("sewing_demo","জুম ইন + ভেসে যাওয়া")]),
         ("জুম আউট", [("product_rotate","জুম আউট"),("zoom_out_slow","ধীরে জুম আউট"),("zoom_out_fast","দ্রুত জুম আউট")]),
@@ -162,7 +165,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
       {% endfor %}
     </div>
     <button type="button" id="apply-motion-all" class="secondary">দৃশ্য ১-এর মোশন সব দৃশ্যে বসান</button>
-    <small style="display:block;margin-top:8px;color:#9aa7cf">ভিন্নতা স্বয়ংক্রিয় থাকলে ভিডিওতে মোশন আলাদা হতে পারে — তবে 'মোশন বন্ধ' বেছে নিলে ওই দৃশ্য স্থিরই থাকবে।</small>
+    <small style="display:block;margin-top:8px;color:#9aa7cf">'স্বয়ংক্রিয়' রাখলে প্রতিবার আলাদা মোশন আসবে। নিজে বেছে নিলে সেই মোশনই হবে, আর 'মোশন বন্ধ' বেছে নিলে ওই দৃশ্য স্থিরই থাকবে।</small>
   </div>
   <script>
   window.collectMotionScenes = function(){
@@ -201,7 +204,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
       'pan_up':['mp-pan-up','4s'],'pan_down':['mp-pan-down','4s'],
       'diag_up_right':['mp-diag-ur','4s'],'diag_down_left':['mp-diag-dl','4s'],
       'zoom_in_pan_left':['mp-zin-pan-left','4s'],'zoom_in_pan_right':['mp-zin-pan-right','4s'],
-      'zoom_out_pan':['mp-zout-pan','4s'],'static':['none','0s'],'off':['none','0s']
+      'zoom_out_pan':['mp-zout-pan','4s'],'static':['none','0s'],'off':['none','0s'],'auto':['mp-zoom-in','4s']
     };
     function motionPreviewPhoto(){
       var gallery = document.querySelector('#async-result .async-product-images');
@@ -274,6 +277,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     <label class="switch-row"><input type="checkbox" id="vary-voice" name="vary_voice"> ভয়েসও বদলাক (মেয়ে/ছেলে)</label>
     <label class="switch-row"><input type="checkbox" id="vary-bgm" name="vary_bgm"> BGM-ও বদলাক (একাধিক গান থাকলে)</label>
     <label class="switch-row"><input type="checkbox" id="bgm-enabled" name="bgm_enabled" checked> BGM / মিউজিক চালু রাখুন (গান থাকলে ভিডিওতে মিশবে)</label>
+    {% if bgm_track_count %}<p class="muted" style="margin:4px 0 0">{{ bgm_track_count }}টি গান যোগ করা আছে — ভিডিওতে বাজবে।</p>{% else %}<p class="muted" style="margin:4px 0 0;color:#fbbf24">এখনো কোনো গান যোগ করা হয়নি — এই অবস্থায় ভিডিওতে মিউজিক বাজবে না। <a href="/admin/bgm">BGM পেজে গান যোগ করুন</a>।</p>{% endif %}
     <label class="switch-row"><input type="checkbox" id="subtitles-enabled" name="subtitles_enabled" checked> সাবটাইটেল চালু রাখুন (ভয়েসের সাথে সাথে লেখা ভেসে উঠবে)</label>
     <label for="photo-interval" style="display:block;margin-top:12px">প্রতি ছবি কত সেকেন্ড (ছবি বদলানোর সময়)</label>
     <input id="photo-interval" name="photo_interval" type="number" min="1" max="10" step="0.5" value="3" style="display:block;width:100%;padding:9px;margin:5px 0 4px;border-radius:7px">
@@ -624,6 +628,8 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     });
   })();
   </script>
+<script>window.GEN_DRAFT = {key: 'goince_generate_draft', fields: ['url','manual-scene-HOOK','manual-scene-PRODUCT','manual-scene-DETAILS','manual-scene-PRICE','manual-scene-CTA']};</script>
+{% include "_gen_controls.html" %}
 <div class="gen-sticky"><button name="make_video" value="yes" type="submit" class="primary">ভিডিও তৈরি করুন</button><span class="muted">প্রোডাক্ট লিংক আর ৫টি স্ক্রিপ্টের ঘর পূরণ করে চাপুন।</span></div>
 <p class="muted">কিছু ওয়েবসাইট bot blocking বা login-এর কারণে তথ্য দিতে নাও পারে। তৈরি স্ক্রিপ্টে অযাচাইকৃত তথ্য থাকতে পারে—প্রকাশের আগে যাচাই করুন।</p></form></section>
 {% if product %}<section class="panel"><h2>প্রোডাক্ট তথ্য</h2>
@@ -749,6 +755,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
     try{const u=new URL(value,window.location.origin); return (u.protocol==='https:'||u.protocol==='http:')?u.href:'';}catch(_){return '';}
   }
   function renderResult(data){
+    try{ localStorage.removeItem('goince_generate_draft'); }catch(_){}
     result.replaceChildren();
     const p=data.product||{};
     const h=document.createElement('h2'); h.textContent=p.title || 'প্রোডাক্ট তথ্য'; result.appendChild(h);

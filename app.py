@@ -4549,6 +4549,11 @@ def _effective_scene_motions(scene_count, motion_scenes=None, variation_plan=Non
             preset = auto_motions[i]
         elif i >= 4:
             preset = "camera_push"
+        elif raw == "auto":
+            # MOTION_AUTO_DEFAULT_V1: the untouched form sends "auto" —
+            # variation picks above; with variation off it is the gentle
+            # default zoom, never a still photo.
+            preset = "default"
         else:
             preset = raw
         if preset == "off":
@@ -6054,6 +6059,7 @@ def admin_generate():
         "index.html", product=product, scenes=scenes, video=video, variation=variation,
         voice_provider_label=_VOICE_PROVIDER_LABELS.get(str(voice_provider or ""), ""),
         voice_default_provider=_voice_default_selection(settings.get("default_voice_provider", "auto")),
+        bgm_track_count=len(_collect_bgm_tracks()),
         csrf=_admin_csrf(),
     )
 
@@ -11188,6 +11194,25 @@ def _schedule_edit_caption(post_id, caption):
     return False, "পোস্টটি পাওয়া যায়নি।"
 
 
+def _schedule_delete_done(post_id):
+    """Delete a finished scheduled post from the list (sent / partial /
+    failed / cancelled / skipped). Upcoming, sending and processing
+    posts can never be deleted here — cancel or wait instead, so a
+    post can never vanish while it may still publish."""
+    with _SCHEDULE_LOCK:
+        data = _schedule_load()
+        posts = data.get("posts", [])
+        for post in posts:
+            if isinstance(post, dict) and str(post.get("id") or "") == str(post_id or ""):
+                if post.get("status") not in ("sent", "partial", "failed",
+                                              "cancelled", "skipped"):
+                    return False, "অপেক্ষায় থাকা বা পাঠানো হচ্ছে এমন পোস্ট মোছা যাবে না — আগে বাতিল করুন।"
+                posts.remove(post)
+                _schedule_save(data)
+                return True, "পোস্টটি তালিকা থেকে মোছা হয়েছে।"
+    return False, "পোস্টটি পাওয়া যায়নি।"
+
+
 def _schedule_relative_text(epoch, now=None):
     """'আর কতক্ষণ পরে' in Bangla for a future epoch."""
     now = float(now if now is not None else time.time())
@@ -13070,6 +13095,8 @@ def _admin_social_scheduled_page():
             _ok, message = _schedule_edit_time(post_id, request.form.get("schedule_at", ""))
         elif action == "edit_caption":
             _ok, message = _schedule_edit_caption(post_id, request.form.get("caption", ""))
+        elif action == "delete_done":
+            _ok, message = _schedule_delete_done(post_id)
         elif action == "bulk_schedule":
             bulk_state = {
                 "videos": request.form.getlist("bulk_videos"),
@@ -13184,6 +13211,7 @@ def _admin_social_scheduled_page():
                      "weekday": _BANGLA_WEEKDAYS[day.weekday()],
                      "date_text": "%s %s" % (_bn_digits(day.day),
                                              _BN_MONTHS[day.month - 1]),
+                     "is_today": i == 0,
                      "count": len(day_posts),
                      "count_bn": _bn_digits(len(day_posts)),
                      "times": [_bn_time_text(
@@ -13199,6 +13227,9 @@ def _admin_social_scheduled_page():
         public_accounts=_social_public_accounts(),
         caption_templates=_caption_templates(),
         bulk_default_date=(today + _sched_dt.timedelta(days=1)).isoformat(),
+        bulk_min_date=today.isoformat(),
+        schedule_min_text=_sched_dt.datetime.fromtimestamp(
+            now, tz=_SCHEDULED_TZ).strftime("%Y-%m-%dT%H:%M"),
         bulk_state=bulk_state,
     )
 
@@ -13680,7 +13711,11 @@ def _admin_batch_page():
             for label in labels
         ]
         try:
-            edited_scenes = _validate_script_scenes(json.dumps({"scenes": raw_scenes}, ensure_ascii=False))
+            # BATCH_FIVE_SCENES_V1: same rule as /admin/generate — all
+            # five manual scenes, never a silently shortened video.
+            edited_scenes = _validate_script_scenes(
+                json.dumps({"scenes": raw_scenes}, ensure_ascii=False),
+                require_all=True)
         except Exception as exc:
             edited_scenes = None
             message = "নিজের স্ক্রিপ্ট ঠিক করুন: " + str(exc)[:220]
@@ -13693,6 +13728,16 @@ def _admin_batch_page():
         else:
             specs=[]
             error=""
+            # BATCH_DEDUPE_URLS_V1: the same product twice in one batch
+            # would make two near-identical videos back to back.
+            _seen_urls = set()
+            _unique_urls = []
+            for _u in urls:
+                if _u not in _seen_urls:
+                    _seen_urls.add(_u)
+                    _unique_urls.append(_u)
+            _dup_count = len(urls) - len(_unique_urls)
+            urls = _unique_urls
             for url in urls:
                 if not re.match(r"^https?://", url, re.I):
                     error=f"Invalid URL: {url[:120]}"; break
@@ -13718,6 +13763,33 @@ def _admin_batch_page():
                     _persist_jobs_locked()
                 threading.Thread(target=_admin_batch_worker,args=(specs,),daemon=True).start()
                 message=f"Batch queue-তে {len(specs)}টি video job যোগ হয়েছে। Jobs & Logs-এ status দেখুন।"
+                if _dup_count:
+                    message += f" একই লিংক {_dup_count}বার ছিল — একবারই নেওয়া হয়েছে।"
+    # BATCH_FORM_PRESERVE_V1: an error must not wipe the typed links /
+    # script / settings. The redirect carries only the message, so the
+    # submitted form rides in the session for one render.
+    _batch_form_state = {}
+    if request.method == "POST":
+        _batch_form_state = {
+            k: request.form.get(k, "") for k in (
+                "urls", "video_size", "voice_provider",
+                "scene_HOOK", "scene_PRODUCT", "scene_DETAILS",
+                "scene_PRICE", "scene_CTA",
+                "motion_preset_1", "motion_preset_2",
+                "motion_preset_3", "motion_preset_4",
+                "variation_strength", "variation_mode", "variation_seed",
+                "photo_interval", "supplier_clip_placement")}
+        for _k in ("vary_voice", "vary_bgm", "bgm_enabled",
+                   "subtitles_enabled"):
+            _batch_form_state[_k] = request.form.get(_k) == "on"
+        _batch_form_state["motion_enabled"] = _form_motion_enabled(request.form)
+        if message.startswith("Batch queue"):
+            session.pop("_batch_form_state", None)
+            _batch_form_state = {}
+        else:
+            session["_batch_form_state"] = _batch_form_state
+    else:
+        _batch_form_state = session.pop("_batch_form_state", {}) or {}
     with _AD_VIDEO_JOBS_LOCK:
         latest=[dict(_job_summary(jid,job), job_id=jid) for jid,job in sorted(_AD_VIDEO_JOBS.items(),key=lambda pair:pair[1].get("updated_at",0),reverse=True)[:30]]
     if request.method == "POST" and not request.args.get("ok"):
@@ -13731,7 +13803,7 @@ def _admin_batch_page():
     
     message = request.args.get("msg", message)
     from flask import make_response
-    resp = make_response(render_template("admin_batch.html",csrf=_admin_csrf(),message=message,jobs=latest))
+    resp = make_response(render_template("admin_batch.html",csrf=_admin_csrf(),message=message,jobs=latest,form_state=_batch_form_state,bgm_track_count=len(_collect_bgm_tracks())))
     # ব্রাউজার যাতে রিফ্রেশে পুরনো POST ডাটা না পাঠায়
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     resp.headers["Pragma"] = "no-cache"
