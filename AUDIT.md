@@ -3195,3 +3195,101 @@ gate, recorded-video label):
   donal's PC: `git pull` + restart, then Test each connected account
   once so its real profile picture is fetched, and check the logos on
   his phone.
+
+## 49. Advanced post page (SOCIAL_ADVANCED_POST_V1, 2026-12-19)
+
+Donal approved the advanced demo ("অ্যাডভান্সড সবগুলো যোগ করো") and then
+added: the first comment must allow additional text with the link
+("additional sekhar option ta rekho").
+
+- **Design (demo order):** 1 video card (thumbnail + product name +
+  size/duration, recent-video thumbnails, no raw filename) →
+  2 destination account cards in one grid (avatar + platform-logo
+  badge + tick, platform name under the account; unconnected platforms
+  listed once with a connect link) → 3 caption (counter inside the
+  box, template chips + existing template CRUD, hashtag suggestion
+  chips) → 4 per-platform rows (real logo + ঠিক আছে/বদলান status,
+  same fields/limits as before) + first-comment card → 5 thumbnail
+  choice cards (product photo / first frame / frame picker / upload,
+  frame-picker unchanged) → 6 এখনই/শিডিউল switch + best-time card.
+  Sticky preview phone (Facebook tab first) shows the real account
+  name/avatar, caption, like/comment/share row and the pinned first
+  comment; sticky bottom bar summarises accounts + timing. Readable
+  Latin step numbers, Midnight Neon, Bangla labels, mobile
+  composer-first with preview after, 0px horizontal overflow at
+  1440px and 390px. The old literal `@@BLOCK_*@@` placeholders are
+  gone.
+- **1. Best time:** audience-activity bar chart (09:00–23:00) + slot
+  chips that set schedule mode + Dhaka datetime. With ≥3 cached
+  insight entries that have views, the chart is weighted by the
+  account's own posting hours and labelled as calculated from its
+  results; otherwise Bangladesh defaults peaking 21:00, labelled
+  honestly "সাধারণ পরামর্শ: রাত ৮–১০টা". No page-specific data is
+  faked.
+- **2. First comment with additional text:** toggle + editable text
+  field prefilled "অর্ডার করুন: {product link} — ক্যাশ অন ডেলিভারি"
+  when the product URL is known. Donal can change the wording around
+  the link; the wording is remembered in localStorage
+  (`goince_first_comment_template`, link stored as a placeholder so a
+  new product gets its own link in the same position; if the link is
+  deleted it is appended again). The preview phone shows the full
+  first-comment text. After a successful Facebook post the comment is
+  posted via Graph API (`/{video-id}/comments`) and pinning is
+  attempted (`is_pinned`); Telegram gets a reply + pin attempt.
+  Instagram/TikTok/YouTube cannot do this through the app's API and
+  the card says so. Failure is an honest note in the result/history
+  and never blocks or undoes the post. Works for post-now, scheduled
+  sends and history retries (config stored with the post).
+- **3. Results:** totals (views/likes/comments), last-7-days views
+  chart, recent posts with per-post stats and best-video highlight,
+  cache timestamp + refresh button. Facebook video insights +
+  likes/comments/shares, YouTube statistics, Instagram insights where
+  a media id is known. Where permission/data is unavailable the panel
+  shows "তথ্য পাওয়া যায়নি" with the provider reason — never invented
+  numbers, and no order/sales figures (no reliable source). Cache:
+  `.post_insights_cache.json` (chmod 600, gitignored).
+- **4. Calendar:** next 7 Dhaka days from scheduled posts (thumbnail
+  + platform logo + time, today highlighted, "+ পোস্ট যোগ করুন" per
+  day opens the composer with that date preset at 21:00).
+- **5. Drafts:** debounced auto-save of the whole composer (video,
+  caption, accounts, per-platform fields, thumbnail choice/frame,
+  mode/time, first comment), saved indicator with time, drafts list
+  with resume/delete, max 20, allowlisted fields only (no tokens).
+  Storage: `.post_drafts.json` (chmod 600, gitignored). A draft is
+  deleted after a successful post from it.
+- **6. Hashtag suggestions:** deterministic chips from product
+  title/caption keywords + saved template hashtags + a small shop
+  set; click toggles the tag in/out of the caption. No invented
+  offer claims.
+- **Unchanged safety rules:** claim-before-send, no double-send,
+  duplicate warning + explicit override, per-platform limits/fields,
+  thumbnail frame-picker, in-app-only scheduling, templates, token
+  masking. New runtime files are gitignored and skipped by the push
+  script.
+- **Tests:** new `tests/test_social_advanced.py` (8 tests): draft
+  CRUD route + resume + no-token storage, hashtag generation,
+  best-time general fallback + history-weighted source, first-comment
+  Facebook comment/pin mocked + failure never blocks the post +
+  unsupported platforms, insights parsers + refresh mocked +
+  honest unavailable state, calendar grouping/add URL, advanced page
+  sections + first-comment additional-text memory. Full suite:
+  **300 unittest tests PASS** (292 baseline + 8 new), `py_compile`
+  clean.
+- **Screenshots:** `frame-samples/post-advanced/real_desktop.png`
+  (1440px) + `real_mobile.png` (390px), dummy connected accounts,
+  visually compared with the approved demo: section order/cards,
+  account grid, first comment in field + preview, best-time chart,
+  drafts, honest empty results, calendar, sticky bar, mobile
+  composer-first, 0px overflow. Faults found in the first screenshot
+  round and fixed: draft saved time "undefined", full-width account
+  cards, huge select-all row, best-time card hidden until schedule
+  mode, raw filename under the player, preview tabs cut off.
+- **Honest limits:** insights need provider permission
+  (Facebook/Instagram token insights access, YouTube statistics) —
+  without it the panel stays in the honest unavailable state;
+  best-time is general advice until enough of the account's own
+  results accumulate; first-comment pinning depends on Graph API
+  permission. NOT live-verified on donal's PC: `git pull` + restart,
+  then check the post page on desktop + phone, post one real video
+  to the Goince Page and confirm the first comment + pin, and press
+  "ফলাফল রিফ্রেশ করুন" to see whether his token returns insights.

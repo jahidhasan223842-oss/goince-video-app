@@ -7665,10 +7665,15 @@ def _social_finished_videos():
                             if str(raw or "").strip():
                                 photo = str(raw).strip()
                                 break
+            product_url = ""
+            if isinstance(product, dict):
+                product_url = str(product.get("url") or product.get("source_url") or
+                                  product.get("link") or "")
             by_name[name] = {"name": name, "job_id": str(job_id),
                              "title": str((job.get("product") or {}).get("title") or ""),
                              "caption": _social_caption_for_job(job),
-                             "product_image_url": photo}
+                             "product_image_url": photo,
+                             "product_url": product_url}
     try:
         files = sorted((p for p in OUT.iterdir() if p.is_file() and p.name.startswith("product_ad_")
                         and p.suffix.lower() == ".mp4"),
@@ -7678,7 +7683,7 @@ def _social_finished_videos():
     rows = []
     for path in files[:30]:
         row = by_name.get(path.name, {"name": path.name, "job_id": "", "title": "", "caption": "",
-                                      "product_image_url": ""})
+                                      "product_image_url": "", "product_url": ""})
         try:
             size = path.stat().st_size
             updated = time.strftime("%Y-%m-%d %H:%M", time.localtime(path.stat().st_mtime))
@@ -8511,7 +8516,7 @@ def _post_history():
 
 def _post_history_record(video, caption, results, source="now", fields=None,
                          thumb_source="frame", cover_ms=0, product_photo_url="",
-                         scheduled_post_id="", error=""):
+                         scheduled_post_id="", error="", first_comment=None):
     """Record one post attempt. Results are sanitised (ids/labels/links
     only — never a token). Best-effort: history must never break a post."""
     try:
@@ -8526,6 +8531,13 @@ def _post_history_record(video, caption, results, source="now", fields=None,
                 "label": str(r.get("label") or ""),
                 "ok": bool(r.get("ok")),
                 "url": r.get("url") or None,
+                "remote_id": str(r.get("remote_id") or
+                                 _social_result_remote_id(
+                                     str(r.get("platform_key") or ""),
+                                     r.get("url"))),
+                "first_comment": (r.get("first_comment")
+                                  if isinstance(r.get("first_comment"), dict)
+                                  else None),
                 "note": r.get("note") or None,
                 "error": _social_clean_log(r.get("error")) if r.get("error") else None,
             })
@@ -8540,6 +8552,9 @@ def _post_history_record(video, caption, results, source="now", fields=None,
             "cover_ms": int(cover_ms or 0),
             "product_photo_url": str(product_photo_url or ""),
             "scheduled_post_id": str(scheduled_post_id or ""),
+            "first_comment": _first_comment_clean(
+                (first_comment or {}).get("enabled"),
+                (first_comment or {}).get("text")),
             "error": _social_clean_log(error) if error else "",
             "ok_count": sum(1 for r in clean if r["ok"]),
             "fail_count": sum(1 for r in clean if not r["ok"]),
@@ -8603,8 +8618,706 @@ def _post_history_retry(entry_id):
         str(entry.get("thumb_source") or "frame"),
         int(entry.get("cover_ms") or 0),
         str(entry.get("product_photo_url") or ""), time.time(),
-        account_labels=labels)
+        account_labels=labels, first_comment=entry.get("first_comment"))
     return _schedule_send_now(post["id"])
+
+
+# SOCIAL_ADVANCED_POST_V1 (2026-12-19): advanced post composer.
+# Drafts + insights cache are local user data (chmod 600, gitignored,
+# no tokens). Insights are only ever provider-returned numbers; when a
+# platform/permission cannot supply them the UI says so honestly.
+_POST_DRAFTS_FILE = _ADMIN_ROOT / ".post_drafts.json"
+_POST_INSIGHTS_FILE = _ADMIN_ROOT / ".post_insights_cache.json"
+_POST_DRAFT_MAX = 20
+_POST_DRAFT_FIELDS = ("yt_title", "yt_description", "yt_tags", "tt_title",
+                      "ig_caption", "fb_description", "tg_caption")
+
+
+def _post_draft_sanitize(payload):
+    payload = payload if isinstance(payload, dict) else {}
+    fields_in = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
+    fields = {key: str(fields_in.get(key) or "")[:6000]
+              for key in _POST_DRAFT_FIELDS}
+    accounts = payload.get("accounts") if isinstance(payload.get("accounts"), list) else []
+    try:
+        cover_ms = max(0, int(payload.get("cover_ms") or 0))
+    except (TypeError, ValueError):
+        cover_ms = 0
+    thumb_source = str(payload.get("thumb_source") or "frame")
+    if thumb_source not in ("frame", "photo", "upload", "framepick"):
+        thumb_source = "frame"
+    post_mode = str(payload.get("post_mode") or "now")
+    if post_mode not in ("now", "schedule"):
+        post_mode = "now"
+    return {
+        "video": str(payload.get("video") or "")[:160],
+        "caption": str(payload.get("caption") or "")[:5000],
+        "accounts": [str(a)[:160] for a in accounts if str(a).strip()][:30],
+        "fields": fields,
+        "thumb_source": thumb_source,
+        "cover_ms": cover_ms,
+        "post_mode": post_mode,
+        "schedule_at": str(payload.get("schedule_at") or "")[:32],
+        "first_comment_enabled": bool(payload.get("first_comment_enabled")),
+        "first_comment_text": str(payload.get("first_comment_text") or "")[:1000],
+    }
+
+
+def _post_drafts():
+    rows = [d for d in _social_pro_load(_POST_DRAFTS_FILE, "drafts")["drafts"]
+            if isinstance(d, dict) and d.get("id")]
+    return sorted(rows, key=lambda d: float(d.get("updated_at") or 0),
+                  reverse=True)
+
+
+def _post_draft_save(payload, draft_id=""):
+    clean = _post_draft_sanitize(payload)
+    if not (clean["video"] or clean["caption"].strip() or clean["accounts"]):
+        return None, "ড্রাফটে সংরক্ষণের মতো কিছু নেই।"
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_POST_DRAFTS_FILE, "drafts")
+        draft = None
+        if draft_id:
+            draft = next((d for d in data["drafts"]
+                          if isinstance(d, dict)
+                          and str(d.get("id")) == str(draft_id)), None)
+        if draft is None:
+            draft = {"id": uuid.uuid4().hex, "created_at": time.time()}
+            data["drafts"].append(draft)
+        draft.update(clean)
+        draft["updated_at"] = time.time()
+        data["drafts"] = sorted(
+            [d for d in data["drafts"] if isinstance(d, dict)],
+            key=lambda d: float(d.get("updated_at") or 0))[-_POST_DRAFT_MAX:]
+        _social_pro_save(_POST_DRAFTS_FILE, data)
+        saved = dict(draft)
+        saved["updated_text"] = _bn_datetime_display(
+            _social_datetime_text(saved.get("updated_at")))
+        saved["updated_display"] = saved["updated_text"]
+        return saved, None
+
+
+def _post_draft_delete(draft_id):
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_POST_DRAFTS_FILE, "drafts")
+        before = len(data["drafts"])
+        data["drafts"] = [d for d in data["drafts"]
+                          if not (isinstance(d, dict)
+                                  and str(d.get("id")) == str(draft_id))]
+        if len(data["drafts"]) == before:
+            return False, "ড্রাফটটি পাওয়া যায়নি।"
+        _social_pro_save(_POST_DRAFTS_FILE, data)
+    return True, "ড্রাফট মুছে ফেলা হয়েছে।"
+
+
+def _post_draft(draft_id):
+    return next((d for d in _post_drafts()
+                 if str(d.get("id")) == str(draft_id or "")), None)
+
+
+def _post_draft_display(drafts=None):
+    titles = {v["name"]: str(v.get("title") or "")
+              for v in _social_finished_videos()}
+    public = {a["id"]: a for a in _social_public_accounts()}
+    out = []
+    for draft in (drafts if drafts is not None else _post_drafts()):
+        row = dict(draft)
+        caption = str(row.get("caption") or "").strip()
+        row["title"] = (titles.get(str(row.get("video") or ""))
+                        or (caption.splitlines()[0][:70] if caption else "")
+                        or "নামহীন ড্রাফট")
+        row["updated_display"] = _bn_datetime_display(
+            _social_datetime_text(row.get("updated_at")))
+        row["updated_text"] = row["updated_display"]
+        row["accounts_display"] = [
+            public[aid] for aid in row.get("accounts") or [] if aid in public]
+        row["account_chips"] = [
+            public[aid] for aid in row.get("accounts") or [] if aid in public]
+        out.append(row)
+    return out
+
+
+def _hashtag_suggestions(title="", caption="", templates=None):
+    """Deterministic suggestions from the product's own words, saved
+    hashtag sets and a small shop set. No invented offer claims."""
+    text = " ".join([str(title or ""), str(caption or "")]).lower()
+    out, seen = [], set()
+
+    def add(raw):
+        tag = str(raw or "").strip().lstrip("#")
+        tag = re.sub(r"[^\w\u0980-\u09FF]", "", tag, flags=re.UNICODE)
+        if len(tag) < 2 or len(tag) > 40:
+            return
+        key = tag.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append("#" + tag)
+
+    keyword_tags = (
+        (("chopper", "চপার", "kitchen", "রান্নাঘর", "food", "খাবার"),
+         ("রান্নাঘর", "kitchenhacks", "foodchopper")),
+        (("rechargeable", "রিচার্জেবল", "electric", "ইলেকট্রিক"),
+         ("rechargeable", "gadgetbd")),
+        (("light", "লাইট", "led", "sensor", "সেন্সর"),
+         ("ledlight", "sensorlight", "gadgetbd")),
+        (("bag", "ব্যাগ", "sealer", "সিলার"), ("bagsealer", "kitchenhacks")),
+        (("lunch", "লাঞ্চ", "box", "বক্স"), ("lunchbox", "kitchenhacks")),
+        (("clean", "পরিষ্কার", "wash", "ধোয়া"), ("easyclean", "homehacks")),
+    )
+    for needles, tags in keyword_tags:
+        if any(n in text for n in needles):
+            for tag in tags:
+                add(tag)
+    stop = {"the", "and", "for", "with", "this", "that", "from", "your",
+            "মাত্র", "টাকা", "অর্ডার", "করুন", "দিয়ে", "জন্য", "একটি",
+            "এই", "আর", "খুব", "সহজ", "দেখুন"}
+    for word in re.findall(r"[A-Za-z][A-Za-z0-9]{2,}|\u0980-\u09FF{3,}", text):
+        if word.lower() not in stop:
+            add(word)
+        if len(out) >= 8:
+            break
+    for tpl in (templates if templates is not None else _caption_templates()):
+        for tag in re.findall(r"#([^\s#]+)", str((tpl or {}).get("hashtags") or "")):
+            add(tag)
+    for tag in ("goince", "onlineshoppingbd", "cashondelivery", "ঢাকা",
+                "bangladesh", "ক্যাশঅনডেলিভারি"):
+        add(tag)
+    return out[:12]
+
+
+def _first_comment_clean(enabled, text):
+    return {"enabled": bool(enabled),
+            "text": str(text or "").strip()[:1000]}
+
+
+def _social_result_remote_id(platform, url, remote_id=""):
+    if remote_id:
+        return str(remote_id)
+    text = str(url or "")
+    if platform == "facebook":
+        m = re.search(r"facebook\.com/(?:[^/?#]+/videos/|video\.php\?v=)?(\d{5,})", text)
+        return m.group(1) if m else ""
+    if platform == "youtube":
+        m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{6,})", text)
+        return m.group(1) if m else ""
+    if platform == "telegram":
+        m = re.search(r"t\.me/[^/]+/(\d+)", text)
+        return m.group(1) if m else ""
+    return ""
+
+
+def _social_first_comment(acct, result, first_comment, data):
+    """Post the order-link first comment after a successful publish.
+    Facebook + Telegram are supported; other platforms get an honest
+    unsupported note. Returns a status dict; never raises and never
+    changes the publish outcome."""
+    cfg = _first_comment_clean((first_comment or {}).get("enabled"),
+                               (first_comment or {}).get("text"))
+    if not cfg["enabled"]:
+        return {"status": "off", "message": ""}
+    if not cfg["text"]:
+        return {"status": "skipped",
+                "message": "প্রথম কমেন্ট চালু ছিল, কিন্তু লিংক/লেখা দেওয়া হয়নি।"}
+    platform = str((acct or {}).get("platform") or "")
+    remote_id = _social_result_remote_id(
+        platform, (result or {}).get("url"), (result or {}).get("remote_id"))
+    try:
+        if platform == "facebook":
+            if not remote_id:
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি: পোস্টের ID পাওয়া যায়নি।"}
+            token, err = _social_access_token(acct, data)
+            if err:
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি (পোস্ট হয়ে গেছে): " + str(err)}
+            resp = requests.post(
+                _social_graph_base() + "/" + remote_id + "/comments",
+                data={"message": cfg["text"], "access_token": token},
+                timeout=60)
+            body = _social_http_ok(resp)
+            if resp.status_code != 200 or not body.get("id"):
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি (পোস্ট হয়ে গেছে): " +
+                        _social_error_text(body, f"HTTP {resp.status_code}")}
+            comment_id = str(body["id"])
+            pin = requests.post(
+                _social_graph_base() + "/" + comment_id,
+                data={"is_pinned": "true", "access_token": token},
+                timeout=60)
+            pin_body = _social_http_ok(pin)
+            if pin.status_code == 200 and not isinstance(pin_body.get("error"), dict):
+                return {"status": "pinned", "comment_id": comment_id,
+                        "message": "প্রথম কমেন্টে অর্ডার লিংক বসিয়ে পিন করা হয়েছে।"}
+            return {"status": "posted", "comment_id": comment_id,
+                    "message": "প্রথম কমেন্টে অর্ডার লিংক বসানো হয়েছে; পিন করা যায়নি: " +
+                    _social_error_text(pin_body, f"HTTP {pin.status_code}")}
+        if platform == "telegram":
+            bot_token = str(acct.get("bot_token") or acct.get("access_token") or "")
+            chat_id = str((acct.get("extra") or {}).get("chat_id") or "")
+            if not bot_token or not chat_id or not remote_id:
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি: Telegram message ID পাওয়া যায়নি।"}
+            resp = requests.post(
+                "https://api.telegram.org/bot" + bot_token + "/sendMessage",
+                data={"chat_id": chat_id, "text": cfg["text"],
+                      "reply_to_message_id": remote_id}, timeout=60)
+            body = _social_http_ok(resp)
+            result_body = body.get("result") if isinstance(body.get("result"), dict) else {}
+            if resp.status_code != 200 or not result_body.get("message_id"):
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি (পোস্ট হয়ে গেছে): " +
+                        _social_error_text(body, f"HTTP {resp.status_code}")}
+            comment_id = str(result_body["message_id"])
+            pin = requests.post(
+                "https://api.telegram.org/bot" + bot_token + "/pinChatMessage",
+                data={"chat_id": chat_id, "message_id": comment_id},
+                timeout=60)
+            if pin.status_code == 200 and _social_http_ok(pin).get("ok"):
+                return {"status": "pinned", "comment_id": comment_id,
+                        "message": "প্রথম কমেন্টে অর্ডার লিংক বসিয়ে পিন করা হয়েছে।"}
+            return {"status": "posted", "comment_id": comment_id,
+                    "message": "প্রথম কমেন্টে অর্ডার লিংক বসানো হয়েছে; পিন করা যায়নি।"}
+    except Exception as exc:
+        return {"status": "failed",
+                "message": "প্রথম কমেন্ট বসানো যায়নি (পোস্ট হয়ে গেছে): " +
+                _social_clean_log(str(exc))[:240]}
+    return {"status": "unsupported",
+            "message": "এই প্ল্যাটফর্মে API দিয়ে প্রথম কমেন্ট বসানো যায় না।"}
+
+
+def _insights_cache():
+    data = _admin_read_json(_POST_INSIGHTS_FILE, {})
+    if not isinstance(data, dict):
+        data = {}
+    if not isinstance(data.get("entries"), dict):
+        data["entries"] = {}
+    return data
+
+
+def _insights_save(data):
+    _social_pro_save(_POST_INSIGHTS_FILE, data)
+
+
+def _insights_number(value):
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _insights_parse_facebook(insights_body, object_body):
+    stats = {"views": None, "likes": None, "comments": None, "shares": None}
+    for row in (insights_body or {}).get("data") or []:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "")
+        values = row.get("values") if isinstance(row.get("values"), list) else []
+        value = values[-1].get("value") if values and isinstance(values[-1], dict) else None
+        if isinstance(value, dict):
+            value = sum(v for v in (_insights_number(x) for x in value.values())
+                        if v is not None)
+        number = _insights_number(value)
+        if number is None:
+            continue
+        if name in ("total_video_views", "post_video_views", "video_views"):
+            stats["views"] = number
+        elif "reaction" in name or "like" in name:
+            stats["likes"] = number
+        elif "comment" in name:
+            stats["comments"] = number
+        elif "share" in name:
+            stats["shares"] = number
+    obj = object_body if isinstance(object_body, dict) else {}
+    for key, field in (("likes", "likes"), ("comments", "comments")):
+        node = obj.get(field) if isinstance(obj.get(field), dict) else {}
+        summary = node.get("summary") if isinstance(node.get("summary"), dict) else {}
+        number = _insights_number(summary.get("total_count"))
+        if number is not None:
+            stats[key] = number
+    shares = obj.get("shares") if isinstance(obj.get("shares"), dict) else {}
+    number = _insights_number(shares.get("count"))
+    if number is not None:
+        stats["shares"] = number
+    return stats
+
+
+def _insights_parse_youtube(body):
+    items = (body or {}).get("items") if isinstance(body, dict) else []
+    stats = ((items[0].get("statistics") or {}) if items and isinstance(items[0], dict)
+             else {})
+    return {"views": _insights_number(stats.get("viewCount")),
+            "likes": _insights_number(stats.get("likeCount")),
+            "comments": _insights_number(stats.get("commentCount")),
+            "shares": None}
+
+
+def _insights_parse_instagram(body):
+    stats = {"views": None, "likes": None, "comments": None, "shares": None}
+    mapping = {"views": "views", "plays": "views", "reach": "views",
+               "likes": "likes", "comments": "comments", "shares": "shares"}
+    for row in (body or {}).get("data") or []:
+        if not isinstance(row, dict):
+            continue
+        key = mapping.get(str(row.get("name") or ""))
+        values = row.get("values") if isinstance(row.get("values"), list) else []
+        value = values[-1].get("value") if values and isinstance(values[-1], dict) else None
+        number = _insights_number(value)
+        if key and number is not None:
+            stats[key] = number
+    return stats
+
+
+def _insights_fetch_one(acct, result, data):
+    platform = str((acct or {}).get("platform") or
+                   (result or {}).get("platform_key") or "")
+    remote_id = _social_result_remote_id(
+        platform, (result or {}).get("url"), (result or {}).get("remote_id"))
+    if platform not in ("facebook", "youtube", "instagram"):
+        return None, "এই প্ল্যাটফর্মের API থেকে ভিউ/লাইক/কমেন্ট আনা যায় না।"
+    if not remote_id:
+        return None, "পোস্টের ID সংরক্ষিত নেই, তাই ফলাফল আনা যায়নি।"
+    token, err = _social_access_token(acct, data)
+    if err:
+        return None, str(err)
+    try:
+        if platform == "facebook":
+            resp = requests.get(
+                _social_graph_base() + "/" + remote_id + "/video_insights",
+                params={"metric": "total_video_views,total_video_impressions,"
+                                  "total_video_reactions_by_type_total",
+                        "access_token": token}, timeout=45)
+            body = _social_http_ok(resp)
+            obj_resp = requests.get(
+                _social_graph_base() + "/" + remote_id,
+                params={"fields": "likes.summary(true),comments.summary(true),shares",
+                        "access_token": token}, timeout=45)
+            obj = _social_http_ok(obj_resp)
+            stats = _insights_parse_facebook(body, obj)
+            if all(v is None for v in stats.values()):
+                return None, _social_error_text(
+                    body, "Facebook থেকে ফলাফল পাওয়া যায়নি — read_insights অনুমতি লাগতে পারে।")
+            return stats, ""
+        if platform == "youtube":
+            resp = requests.get(
+                "https://www.googleapis.com/youtube/v3/videos",
+                params={"part": "statistics", "id": remote_id},
+                headers={"Authorization": "Bearer " + token}, timeout=45)
+            body = _social_http_ok(resp)
+            stats = _insights_parse_youtube(body)
+            if resp.status_code != 200 or all(v is None for v in stats.values()):
+                return None, _social_error_text(
+                    body, "YouTube থেকে ফলাফল পাওয়া যায়নি।")
+            return stats, ""
+        resp = requests.get(
+            _social_graph_base() + "/" + remote_id + "/insights",
+            params={"metric": "views,likes,comments,shares",
+                    "access_token": token}, timeout=45)
+        body = _social_http_ok(resp)
+        stats = _insights_parse_instagram(body)
+        if resp.status_code != 200 or all(v is None for v in stats.values()):
+            return None, _social_error_text(
+                body, "Instagram থেকে ফলাফল পাওয়া যায়নি — insights অনুমতি লাগতে পারে।")
+        return stats, ""
+    except Exception as exc:
+        return None, "ফলাফল আনতে সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:240]
+
+
+def _insights_refresh(limit=30):
+    """Refresh cached stats for recent successful history posts.
+    Returns (updated, unavailable, message). Never invents a number."""
+    data = _social_load()
+    cache = _insights_cache()
+    entries = cache["entries"]
+    updated = unavailable = seen = 0
+    titles = {v["name"]: str(v.get("title") or "")
+              for v in _social_finished_videos()}
+    for entry in _post_history():
+        for result in entry.get("results") or []:
+            if seen >= limit:
+                break
+            if not result.get("ok"):
+                continue
+            seen += 1
+            account_id = str(result.get("account_id") or "")
+            url = str(result.get("url") or "")
+            key = account_id + "|" + url
+            acct = _social_account(account_id)
+            if not acct:
+                stats, error = None, "অ্যাকাউন্টটি আর যুক্ত নেই।"
+            else:
+                stats, error = _insights_fetch_one(acct, result, data)
+            entries[key] = {
+                "account_id": account_id,
+                "platform": str(result.get("platform_key") or
+                                (acct or {}).get("platform") or ""),
+                "label": str(result.get("label") or ""),
+                "url": url,
+                "remote_id": _social_result_remote_id(
+                    str(result.get("platform_key") or ""), url,
+                    result.get("remote_id")),
+                "video": str(entry.get("video") or ""),
+                "title": titles.get(str(entry.get("video") or ""), ""),
+                "created_at": float(entry.get("created_at") or 0),
+                "stats": stats,
+                "error": (("তথ্য পাওয়া যায়নি: " + _social_clean_log(error))
+                          if error else ""),
+                "fetched_at": time.time(),
+            }
+            if stats:
+                updated += 1
+            else:
+                unavailable += 1
+        if seen >= limit:
+            break
+    cache["updated_at"] = time.time()
+    _insights_save(cache)
+    if not seen:
+        message = "ফলাফল দেখার মতো সফল পোস্ট এখনো হিস্ট্রিতে নেই।"
+    elif updated:
+        message = "%sটি পোস্টের ফলাফল আপডেট হয়েছে।" % _bn_digits(updated)
+        if unavailable:
+            message += " %sটির তথ্য পাওয়া যায়নি।" % _bn_digits(unavailable)
+    else:
+        message = "কোনো পোস্টের ফলাফল পাওয়া যায়নি — প্ল্যাটফর্মের অনুমতি বা পোস্ট ID দেখুন।"
+    return updated, unavailable, message
+
+
+def _advanced_epoch(now=None):
+    if now is None:
+        return time.time()
+    if hasattr(now, "timestamp"):
+        return float(now.timestamp())
+    return float(now)
+
+
+def _insights_summary(now=None):
+    now = _advanced_epoch(now)
+    cache = _insights_cache()
+    entries = [e for e in cache.get("entries", {}).values()
+               if isinstance(e, dict)]
+    known = [e for e in entries if isinstance(e.get("stats"), dict)
+             and any(v is not None for v in e["stats"].values())]
+    totals = {key: None for key in ("views", "likes", "comments", "shares")}
+    for entry in known:
+        for key in totals:
+            value = _insights_number((entry.get("stats") or {}).get(key))
+            if value is not None:
+                totals[key] = (totals[key] or 0) + value
+    today = _sched_dt.datetime.fromtimestamp(now, tz=_SCHEDULED_TZ).date()
+    daily = []
+    for offset in range(6, -1, -1):
+        day = today - _sched_dt.timedelta(days=offset)
+        views = None
+        for entry in known:
+            created = float(entry.get("created_at") or 0)
+            if not created:
+                continue
+            entry_day = _sched_dt.datetime.fromtimestamp(
+                created, tz=_SCHEDULED_TZ).date()
+            if entry_day == day:
+                value = _insights_number((entry.get("stats") or {}).get("views"))
+                if value is not None:
+                    views = (views or 0) + value
+        daily.append({"label": _BANGLA_WEEKDAYS[day.weekday()],
+                      "date_text": "%s %s" % (_bn_digits(day.day),
+                                              _BN_MONTHS[day.month - 1]),
+                      "views": views,
+                      "views_bn": _bn_digits(views) if views is not None else "—",
+                      "height": 4, "percent": 4})
+    max_views = max([d["views"] or 0 for d in daily] or [0])
+    for row in daily:
+        if max_views and row["views"] is not None:
+            row["height"] = max(6, round(row["views"] * 100 / max_views))
+            row["percent"] = row["height"]
+    recent = []
+    public = {a["id"]: a for a in _social_public_accounts()}
+    finished = _social_finished_videos()
+    titles = {v["name"]: str(v.get("title") or "") for v in finished}
+    thumbs = {v["name"]: str(v.get("product_image_url") or "")
+              for v in finished}
+    for entry in _post_history()[:12]:
+        for result in entry.get("results") or []:
+            if not result.get("ok"):
+                continue
+            key = str(result.get("account_id") or "") + "|" + str(result.get("url") or "")
+            cached = cache.get("entries", {}).get(key) or {}
+            stats = cached.get("stats") if isinstance(cached.get("stats"), dict) else {}
+            acct = public.get(str(result.get("account_id") or "")) or {}
+            recent.append({
+                "title": titles.get(str(entry.get("video") or "")) or
+                         str(entry.get("video") or "ভিডিও"),
+                "video": str(entry.get("video") or ""),
+                "platform": str(result.get("platform_key") or ""),
+                "platform_label": str(result.get("platform") or ""),
+                "label": str(result.get("label") or ""),
+                "picture_url": acct.get("picture_url", ""),
+                "url": result.get("url"),
+                "created_at": float(entry.get("created_at") or 0),
+                "created_display": _bn_datetime_display(entry.get("created_text")),
+                "created_text": _bn_datetime_display(entry.get("created_text")),
+                "thumb": thumbs.get(str(entry.get("video") or ""), ""),
+                "stats": ({"views": _insights_number(stats.get("views")),
+                           "likes": _insights_number(stats.get("likes")),
+                           "comments": _insights_number(stats.get("comments"))}
+                          if stats else None),
+                "views": _insights_number(stats.get("views")),
+                "likes": _insights_number(stats.get("likes")),
+                "comments": _insights_number(stats.get("comments")),
+                "error": str(cached.get("error") or ""),
+                "best": False,
+            })
+            if len(recent) >= 8:
+                break
+        if len(recent) >= 8:
+            break
+    best_views = max([r["views"] or 0 for r in recent] or [0])
+    if best_views:
+        for row in recent:
+            if row["views"] == best_views:
+                row["best"] = True
+                break
+    return {
+        "has_data": bool(known),
+        "totals": totals,
+        "totals_bn": {k: (_bn_digits(v) if v is not None else "—")
+                      for k, v in totals.items()},
+        "daily": daily,
+        "recent": recent,
+        "best": next((r for r in recent if r.get("best")), None),
+        "updated_at": cache.get("updated_at"),
+        "updated_text": (_bn_datetime_display(
+            _social_datetime_text(cache.get("updated_at")))
+            if cache.get("updated_at") else ""),
+        "updated_display": (_bn_datetime_display(
+            _social_datetime_text(cache.get("updated_at")))
+            if cache.get("updated_at") else ""),
+        "known_count": len(known),
+    }
+
+
+def _best_time_suggestion(now=None):
+    now = _advanced_epoch(now)
+    hours = list(range(9, 24))
+    activity = [18, 28, 42, 38, 45, 52, 60, 68, 76, 84, 90, 96, 100, 72, 42]
+    source = "general"
+    weighted = {hour: 0 for hour in hours}
+    points = 0
+    for entry in _insights_cache().get("entries", {}).values():
+        if not isinstance(entry, dict):
+            continue
+        views = _insights_number((entry.get("stats") or {}).get("views"))
+        created = float(entry.get("created_at") or 0)
+        if views is None or views <= 0 or not created:
+            continue
+        hour = _sched_dt.datetime.fromtimestamp(created, tz=_SCHEDULED_TZ).hour
+        if hour in weighted:
+            weighted[hour] += views
+            points += 1
+    if points >= 3 and max(weighted.values() or [0]) > 0:
+        peak_value = max(weighted.values())
+        activity = [max(4, round(weighted[h] * 100 / peak_value))
+                    for h in hours]
+        source = "history"
+    peak_hour = hours[activity.index(max(activity))]
+    chart = []
+    for hour, value in zip(hours, activity):
+        chart.append({"hour": hour, "value": value,
+                      "label": _bn_time_text(hour, 0),
+                      "short_label": _bn_digits(hour % 12 or 12),
+                      "peak": hour == peak_hour})
+    now_dt = _sched_dt.datetime.fromtimestamp(now, tz=_SCHEDULED_TZ)
+    slots = []
+
+    def add_slot(dt, note):
+        if dt.timestamp() <= now:
+            dt += _sched_dt.timedelta(days=1)
+        slots.append({
+            "value": dt.strftime("%Y-%m-%dT%H:%M"),
+            "label": "%s, %s" % (_schedule_day_label(dt.timestamp(), now),
+                                 _bn_time_text(dt.hour, dt.minute)),
+            "note": note,
+        })
+
+    add_slot(now_dt.replace(hour=peak_hour, minute=0, second=0, microsecond=0),
+             "সবচেয়ে ভালো" if source == "history" else "সাধারণ পরামর্শ")
+    tomorrow = now_dt + _sched_dt.timedelta(days=1)
+    add_slot(tomorrow.replace(hour=max(9, peak_hour - 1), minute=30,
+                              second=0, microsecond=0), "ভালো")
+    friday = now_dt + _sched_dt.timedelta(
+        days=(4 - now_dt.weekday()) % 7)
+    add_slot(friday.replace(hour=min(23, peak_hour), minute=30,
+                            second=0, microsecond=0), "ছুটির দিন")
+    return {
+        "source": source,
+        "source_text": ("আপনার পোস্টের ফলাফল থেকে হিসাব করা"
+                        if source == "history" else
+                        "সাধারণ পরামর্শ: রাত ৮–১০টা — নিজের পোস্টের ফলাফল জমলে হিসাব বদলাবে"),
+        "peak_hour": peak_hour,
+        "peak_label": _bn_time_text(peak_hour, 0),
+        "chart": chart,
+        "bars": [{"hour": row["hour"], "percent": row["value"],
+                  "label": row["label"], "peak": row["peak"]}
+                 for row in chart],
+        "slots": slots,
+    }
+
+
+def _post_calendar(now=None):
+    now = _advanced_epoch(now)
+    today = _sched_dt.datetime.fromtimestamp(now, tz=_SCHEDULED_TZ).date()
+    posts = [p for p in _schedule_load().get("posts", [])
+             if isinstance(p, dict) and p.get("status") == "scheduled"]
+    public = {a["id"]: a for a in _social_public_accounts()}
+    finished = _social_finished_videos()
+    titles = {v["name"]: str(v.get("title") or "") for v in finished}
+    thumbs = {v["name"]: str(v.get("product_image_url") or "")
+              for v in finished}
+    days = []
+    for offset in range(7):
+        day = today + _sched_dt.timedelta(days=offset)
+        rows = []
+        for post in sorted(posts, key=lambda p: float(p.get("scheduled_at") or 0)):
+            when = _sched_dt.datetime.fromtimestamp(
+                float(post.get("scheduled_at") or 0), tz=_SCHEDULED_TZ)
+            if when.date() != day:
+                continue
+            stored = post.get("account_labels") \
+                if isinstance(post.get("account_labels"), dict) else {}
+            chips = []
+            for aid in post.get("account_ids") or []:
+                acct = public.get(aid)
+                if acct:
+                    chips.append(acct)
+                else:
+                    chips.append({
+                        "id": aid, "label": stored.get(aid) or aid,
+                        "platform": str(aid).split(":", 1)[0]
+                        if ":" in str(aid) else "",
+                        "picture_url": ""})
+            rows.append({
+                "id": str(post.get("id") or ""),
+                "video": str(post.get("video") or ""),
+                "title": titles.get(str(post.get("video") or "")) or
+                         str(post.get("video") or "ভিডিও"),
+                "time_text": _bn_time_text(when.hour, when.minute),
+                "thumb": str(post.get("product_photo_url") or
+                             thumbs.get(str(post.get("video") or ""), "")),
+                "accounts": chips,
+            })
+        days.append({
+            "date": day.isoformat(),
+            "weekday": _BANGLA_WEEKDAYS[day.weekday()],
+            "day_label": _schedule_day_label(
+                _sched_dt.datetime(day.year, day.month, day.day, 12,
+                                   tzinfo=_SCHEDULED_TZ).timestamp(), now),
+            "date_text": "%s %s" % (_bn_digits(day.day),
+                                    _BN_MONTHS[day.month - 1]),
+            "today": offset == 0,
+            "posts": rows,
+            "add_url": "/admin/social/post?schedule_date=" + day.isoformat(),
+        })
+    return days
+
 
 
 # -- Scheduled posting (in-app only) -------------------------------------
@@ -8705,7 +9418,7 @@ def _schedule_dhaka_text(epoch):
 
 def _schedule_create(video, account_ids, caption, fields, thumb_source, cover_ms,
                      product_photo_url, scheduled_at, thumb_file_path=None, post_id=None,
-                     account_labels=None):
+                     account_labels=None, first_comment=None):
     """Store a new scheduled post. NEVER stores a token — account ids
     only. The accounts' display labels are stored too, so a post still
     names its accounts even if one is removed before send time.
@@ -8732,6 +9445,9 @@ def _schedule_create(video, account_ids, caption, fields, thumb_source, cover_ms
         "results": [],
         "error": "",
         "note": "",
+        "first_comment": _first_comment_clean(
+            (first_comment or {}).get("enabled"),
+            (first_comment or {}).get("text")),
     }
     with _SCHEDULE_LOCK:
         data = _schedule_load()
@@ -8885,10 +9601,18 @@ def _schedule_send_post(post):
                     continue
                 ok, url, err, pub_note = _social_publish_one(
                     acct, video_path, caption, data, meta.get(platform_key))
-                results.append({"account_id": str(account_id), "platform_key": platform_key,
-                                "platform": platform_label, "label": label, "ok": bool(ok),
-                                "url": url, "note": pub_note,
-                                "error": _social_clean_log(err) if err else None})
+                result = {"account_id": str(account_id), "platform_key": platform_key,
+                          "platform": platform_label, "label": label, "ok": bool(ok),
+                          "url": url, "note": pub_note,
+                          "remote_id": _social_result_remote_id(platform_key, url),
+                          "error": _social_clean_log(err) if err else None}
+                if ok and (post.get("first_comment") or {}).get("enabled"):
+                    fc = _social_first_comment(
+                        acct, result, post.get("first_comment"), data)
+                    result["first_comment"] = fc
+                    if fc.get("message"):
+                        result["note"] = ((str(pub_note) + " ") if pub_note else "") + fc["message"]
+                results.append(result)
             if delete_after and thumb_path:
                 try:
                     Path(thumb_path).unlink()
@@ -8918,7 +9642,8 @@ def _schedule_send_post(post):
             thumb_source=str(post.get("thumb_source") or "frame"),
             cover_ms=int(post.get("cover_ms") or 0),
             product_photo_url=str(post.get("product_photo_url") or ""),
-            scheduled_post_id=post_id, error=final_error if error else "")
+            scheduled_post_id=post_id, error=final_error if error else "",
+            first_comment=post.get("first_comment"))
         return updated or {**post, **changes}
     except Exception as exc:
         # A crash inside the send itself (not a provider error) must
@@ -10469,6 +11194,10 @@ def _admin_social_post_page():
     product_photo_url = ""
     product_photo_available = False
     selected_size = ""
+    product_url = ""
+    first_comment = {"enabled": True, "text": ""}
+    current_draft_id = ""
+    draft_fields = None
     try:
         if request.method == "GET":
             selected_job_id = request.args.get("job_id", "").strip()
@@ -10481,14 +11210,37 @@ def _admin_social_post_page():
                     video_name = Path(str(job.get("video") or "")).name
                     if video_name:
                         selected_name = video_name
+            draft = _post_draft(request.args.get("draft", ""))
+            if draft:
+                current_draft_id = str(draft.get("id") or "")
+                selected_name = str(draft.get("video") or selected_name)
+                caption = str(draft.get("caption") or "")
+                selected_accounts = list(draft.get("accounts") or [])
+                draft_fields = dict(draft.get("fields") or {})
+                thumb_source = str(draft.get("thumb_source") or "frame")
+                cover_ms = int(draft.get("cover_ms") or 0)
+                post_mode = str(draft.get("post_mode") or "now")
+                schedule_at_raw = str(draft.get("schedule_at") or "")
+                first_comment = _first_comment_clean(
+                    draft.get("first_comment_enabled"),
+                    draft.get("first_comment_text"))
+            schedule_date = request.args.get("schedule_date", "").strip()
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", schedule_date):
+                post_mode = "schedule"
+                schedule_at_raw = schedule_date + "T21:00"
+            if request.args.get("insights"):
+                message = session.pop("_admin_flash_message", "")
             if selected_name:
                 match = next((v for v in videos if v["name"] == selected_name), None)
-                if match and match.get("caption"):
+                if match and match.get("caption") and not draft:
                     caption = match["caption"]
                 if match:
                     product_photo_url = str(match.get("product_image_url") or "")
                     product_photo_available = bool(product_photo_url)
                     selected_size = str(match.get("size_mb", ""))
+                    product_url = str(match.get("product_url") or "")
+            if product_url and not first_comment["text"]:
+                first_comment["text"] = "অর্ডার করুন: " + product_url + " — ক্যাশ অন ডেলিভারি"
         else:
             if not _admin_csrf_ok():
                 abort(400)
@@ -10503,6 +11255,11 @@ def _admin_social_post_page():
                 product_photo_url = str(match.get("product_image_url") or "")
                 product_photo_available = bool(product_photo_url)
                 selected_size = str(match.get("size_mb", ""))
+                product_url = str(match.get("product_url") or "")
+            current_draft_id = request.form.get("draft_id", "").strip()
+            first_comment = _first_comment_clean(
+                request.form.get("first_comment_enabled") == "1",
+                request.form.get("first_comment_text", ""))
             # SOCIAL_FIXES_V1: which thumbnail source the user picked
             # (frame = video's first frame, photo = the job's product
             # photo, upload = their own JPG/PNG). Unknown value -> frame.
@@ -10588,7 +11345,8 @@ def _admin_social_post_page():
                             selected_name, chosen, caption, fields, thumb_source,
                             cover_ms, product_photo_url, scheduled_at,
                             thumb_file_path=stored_thumb, post_id=post_id,
-                            account_labels=_labels)
+                            account_labels=_labels,
+                            first_comment=first_comment)
                         message = ("✅ সময়সূচি করা হয়েছে — " + post["scheduled_at_text"] +
                                    " (ঢাকা সময়)-এ এই অ্যাপ নিজে পোস্ট করবে। ওই সময় অ্যাপটি "
                                    "চালু থাকতে হবে।")
@@ -10639,15 +11397,27 @@ def _admin_social_post_page():
                             continue
                         ok, url, err, note = _social_publish_one(
                             acct, video_path, caption, data, meta_by_platform.get(platform_key))
-                        results.append({"account_id": str(account_id),
-                                        "platform_key": platform_key,
-                                        "platform": platform_label, "label": label,
-                                        "ok": bool(ok), "url": url, "note": note,
-                                        "error": _social_clean_log(err) if err else None})
+                        result = {"account_id": str(account_id),
+                                  "platform_key": platform_key,
+                                  "platform": platform_label, "label": label,
+                                  "ok": bool(ok), "url": url, "note": note,
+                                  "remote_id": _social_result_remote_id(platform_key, url),
+                                  "error": _social_clean_log(err) if err else None}
+                        if ok and first_comment["enabled"]:
+                            fc = _social_first_comment(
+                                acct, result, first_comment, data)
+                            result["first_comment"] = fc
+                            if fc.get("message"):
+                                result["note"] = ((str(note) + " ") if note else "") + fc["message"]
+                        results.append(result)
                     _post_history_record(
                         selected_name, caption, results, source="now",
                         fields=fields, thumb_source=thumb_source,
-                        cover_ms=cover_ms, product_photo_url=product_photo_url)
+                        cover_ms=cover_ms, product_photo_url=product_photo_url,
+                        first_comment=first_comment)
+                    if current_draft_id and any(r.get("ok") for r in results):
+                        _post_draft_delete(current_draft_id)
+                        current_draft_id = ""
                     succeeded = sum(1 for r in results if r["ok"])
                     message = f"{succeeded}/{len(results)}টি প্ল্যাটফর্মে পোস্ট হয়েছে।" if succeeded else "কোনো প্ল্যাটফর্মেই পোস্ট হয়নি — নিচে প্রতিটির আসল error দেখুন।"
                     if thumb_note:
@@ -10657,7 +11427,14 @@ def _admin_social_post_page():
             match = next((v for v in videos if v["name"] == selected_name), None)
             if match:
                 product_title = match.get("title", "")
+                product_url = product_url or str(match.get("product_url") or "")
             fields = _social_prefill_fields(caption, product_title)
+            if draft_fields:
+                for key in _POST_DRAFT_FIELDS:
+                    if draft_fields.get(key):
+                        fields[key] = str(draft_fields[key])
+            if product_url and not first_comment["text"]:
+                first_comment["text"] = "অর্ডার করুন: " + product_url + " — ক্যাশ অন ডেলিভারি"
         if selected_name and (OUT / selected_name).is_file():
             video_info = _social_video_info(OUT / selected_name)
             size_bytes = next((v["size_bytes"] for v in videos if v["name"] == selected_name), 0)
@@ -10677,6 +11454,16 @@ def _admin_social_post_page():
             selected_accounts=selected_accounts,
             duplicate_warning=duplicate_warning,
             caption_templates=_caption_templates(),
+            product_url=product_url,
+            first_comment=first_comment,
+            current_draft_id=current_draft_id,
+            post_drafts=_post_draft_display(),
+            hashtag_suggestions=_hashtag_suggestions(
+                next((v.get("title", "") for v in videos
+                      if v["name"] == selected_name), ""), caption),
+            best_time=_best_time_suggestion(),
+            insights=_insights_summary(),
+            post_calendar=_post_calendar(),
             scheduled_count=len([p for p in _schedule_load().get("posts", [])
                                if isinstance(p, dict) and p.get("status") == "scheduled"]),
         )
@@ -10876,6 +11663,47 @@ def _admin_social_templates():
                                "templates": _caption_templates()})
     session["_admin_flash_message"] = message
     return redirect(url_for("_admin_social_post_page"))
+
+
+@app.route("/admin/social/post/drafts", methods=["POST"])
+def _admin_social_post_drafts():
+    """SOCIAL_ADVANCED_POST_V1: composer draft autosave/resume/delete."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if not _admin_csrf_ok():
+        abort(400)
+    action = request.form.get("action", "save")
+    if action == "delete":
+        ok, message = _post_draft_delete(request.form.get("draft_id", ""))
+        return jsonify({"ok": bool(ok), "message": message,
+                        "drafts": _post_draft_display()})
+    raw = request.form.get("payload", "")
+    try:
+        payload = _admin_json.loads(raw) if raw else {}
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    draft, error = _post_draft_save(
+        payload, request.form.get("draft_id", ""))
+    return jsonify({"ok": draft is not None,
+                    "message": error or "ড্রাফট সেভ হয়েছে।",
+                    "draft": draft,
+                    "drafts": _post_draft_display()})
+
+
+@app.route("/admin/social/post/insights/refresh", methods=["POST"])
+def _admin_social_insights_refresh():
+    """SOCIAL_ADVANCED_POST_V1: refresh provider-returned post stats."""
+    denied = _admin_page_allowed()
+    if denied:
+        return denied
+    if not _admin_csrf_ok():
+        abort(400)
+    _updated, _unavailable, message = _insights_refresh()
+    session["_admin_flash_message"] = message
+    return redirect(url_for("_admin_social_post_page", insights="1") + "#results")
 
 
 @app.route("/admin/video-settings", methods=["GET"])

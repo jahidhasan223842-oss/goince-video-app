@@ -55,3 +55,5 @@ ai_photos/
 # Caption templates + post history (user data, no tokens)
 .caption_templates.json
 .post_history.json
+.post_drafts.json
+.post_insights_cache.json
