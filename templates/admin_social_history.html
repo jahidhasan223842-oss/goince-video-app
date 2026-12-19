@@ -47,12 +47,16 @@
 {% if e.error %}<p><span class="badge bad">✕ হয়নি</span> <span class="result-error">{{ e.error_bn }}</span></p>
 <details class="raw-error"><summary>আসল error দেখুন</summary><code>{{ e.error }}</code></details>{% endif %}
 {% if e.results_display %}{{ result_rows(e.results_display) }}{% endif %}
-{% if e.fail_count %}
-<form method="post" action="/admin/social/history" onsubmit="return confirm('ব্যর্থ অ্যাকাউন্টগুলোতে আবার পাঠাবেন? আগে প্ল্যাটফর্মে দেখে নিন পোস্ট আসলে গেছে কিনা।');">
+{% if e.note %}<p class="muted">{{ e.note }}</p>{% endif %}
+{% if e.processing_labels %}<p class="muted">⚠️ প্রসেস হচ্ছে কিনা নিশ্চিত নয়: {{ e.processing_labels|join(", ") }} — আগে প্ল্যাটফর্মে গিয়ে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার পাঠালে দুইবার পোস্ট হয়ে যেতে পারে।</p>{% endif %}
+{% if e.retry_count or e.processing_labels %}
+<form method="post" action="/admin/social/history">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <input type="hidden" name="action" value="retry">
 <input type="hidden" name="entry_id" value="{{ e.id }}">
-<button type="submit" class="secondary">আবার পাঠান (ব্যর্থ {{ e.fail_count|bn }}টি)</button></form>
+{% if e.processing_labels %}<label class="switch-row"><input type="checkbox" name="confirm_processing" value="1"> প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি — তবুও আবার পাঠান</label>{% endif %}
+<button type="submit" class="secondary">{% if e.retry_count %}আবার পাঠান (শুধু ব্যর্থ {{ e.retry_count|bn }}টি: {{ e.retry_labels|join(", ") }}){% else %}আবার পাঠান{% endif %}</button></form>
+{% if e.retry_count %}<p class="muted">যেগুলো আগেই পোস্ট হয়েছে সেগুলোতে আবার যাবে না।</p>{% endif %}
 {% endif %}
 </div>
 </div>

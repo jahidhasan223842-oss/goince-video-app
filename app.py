@@ -7112,7 +7112,14 @@ def _social_enrich_results(results):
         row["picture_url"] = acct["picture_url"] if acct else ""
         if acct and not row.get("label"):
             row["label"] = acct["label"]
-        row["error_bn"] = _social_friendly_error(row.get("error"))
+        row["state"] = _result_state(row)
+        if row["state"] == "processing_unknown":
+            row["error_bn"] = str(row.get("error") or
+                                  "প্ল্যাটফর্মে প্রসেস হচ্ছে — পোস্ট গেছে কিনা নিশ্চিত নয়।")
+        elif row["state"] == "skipped_duplicate":
+            row["error_bn"] = ""
+        else:
+            row["error_bn"] = _social_friendly_error(row.get("error"))
         out.append(row)
     return out
 
@@ -7783,9 +7790,19 @@ def _social_fields_from_form(form, caption, product_title):
     is always the parsed dict, so a failed submit keeps the typed values."""
     prefill = _social_prefill_fields(caption, product_title)
     fields = {}
+    form = form if isinstance(form, dict) else {}
     for key, default in prefill.items():
         value = form.get(key)
-        fields[key] = default if value is None else value
+        if value is None:
+            fields[key] = default
+        elif isinstance(value, str):
+            fields[key] = value
+        elif isinstance(value, (int, float)):
+            fields[key] = str(value)
+        else:
+            # SCHEDULE_FIXES_V1: an old stored post with an odd field
+            # value falls back to the caption default, never crashes.
+            fields[key] = default
     limits = _SOCIAL_FIELD_LIMITS
     yt_title = fields["yt_title"]
     if len(yt_title) > limits["youtube"]["title"]:
@@ -7974,6 +7991,88 @@ def _social_youtube_thumbnail(token, video_id, thumb_path):
         return False, "Thumbnail বসাতে সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
 
 
+# SCHEDULE_FIXES_V1: TikTok creator-info is READ, not ignored. An
+# unaudited app only gets SELF_ONLY (private) in privacy_level_options;
+# sending a public level anyway fails or stays private silently. We
+# send an allowed level and warn in Bangla when public is not allowed.
+_TIKTOK_PRIVACY_PREFERENCE = ("PUBLIC_TO_EVERYONE", "PUBLIC",
+                              "FOLLOWER_OF_CREATOR",
+                              "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY")
+_TIKTOK_PRIVACY_BN = {
+    "PUBLIC_TO_EVERYONE": "সবার জন্য public",
+    "PUBLIC": "সবার জন্য public",
+    "FOLLOWER_OF_CREATOR": "শুধু follower-রা দেখতে পারবেন",
+    "MUTUAL_FOLLOW_FRIENDS": "শুধু mutual friend-রা দেখতে পারবেন",
+    "SELF_ONLY": "শুধু নিজে দেখতে পারবেন (private)",
+}
+
+
+def _tiktok_creator_info(token):
+    """Creator info for this TikTok account. Returns (data, error)."""
+    try:
+        resp = requests.post(
+            "https://open.tiktokapis.com/v2/post/publish/creator_info/query/",
+            headers={"Authorization": "Bearer " + str(token or ""),
+                     "Content-Type": "application/json; charset=UTF-8"},
+            json={}, timeout=30)
+        body = _social_http_ok(resp)
+        data = body.get("data") if isinstance(body.get("data"), dict) else None
+        if resp.status_code != 200 or data is None:
+            return None, _social_error_text(
+                body, f"TikTok creator info পাওয়া যায়নি (HTTP {resp.status_code})")
+        return data, None
+    except Exception as exc:
+        return None, "TikTok creator info আনা যায়নি: " + _social_clean_log(str(exc))[:200]
+
+
+def _tiktok_privacy_choice(options):
+    """(privacy_level, warning_or_None) from creator-info options."""
+    clean = [str(o).strip() for o in options or [] if str(o or "").strip()] \
+        if isinstance(options, list) else []
+    if not clean:
+        return "PUBLIC_TO_EVERYONE", (
+            "⚠️ TikTok-এ public পোস্টের অনুমতি যাচাই করা যায়নি — পোস্টের পর "
+            "TikTok অ্যাপে দেখে নিন পোস্টটি public হয়েছে কিনা।")
+    level = next((o for o in _TIKTOK_PRIVACY_PREFERENCE if o in clean),
+                 clean[0])
+    if level in ("PUBLIC_TO_EVERYONE", "PUBLIC"):
+        return level, None
+    return level, (
+        "⚠️ TikTok অ্যাকাউন্টটি এখনো অডিট/অনুমোদিত নয় বলে public পোস্টের "
+        "অপশন (PUBLIC) নেই — পোস্টটি TikTok-এ প্রাইভেট/সীমিত থাকতে পারে ("
+        + _TIKTOK_PRIVACY_BN.get(level, level)
+        + ")। TikTok অ্যাপে গিয়ে যাচাই করুন; অডিট হলে public পোস্ট হবে।")
+
+
+def _tiktok_schedule_warning(account_ids):
+    """Bangla warning when a chosen TikTok account cannot post public
+    yet — shown at schedule time (and the publish note repeats it).
+    Read-only creator-info check; never blocks scheduling."""
+    warnings = []
+    data = None
+    for aid in account_ids or []:
+        acct = _social_account(aid)
+        if not acct or str(acct.get("platform") or "") != "tiktok":
+            continue
+        if data is None:
+            data = _social_load()
+        token, err = _social_access_token(acct, data)
+        if err:
+            warnings.append("⚠️ TikTok অ্যাকাউন্টের public অনুমতি যাচাই করা "
+                            "যায়নি (" + str(err) + ")")
+            continue
+        info, info_err = _tiktok_creator_info(token)
+        if info_err:
+            warnings.append("⚠️ TikTok-এ public পোস্টের অনুমতি যাচাই করা "
+                            "যায়নি — পোস্টের পর TikTok অ্যাপে দেখে নিন।")
+            continue
+        _level, warning = _tiktok_privacy_choice(
+            info.get("privacy_level_options"))
+        if warning and warning not in warnings:
+            warnings.append(warning)
+    return " ".join(warnings)
+
+
 # -- Publishers: each returns (ok, post_url_or_None, error_or_None) -------
 
 def _social_facebook_video_upload(page_id, token, title, description, video_path, thumb_path=None):
@@ -8112,9 +8211,13 @@ def _social_publish_instagram(acct, video_path, caption, data, meta=None):
             return False, None, _social_error_text(
                 _social_http_ok(put_resp), f"Instagram-এ ভিডিও bytes পাঠানো ব্যর্থ (HTTP {put_resp.status_code})"), None
         # 3. Poll until Meta finishes processing the container.
+        # SCHEDULE_FIXES_V1: wait longer (36 x 5s = 3 minutes) and, if
+        # Meta is still processing, report processing-unknown instead
+        # of "failed" — the container may still publish, so a blind
+        # retry would duplicate the post.
         status = ""
-        for _attempt in range(20):
-            time.sleep(3)
+        for _attempt in range(36):
+            time.sleep(5)
             poll = requests.get(
                 _social_graph_base() + "/" + container_id,
                 params={"fields": "status_code", "access_token": token}, timeout=30)
@@ -8126,7 +8229,9 @@ def _social_publish_instagram(acct, video_path, caption, data, meta=None):
                 return False, None, "Instagram ভিডিও প্রসেস করতে পারেনি: " + _social_clean_log(str(poll_body))[:300], None
         if status not in ("FINISHED", "PUBLISHED"):
             return False, None, ("Instagram এখনো ভিডিও প্রসেস করছে (container " + container_id
-                                 + ") — কিছুক্ষণ পরে আবার Post চাপুন, একই ভিডিও দিয়ে।"), None
+                                 + ") — পোস্ট গেছে কিনা নিশ্চিত নয়। আগে Instagram-এ "
+                                 "গিয়ে দেখুন; না দেখে আবার পাঠাবেন না, দুইবার পোস্ট "
+                                 "হয়ে যেতে পারে।"), None, "processing_unknown"
         # 4. Publish the container, then read its permalink.
         pub = requests.post(
             _social_graph_base() + "/" + ig_id + "/media_publish",
@@ -8164,8 +8269,9 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
     # video_cover_timestamp_ms (milliseconds). Only sent when the user
     # picked a frame; a rejection surfaces as the exact provider error
     # through the init-error path below — never silently dropped.
-    post_info = {"title": title, "privacy_level": "PUBLIC",
+    post_info = {"title": title, "privacy_level": "PUBLIC_TO_EVERYONE",
                  "disable_duet": False, "disable_comment": False, "disable_stitch": False}
+    privacy_warning = None
     cover_ms = (meta or {}).get("cover_ms") if meta else None
     try:
         cover_ms = int(cover_ms) if cover_ms is not None else None
@@ -8178,9 +8284,22 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
     total_chunks = max(1, -(-size // chunk_size))
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8"}
     try:
-        # Creator info first (privacy options / limits come from here).
-        requests.post("https://open.tiktokapis.com/v2/post/publish/creator_info/query/",
-                      headers=headers, json={}, timeout=30)
+        # Creator info first — and READ it (SCHEDULE_FIXES_V1): the
+        # allowed privacy levels and comment/duet/stitch switches come
+        # from here. An unaudited app has no public option; we send an
+        # allowed level and warn instead of pretending it is public.
+        creator, creator_err = _tiktok_creator_info(token)
+        if creator_err:
+            privacy_warning = ("⚠️ TikTok-এ public পোস্টের অনুমতি যাচাই করা "
+                               "যায়নি — পোস্টের পর TikTok অ্যাপে দেখে নিন "
+                               "পোস্টটি public হয়েছে কিনা।")
+        else:
+            level, privacy_warning = _tiktok_privacy_choice(
+                creator.get("privacy_level_options"))
+            post_info["privacy_level"] = level
+            post_info["disable_comment"] = bool(creator.get("comment_disabled"))
+            post_info["disable_duet"] = bool(creator.get("duet_disabled"))
+            post_info["disable_stitch"] = bool(creator.get("stitch_disabled"))
         init = requests.post(
             "https://open.tiktokapis.com/v2/post/publish/video/init/",
             headers=headers,
@@ -8208,7 +8327,9 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
                     _social_http_ok(put), f"TikTok-এ ভিডিও chunk পাঠানো ব্যর্থ (HTTP {put.status_code})"), None
         status = ""
         share_url = ""
-        for _attempt in range(12):
+        # SCHEDULE_FIXES_V1: poll up to 3 minutes (36 x 5s); still
+        # processing after that is processing-unknown, not "failed".
+        for _attempt in range(36):
             time.sleep(5)
             st = requests.post("https://open.tiktokapis.com/v2/post/publish/status/fetch/",
                                headers=headers, json={"publish_id": publish_id}, timeout=30)
@@ -8221,9 +8342,12 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
             if status == "FAILED":
                 return False, None, "TikTok পোস্ট ব্যর্থ: " + _social_error_text(st_body, st_data.get("fail_reason") or "FAILED")[:300], None
         if status != "PUBLISH_COMPLETE":
+            note = privacy_warning
             return False, None, ("TikTok এখনো ভিডিও প্রসেস করছে (publish " + publish_id
-                                 + ") — কিছুক্ষণ পরে আবার দেখুন; ভিডিওটি TikTok-এ চলে যেতে পারে।"), None
-        return True, (share_url or None), None, None
+                                 + ") — পোস্ট গেছে কিনা নিশ্চিত নয়, ভিডিওটি TikTok-এ "
+                                 "চলে যেতে পারে। আগে TikTok-এ গিয়ে দেখুন; না দেখে "
+                                 "আবার পাঠাবেন না।"), note, "processing_unknown"
+        return True, (share_url or None), None, privacy_warning
     except Exception as exc:
         return False, None, "TikTok-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
 
@@ -8319,18 +8443,29 @@ _SOCIAL_PUBLISHERS = {
 
 
 def _social_publish_one(acct, video_path, caption, data, meta=None):
-    """Publish to one account. Returns (ok, url, error, note) — note is
-    a non-fatal remark (e.g. a YouTube thumbnail that could not be set).
+    """Publish to one account. Returns (ok, url, error, note, state) —
+    note is a non-fatal remark (e.g. a YouTube thumbnail that could
+    not be set, or the TikTok private-post warning); state is
+    sent / failed / processing_unknown (SCHEDULE_FIXES_V1).
     meta is the per-platform field dict for this account's platform
     (or None to derive everything from the shared caption)."""
-    publisher = _SOCIAL_PUBLISHERS.get(str(acct.get("platform") or ""))
+    publisher = _SOCIAL_PUBLISHERS.get(str((acct or {}).get("platform") or ""))
     if not publisher:
-        return False, None, "এই প্ল্যাটফর্মে পোস্ট সমর্থিত নয়।", None
+        return False, None, "এই প্ল্যাটফর্মে পোস্ট সমর্থিত নয়।", None, "failed"
     result = publisher(acct, video_path, caption, data, meta)
-    if len(result) == 4:
-        return result
-    ok, url, err = result
-    return ok, url, err, None
+    if len(result) == 5:
+        ok, url, err, note, state = result
+    elif len(result) == 4:
+        ok, url, err, note = result
+        state = "sent" if ok else "failed"
+    else:
+        ok, url, err = result
+        note, state = None, ("sent" if ok else "failed")
+    if ok:
+        state = "sent"
+    elif state not in ("processing_unknown",):
+        state = "failed"
+    return ok, url, err, note, state
 
 
 def _social_test_account_inner(acct, data):
@@ -8514,22 +8649,90 @@ def _post_history():
     return sorted(entries, key=lambda e: float(e.get("created_at") or 0), reverse=True)
 
 
+# SCHEDULE_FIXES_V1 (2026-12-19): a per-account result is not just
+# ok/failed. "skipped_duplicate" = already posted to that account, so
+# the send was skipped on purpose (never a silent double-post).
+# "processing_unknown" = the platform was still processing when we
+# stopped waiting — the post may still publish, so a blind retry
+# could duplicate it and is blocked until donal checks the platform.
+_RESULT_STATES = ("sent", "failed", "skipped_duplicate", "processing_unknown")
+
+
+def _result_state(result):
+    """State of one stored/fresh result; old rows infer from ok."""
+    if not isinstance(result, dict):
+        return "failed"
+    if result.get("ok"):
+        return "sent"
+    state = str(result.get("state") or "")
+    if state in ("skipped_duplicate", "processing_unknown"):
+        return state
+    if result.get("skipped"):
+        return "skipped_duplicate"
+    if result.get("processing"):
+        return "processing_unknown"
+    return "failed"
+
+
+def _retry_account_ids(results, confirm_processing=False):
+    """Accounts a retry may resend to: FAILED ones only. Sent and
+    skipped-duplicate accounts are never resent; processing-unknown
+    accounts only after donal confirms he checked the platform."""
+    out = []
+    for r in results or []:
+        if not isinstance(r, dict) or not r.get("account_id"):
+            continue
+        state = _result_state(r)
+        if state == "failed" or (confirm_processing
+                                 and state == "processing_unknown"):
+            aid = str(r["account_id"])
+            if aid not in out:
+                out.append(aid)
+    return out
+
+
+def _processing_account_ids(results):
+    return [str(r["account_id"]) for r in results or []
+            if isinstance(r, dict) and r.get("account_id")
+            and _result_state(r) == "processing_unknown"]
+
+
+def _safe_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _post_history_record(video, caption, results, source="now", fields=None,
                          thumb_source="frame", cover_ms=0, product_photo_url="",
-                         scheduled_post_id="", error="", first_comment=None):
+                         scheduled_post_id="", error="", first_comment=None,
+                         note="", created_at=None):
     """Record one post attempt. Results are sanitised (ids/labels/links
-    only — never a token). Best-effort: history must never break a post."""
+    only — never a token). Best-effort: history must never break a post.
+    SCHEDULE_FIXES_V1: tolerant of old/odd stored values, and every
+    scheduled-send outcome (validation failure and crash included)
+    lands here — see _schedule_send_post."""
     try:
         clean = []
         for r in results or []:
             if not isinstance(r, dict):
                 continue
+            state = _result_state(r)
             clean.append({
                 "account_id": str(r.get("account_id") or ""),
                 "platform": str(r.get("platform") or ""),
                 "platform_key": str(r.get("platform_key") or ""),
                 "label": str(r.get("label") or ""),
-                "ok": bool(r.get("ok")),
+                "ok": state == "sent",
+                "state": state,
                 "url": r.get("url") or None,
                 "remote_id": str(r.get("remote_id") or
                                  _social_result_remote_id(
@@ -8538,26 +8741,33 @@ def _post_history_record(video, caption, results, source="now", fields=None,
                 "first_comment": (r.get("first_comment")
                                   if isinstance(r.get("first_comment"), dict)
                                   else None),
-                "note": r.get("note") or None,
+                "note": str(r.get("note") or "") or None,
                 "error": _social_clean_log(r.get("error")) if r.get("error") else None,
             })
+        fc = first_comment if isinstance(first_comment, dict) else {}
+        stamp = _safe_float(created_at, 0.0) or time.time()
         entry = {
-            "id": uuid.uuid4().hex, "created_at": time.time(),
-            "created_text": _social_datetime_text(time.time()),
+            "id": uuid.uuid4().hex, "created_at": stamp,
+            "created_text": _social_datetime_text(stamp),
             "video": str(video or ""), "caption": str(caption or "")[:5000],
             "source": str(source or "now"), "results": clean,
-            "fields": {str(k): str(v) for k, v in (fields or {}).items()
+            "fields": {str(k): str(v) for k, v in
+                       (fields if isinstance(fields, dict) else {}).items()
                        if isinstance(v, (str, int, float))},
             "thumb_source": str(thumb_source or "frame"),
-            "cover_ms": int(cover_ms or 0),
+            "cover_ms": _safe_int(cover_ms, 0),
             "product_photo_url": str(product_photo_url or ""),
             "scheduled_post_id": str(scheduled_post_id or ""),
             "first_comment": _first_comment_clean(
-                (first_comment or {}).get("enabled"),
-                (first_comment or {}).get("text")),
+                fc.get("enabled"), fc.get("text")),
             "error": _social_clean_log(error) if error else "",
-            "ok_count": sum(1 for r in clean if r["ok"]),
-            "fail_count": sum(1 for r in clean if not r["ok"]),
+            "note": str(note or ""),
+            "ok_count": sum(1 for r in clean if r["state"] == "sent"),
+            "fail_count": sum(1 for r in clean if r["state"] == "failed"),
+            "skipped_count": sum(1 for r in clean
+                                 if r["state"] == "skipped_duplicate"),
+            "unknown_count": sum(1 for r in clean
+                                 if r["state"] == "processing_unknown"),
         }
         with _SOCIAL_PRO_LOCK:
             data = _social_pro_load(_POST_HISTORY_FILE, "posts")
@@ -8580,10 +8790,15 @@ def _social_duplicate_posts(video, account_ids):
         if entry.get("video") != video:
             continue
         for r in entry.get("results") or []:
-            if r.get("ok") and str(r.get("account_id") or "") in wanted:
+            if isinstance(r, dict) and r.get("ok") \
+                    and str(r.get("account_id") or "") in wanted:
                 out.append({"label": r.get("label") or r.get("platform") or "",
                             "platform": r.get("platform") or "",
                             "url": r.get("url"),
+                            "account_id": str(r.get("account_id") or ""),
+                            "created_at": _safe_float(entry.get("created_at"), 0.0),
+                            "scheduled_post_id": str(entry.get("scheduled_post_id") or ""),
+                            "state": "sent",
                             "created_text": _bn_datetime_display(
                                 entry.get("created_text") or ""),
                             "platform_key": str(r.get("platform_key") or
@@ -8591,35 +8806,90 @@ def _social_duplicate_posts(video, account_ids):
     return out
 
 
-def _post_history_retry(entry_id):
+def _schedule_duplicate_skip(video, account_id, since_epoch):
+    """SCHEDULE_FIXES_V1: at send time, has this exact video already
+    gone to this account AFTER the post was scheduled (or after the
+    original attempt a retry belongs to)? A success recorded before
+    scheduling was already warned about and explicitly overridden, so
+    it does not block. A processing-unknown result after scheduling
+    also blocks — it may still publish. Returns the history hit or
+    None; the caller skips that account with an honest note instead
+    of silently double-posting."""
+    if not video or not account_id:
+        return None
+    since = _safe_float(since_epoch, 0.0)
+    for entry in _post_history():
+        if entry.get("video") != video:
+            continue
+        if _safe_float(entry.get("created_at"), 0.0) <= since:
+            continue
+        for r in entry.get("results") or []:
+            if not isinstance(r, dict):
+                continue
+            if str(r.get("account_id") or "") != str(account_id):
+                continue
+            state = _result_state(r)
+            if state in ("sent", "processing_unknown"):
+                return {"label": r.get("label") or r.get("platform") or "",
+                        "platform": r.get("platform") or "",
+                        "url": r.get("url"), "state": state,
+                        "created_text": _bn_datetime_display(
+                            entry.get("created_text") or "")}
+    return None
+
+
+def _post_history_retry(entry_id, confirm_processing=False):
     """Explicit retry of a history entry's FAILED accounts only, via
     the scheduled-send path (claim-before-send, background thread).
+    SCHEDULE_FIXES_V1: sent / skipped-duplicate accounts are never
+    resent, and a processing-unknown account is blocked until donal
+    confirms he checked the platform (blind retry could duplicate).
     Returns (ok, message)."""
     entry = next((e for e in _post_history() if str(e.get("id")) == str(entry_id)), None)
     if not entry:
         return False, "হিস্ট্রির পোস্টটি পাওয়া যায়নি।"
-    failed_ids = [r["account_id"] for r in entry.get("results") or []
-                  if not r.get("ok") and r.get("account_id")]
+    results = entry.get("results") if isinstance(entry.get("results"), list) else []
+    failed_ids = _retry_account_ids(results, confirm_processing)
+    processing_ids = _processing_account_ids(results)
     if not failed_ids:
+        if processing_ids and not confirm_processing:
+            return False, ("⚠️ এই পোস্টটি প্ল্যাটফর্মে প্রসেস হচ্ছে কিনা নিশ্চিত নয় — "
+                           "আগে প্ল্যাটফর্মে গিয়ে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার "
+                           "পাঠালে দুইবার পোস্ট হয়ে যেতে পারে। প্ল্যাটফর্মে না গিয়ে থাকলে "
+                           "“প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি” টিক দিয়ে আবার পাঠান।")
         return False, "এই পোস্টে ব্যর্থ কোনো অ্যাকাউন্ট নেই — আবার পাঠানোর দরকার নেই।"
     video = str(entry.get("video") or "")
     if not video or not (OUT / video).is_file():
         return False, "ভিডিও ফাইল পাওয়া যায়নি: " + video
     caption = str(entry.get("caption") or "")
-    fields = dict(entry.get("fields") or {})
+    fields = entry.get("fields") if isinstance(entry.get("fields"), dict) else {}
+    fields = dict(fields)
     if not fields:
         fields = _social_prefill_fields(caption, "")
     labels = {}
     for aid in failed_ids:
         acct = _social_account(aid)
         labels[aid] = str(acct.get("label") if acct else aid)
+    thumb_source = str(entry.get("thumb_source") or "frame")
+    if thumb_source not in ("frame", "photo", "upload", "framepick"):
+        thumb_source = "frame"
     post = _schedule_create(
-        video, failed_ids, caption, fields,
-        str(entry.get("thumb_source") or "frame"),
-        int(entry.get("cover_ms") or 0),
+        video, failed_ids, caption, fields, thumb_source,
+        _safe_int(entry.get("cover_ms"), 0),
         str(entry.get("product_photo_url") or ""), time.time(),
-        account_labels=labels, first_comment=entry.get("first_comment"))
-    return _schedule_send_now(post["id"])
+        account_labels=labels, first_comment=entry.get("first_comment"),
+        duplicate_since=_safe_float(entry.get("created_at"), 0.0) or None)
+    ok, message = _schedule_send_now(post["id"],
+                                     confirm_processing=confirm_processing)
+    if ok:
+        message = ("শুধু ব্যর্থ অ্যাকাউন্টে আবার পাঠানো শুরু হয়েছে: "
+                   + ", ".join(labels.values())
+                   + " — যেগুলো আগেই পোস্ট হয়েছে সেগুলোতে আবার যাবে না। "
+                   + "কিছুক্ষণ পর হিস্ট্রি রিফ্রেশ করে ফলাফল দেখুন।")
+        if processing_ids and not confirm_processing:
+            message += (" প্রসেস-অনিশ্চিত অ্যাকাউন্টে পাঠানো হয়নি — আগে প্ল্যাটফর্মে "
+                        "দেখে নিন।")
+    return ok, message
 
 
 # SOCIAL_ADVANCED_POST_V1 (2026-12-19): advanced post composer.
@@ -9353,6 +9623,9 @@ _SCHEDULE_LATE_AFTER = 300      # >5 min past due when claimed -> late
 _SCHEDULE_STUCK_AFTER = 1800    # "sending" older than 30 min -> failed (uncertain)
 _SCHEDULE_MAX_AHEAD_DAYS = 365
 _SCHEDULE_TICK_SECONDS = 60
+_SCHEDULE_OVERDUE_GAP_SECONDS = 180  # overdue burst spacing: 3 minutes
+# SCHEDULE_FIXES_V1: app off for days -> overdue posts are spaced
+# 3 minutes apart instead of firing back-to-back; never dropped.
 _SCHEDULE_LOCK = threading.Lock()
 _SCHEDULE_WORKER_STARTED = False
 
@@ -9418,36 +9691,49 @@ def _schedule_dhaka_text(epoch):
 
 def _schedule_create(video, account_ids, caption, fields, thumb_source, cover_ms,
                      product_photo_url, scheduled_at, thumb_file_path=None, post_id=None,
-                     account_labels=None, first_comment=None):
+                     account_labels=None, first_comment=None, duplicate_since=None):
     """Store a new scheduled post. NEVER stores a token — account ids
     only. The accounts' display labels are stored too, so a post still
     names its accounts even if one is removed before send time.
-    Returns the stored post dict."""
+    duplicate_since: send-time duplicate check ignores successes
+    recorded at/before this moment (they were warned about and
+    overridden at creation); defaults to creation time. A history
+    retry passes the original attempt time. Returns the stored post."""
+    now = time.time()
+    if isinstance(account_ids, str):
+        account_ids = [account_ids]
+    fc = first_comment if isinstance(first_comment, dict) else {}
+    thumb_source = str(thumb_source or "frame")
+    if thumb_source not in ("frame", "photo", "upload", "framepick"):
+        thumb_source = "frame"
     post = {
         "id": str(post_id or uuid.uuid4().hex),
         "video": str(video or ""),
-        "account_ids": [str(a) for a in (account_ids or [])],
-        "account_labels": dict(account_labels or {}),
+        "account_ids": [str(a) for a in (account_ids or []) if str(a or "").strip()],
+        "account_labels": dict(account_labels) if isinstance(account_labels, dict) else {},
         "caption": str(caption or ""),
-        "fields": dict(fields or {}),
-        "thumb_source": str(thumb_source or "frame"),
-        "cover_ms": int(cover_ms or 0),
+        "fields": dict(fields) if isinstance(fields, dict) else {},
+        "thumb_source": thumb_source,
+        "cover_ms": _safe_int(cover_ms, 0),
         "product_photo_url": str(product_photo_url or ""),
         "thumb_file": str(thumb_file_path or ""),
-        "scheduled_at": float(scheduled_at),
+        "scheduled_at": _safe_float(scheduled_at, now),
         "scheduled_at_text": _schedule_dhaka_text(scheduled_at),
         "status": "scheduled",
         "late": False,
         "attempt": 0,
-        "created_at": time.time(),
+        "created_at": now,
+        "duplicate_since": (_safe_float(duplicate_since, 0.0) or now),
+        "retry_only_ids": [],
+        "uncertain": False,
+        "confirm_processing": False,
         "claimed_at": None,
         "sent_at": None,
         "results": [],
         "error": "",
         "note": "",
         "first_comment": _first_comment_clean(
-            (first_comment or {}).get("enabled"),
-            (first_comment or {}).get("text")),
+            fc.get("enabled"), fc.get("text")),
     }
     with _SCHEDULE_LOCK:
         data = _schedule_load()
@@ -9479,191 +9765,334 @@ def _schedule_store_upload_thumb(post_id, temp_path):
         return ""
 
 
-def _social_meta_for_post(fields, thumb_path, cover_ms, thumb_source):
+def _social_meta_for_post(fields, thumb_path, cover_ms, thumb_source,
+                          caption="", product_title=""):
     """Per-platform field dict for _social_publish_one — the same shape
     the post page builds for 'post now'. Used by both paths so a
-    scheduled post sends exactly what 'post now' would have sent."""
+    scheduled post sends exactly what 'post now' would have sent.
+    SCHEDULE_FIXES_V1: tolerant of an old stored post whose fields are
+    missing keys (or missing entirely) — caption defaults fill in
+    instead of a KeyError crash with no history record."""
+    defaults = _social_prefill_fields(str(caption or ""),
+                                      str(product_title or ""))
+    clean = {}
+    stored = fields if isinstance(fields, dict) else {}
+    for key, default in defaults.items():
+        value = stored.get(key)
+        if isinstance(value, str):
+            clean[key] = value
+        elif isinstance(value, (int, float)):
+            clean[key] = str(value)
+        else:
+            clean[key] = default
     return {
-        "youtube": {"title": fields["yt_title"], "description": fields["yt_description"],
-                    "tags": _social_parse_tags(fields["yt_tags"]),
+        "youtube": {"title": clean["yt_title"],
+                    "description": clean["yt_description"],
+                    "tags": _social_parse_tags(clean["yt_tags"]),
                     "thumbnail_path": thumb_path},
-        "tiktok": {"title": fields["tt_title"],
+        "tiktok": {"title": clean["tt_title"],
                    # SOCIAL_FRAMEPICK_V1: the picked frame's timestamp is
                    # the TikTok cover; None for the other sources.
-                   "cover_ms": cover_ms if thumb_source == "framepick" else None},
-        "instagram": {"caption": fields["ig_caption"]},
-        "facebook": {"description": fields["fb_description"],
+                   "cover_ms": _safe_int(cover_ms, 0)
+                   if thumb_source == "framepick" else None},
+        "instagram": {"caption": clean["ig_caption"]},
+        "facebook": {"description": clean["fb_description"],
                      # SOCIAL_FB_THUMB_V1: the picked thumbnail
                      # (framepick / product photo / upload) rides to
                      # Facebook as the `thumb` part; None means the
                      # default first frame.
                      "thumbnail_path": thumb_path},
-        "telegram": {"caption": fields["tg_caption"]},
+        "telegram": {"caption": clean["tg_caption"]},
     }
 
 
 def _schedule_validate(post, product_title=""):
     """Re-run the post page's validation on a stored post, at send
-    time. Returns an error string, or None when everything still
-    checks out. (Limits may have changed, the video may have been
-    deleted, the caption may have been edited since scheduling.)"""
+    time. Returns (error_or_None, normalized_fields) — the caller
+    MUST send the normalized fields (SCHEDULE_FIXES_V1: the old code
+    discarded them and read stored keys directly, so an old post
+    missing a key crashed the send with no history record). Missing
+    fields fall back to caption defaults; real limit breaches still
+    fail honestly."""
+    post = post if isinstance(post, dict) else {}
+    caption = post.get("caption")
+    caption = caption if isinstance(caption, str) else str(caption or "")
+    fields, field_error = _social_fields_from_form(
+        post.get("fields") if isinstance(post.get("fields"), dict) else {},
+        caption, product_title)
     video = str(post.get("video") or "")
     if not video or Path(video).name != video or not video.startswith("product_ad_") \
             or not video.endswith(".mp4"):
-        return "ভিডিও ফাইল পাওয়া যায়নি: " + video
+        return "ভিডিও ফাইল পাওয়া যায়নি: " + video, fields
     if not (OUT / video).is_file():
-        return "ভিডিও ফাইল পাওয়া যায়নি: " + video
-    if not post.get("account_ids"):
-        return "কোনো অ্যাকাউন্ট নির্বাচন করা নেই।"
-    caption = str(post.get("caption") or "")
+        return "ভিডিও ফাইল পাওয়া যায়নি: " + video, fields
+    account_ids = post.get("account_ids")
+    if isinstance(account_ids, str):
+        account_ids = [account_ids]
+    if not account_ids:
+        return "কোনো অ্যাকাউন্ট নির্বাচন করা নেই।", fields
     if len(caption) > 5000:
-        return "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।"
-    fields = post.get("fields") or {}
-    if not isinstance(fields, dict):
-        return "পোস্টের লেখা (per-platform fields) পাওয়া যায়নি।"
-    _fields, field_error = _social_fields_from_form(dict(fields), caption, product_title)
+        return "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।", fields
     if field_error:
-        return field_error
-    return None
+        return field_error, fields
+    return None, fields
 
 
 def _schedule_resolve_thumb(post, video_path):
-    """Resolve the thumbnail exactly like 'post now' does, at send
-    time. Returns (thumb_path_or_None, note, delete_after). A failure
-    falls back to the video's first frame with a note — it never blocks
-    the send. delete_after is True only for a downloaded product photo
-    (a temp file the caller owns); the frame cache and the stored
-    upload thumbnail must NOT be deleted."""
+    """Resolve the thumbnail EXACTLY like 'post now' does, at send
+    time (SCHEDULE_FIXES_V1 alignment). Returns
+    (thumb_path_or_None, note, delete_after):
+    - first frame choice: NO thumbnail is sent — the platform picks
+      the video's first frame itself (same as post-now);
+    - product photo: the downloaded photo, or on failure NO
+      thumbnail with an honest note (same as post-now);
+    - upload: the stored file, or on a missing file NO thumbnail
+      with an honest note;
+    - framepick: the picked frame, or on failure the extracted first
+      frame with a note (same as post-now).
+    delete_after is True only for a downloaded product photo (a temp
+    file the caller owns); the frame cache and the stored upload
+    thumbnail must NOT be deleted."""
+    post = post if isinstance(post, dict) else {}
     source = str(post.get("thumb_source") or "frame")
     if source == "upload":
         stored = str(post.get("thumb_file") or "")
         if stored and Path(stored).is_file():
             return Path(stored), "", False
-        return _social_frame_path(video_path), \
-            "আপলোড করা থাম্বনেইল পাওয়া যায়নি — ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।", False
+        return None, ("আপলোড করা থাম্বনেইল পাওয়া যায়নি — থাম্বনেইল পাঠানো হবে না, "
+                      "প্ল্যাটফর্ম ভিডিওর প্রথম ফ্রেম নেবে।"), False
     if source == "photo":
-        thumb_path, dl_err = _social_download_product_photo(str(post.get("product_photo_url") or ""))
+        thumb_path, dl_err = _social_download_product_photo(
+            str(post.get("product_photo_url") or ""))
         if thumb_path is not None:
             return thumb_path, "", True
-        return _social_frame_path(video_path), \
-            "প্রোডাক্টের ছবি আনা যায়নি (" + str(dl_err or "") + \
-            ") — ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।", False
+        return None, ("প্রোডাক্টের ছবি আনা যায়নি (" + str(dl_err or "")
+                      + ") — থাম্বনেইল পাঠানো হবে না, প্ল্যাটফর্ম ভিডিওর "
+                      "প্রথম ফ্রেম নেবে।"), False
     if source == "framepick":
-        thumb_path = _social_frame_at(video_path, int(post.get("cover_ms") or 0))
+        thumb_path = _social_frame_at(video_path, _safe_int(post.get("cover_ms"), 0))
         if thumb_path is not None:
             return thumb_path, "", False
         return _social_frame_path(video_path), \
             "বাছা ফ্রেম আনা যায়নি — ভিডিওর প্রথম ফ্রেম ব্যবহার হবে।", False
-    return _social_frame_path(video_path), "", False
+    return None, "", False
+
+
+def _schedule_status(results, error):
+    """Final (status, error_text) from merged per-account results."""
+    if error:
+        return "failed", error
+    if not results:
+        return "failed", "কোনো অ্যাকাউন্টে পাঠানো যায়নি।"
+    states = [_result_state(r) for r in results]
+    sent = states.count("sent")
+    failed = states.count("failed")
+    skipped = states.count("skipped_duplicate")
+    processing = states.count("processing_unknown")
+    if sent == len(results):
+        return "sent", ""
+    if skipped == len(results):
+        return "skipped", ("আগেই পোস্ট করা হয়েছে বলে পাঠানো হয়নি — "
+                           "ডুপ্লিকেট এড়ানো হয়েছে।")
+    if processing and not sent and not failed:
+        return "processing", ("প্ল্যাটফর্মে প্রসেস হচ্ছে — পোস্ট গেছে কিনা "
+                              "নিশ্চিত নয়। প্ল্যাটফর্মে দেখে তারপর সিদ্ধান্ত "
+                              "নিন; না দেখে আবার পাঠাবেন না।")
+    if sent and not failed and not processing:
+        return "sent", ""
+    if sent:
+        text = "%d/%dটি প্ল্যাটফর্মে পোস্ট হয়েছে।" % (sent, len(results))
+        if processing:
+            text += (" কিছু অ্যাকাউন্টে প্রসেস চলছে কিনা নিশ্চিত নয় — "
+                     "প্ল্যাটফর্মে দেখে নিন, না দেখে আবার পাঠাবেন না।")
+        return "partial", text
+    if len(results) == 1 and failed == 1 and results[0].get("error"):
+        return "failed", str(results[0]["error"])
+    text = "কোনো প্ল্যাটফর্মেই পোস্ট হয়নি।"
+    if processing:
+        text += (" কিছু অ্যাকাউন্টে প্রসেস চলছে কিনা নিশ্চিত নয় — "
+                 "প্ল্যাটফর্মে দেখে নিন।")
+    return "failed", text
 
 
 def _schedule_send_post(post):
     """Send one claimed post (status must already be 'sending').
-    Re-validates, resolves the thumbnail, publishes through
-    _social_publish_one per account, and stores the final status +
-    per-account results. Never raises: every failure is recorded on
-    the post in Bengali. Returns the updated post dict."""
+    Re-validates (honouring the normalized fields), resolves the
+    thumbnail exactly like post-now, skips accounts this video was
+    already posted to after scheduling (no silent double-post),
+    publishes through _social_publish_one per account, and stores the
+    final status + per-account results. A retry (retry_only_ids)
+    resends ONLY to the failed accounts and merges the earlier
+    successes back in. Never raises, and EVERY outcome — success,
+    failure, validation error, crash — writes a history record
+    (SCHEDULE_FIXES_V1). Returns the updated post dict."""
+    post = post if isinstance(post, dict) else {}
     post_id = str(post.get("id") or "")
+    video = str(post.get("video") or "")
+    caption = post.get("caption")
+    caption = caption if isinstance(caption, str) else str(caption or "")
+    account_ids = post.get("account_ids")
+    if isinstance(account_ids, str):
+        account_ids = [account_ids]
+    account_ids = [str(a) for a in (account_ids or []) if str(a or "").strip()]
+    retry_only = post.get("retry_only_ids")
+    retry_only = [str(a) for a in retry_only if str(a or "").strip()] \
+        if isinstance(retry_only, list) else []
+    send_ids = [a for a in retry_only if a in account_ids] or list(account_ids)
+    previous = [r for r in (post.get("results") or [])
+                if isinstance(r, dict)] \
+        if isinstance(post.get("results"), list) else []
+    attempt_results = []
+    note = ""
+    error = None
+    fields = {}
     try:
         data = _social_load()
-        video_path = OUT / str(post.get("video") or "")
+        video_path = OUT / video
         product_title = ""
         match = next((v for v in _social_finished_videos()
-                      if v["name"] == str(post.get("video") or "")), None)
+                      if v["name"] == video), None)
         if match:
             product_title = match.get("title", "")
-        error = _schedule_validate(post, product_title)
-        results = []
-        note = ""
+        error, fields = _schedule_validate(post, product_title)
         if not error:
             thumb_path, note, delete_after = _schedule_resolve_thumb(post, video_path)
-            fields = dict(post.get("fields") or {})
-            meta = _social_meta_for_post(fields, thumb_path, int(post.get("cover_ms") or 0),
-                                         str(post.get("thumb_source") or "frame"))
-            caption = str(post.get("caption") or "")
-            stored_labels = post.get("account_labels") if isinstance(post.get("account_labels"), dict) else {}
-            for account_id in list(post.get("account_ids") or []):
-                acct = _social_account(account_id)
-                if acct:
-                    label = str(acct.get("label") or account_id)
-                else:
-                    # The account was removed after scheduling — the
-                    # stored label still names it for the error.
-                    label = str(stored_labels.get(account_id) or account_id)
-                platform_key = str(acct.get("platform") or "") if acct else ""
-                platform_label = _SOCIAL_PLATFORMS.get(platform_key, {}).get("label", "")
-                if not acct:
-                    results.append({"account_id": str(account_id), "platform_key": platform_key,
-                                    "platform": platform_label, "label": label, "ok": False,
-                                    "url": None, "note": None,
-                                    "error": "অ্যাকাউন্ট পাওয়া যায়নি (“" + label +
-                                             "”) — আবার Connect করুন।"})
-                    continue
-                ok, url, err, pub_note = _social_publish_one(
-                    acct, video_path, caption, data, meta.get(platform_key))
-                result = {"account_id": str(account_id), "platform_key": platform_key,
-                          "platform": platform_label, "label": label, "ok": bool(ok),
-                          "url": url, "note": pub_note,
-                          "remote_id": _social_result_remote_id(platform_key, url),
-                          "error": _social_clean_log(err) if err else None}
-                if ok and (post.get("first_comment") or {}).get("enabled"):
-                    fc = _social_first_comment(
-                        acct, result, post.get("first_comment"), data)
-                    result["first_comment"] = fc
-                    if fc.get("message"):
-                        result["note"] = ((str(pub_note) + " ") if pub_note else "") + fc["message"]
-                results.append(result)
-            if delete_after and thumb_path:
-                try:
-                    Path(thumb_path).unlink()
-                except OSError:
-                    pass
-        succeeded = sum(1 for r in results if r.get("ok"))
-        if error:
-            status, final_error = "failed", error
-        elif not results:
-            status, final_error = "failed", "কোনো অ্যাকাউন্টে পাঠানো যায়নি।"
-        elif succeeded == len(results):
-            status, final_error = "sent", ""
-        elif succeeded > 0:
-            status, final_error = "partial", "%d/%dটি প্ল্যাটফর্মে পোস্ট হয়েছে।" % (succeeded, len(results))
-        elif len(results) == 1 and results[0].get("error"):
-            # One account, one failure: the post's own error IS the
-            # provider's exact error (same as the post page shows).
-            status, final_error = "failed", results[0]["error"]
-        else:
-            status, final_error = "failed", "কোনো প্ল্যাটফর্মেই পোস্ট হয়নি।"
-        changes = {"status": status, "results": results, "error": final_error,
-                   "sent_at": time.time(), "note": note}
-        updated = _schedule_update(post_id, changes)
-        _post_history_record(
-            str(post.get("video") or ""), str(post.get("caption") or ""), results,
-            source="scheduled", fields=dict(post.get("fields") or {}),
-            thumb_source=str(post.get("thumb_source") or "frame"),
-            cover_ms=int(post.get("cover_ms") or 0),
-            product_photo_url=str(post.get("product_photo_url") or ""),
-            scheduled_post_id=post_id, error=final_error if error else "",
-            first_comment=post.get("first_comment"))
-        return updated or {**post, **changes}
+            try:
+                meta = _social_meta_for_post(
+                    fields, thumb_path, _safe_int(post.get("cover_ms"), 0),
+                    str(post.get("thumb_source") or "frame"),
+                    caption=caption, product_title=product_title)
+                stored_labels = post.get("account_labels") \
+                    if isinstance(post.get("account_labels"), dict) else {}
+                since = _safe_float(post.get("duplicate_since"), 0.0) \
+                    or _safe_float(post.get("created_at"), 0.0)
+                fc = post.get("first_comment") \
+                    if isinstance(post.get("first_comment"), dict) else {}
+                for account_id in send_ids:
+                    acct = _social_account(account_id)
+                    if acct:
+                        label = str(acct.get("label") or account_id)
+                    else:
+                        label = str(stored_labels.get(account_id) or account_id)
+                    platform_key = str(acct.get("platform") or "") if acct else ""
+                    platform_label = _SOCIAL_PLATFORMS.get(
+                        platform_key, {}).get("label", "")
+                    if not acct:
+                        attempt_results.append({
+                            "account_id": account_id,
+                            "platform_key": platform_key,
+                            "platform": platform_label, "label": label,
+                            "ok": False, "state": "failed", "url": None,
+                            "note": None,
+                            "error": "অ্যাকাউন্ট পাওয়া যায়নি (“" + label +
+                                     "”) — আবার Connect করুন।"})
+                        continue
+                    dup = _schedule_duplicate_skip(video, account_id, since)
+                    if dup and dup["state"] == "processing_unknown" \
+                            and post.get("confirm_processing"):
+                        # Donal checked the platform and confirmed the
+                        # earlier post did not go — this explicit retry
+                        # may proceed. A recorded SUCCESS still skips.
+                        dup = None
+                    if dup:
+                        if dup["state"] == "processing_unknown":
+                            dup_note = ("আগের পোস্টটি এই অ্যাকাউন্টে প্রসেস হচ্ছে "
+                                        "কিনা নিশ্চিত নয় — ডুপ্লিকেট এড়াতে "
+                                        "পাঠানো হয়নি। প্ল্যাটফর্মে দেখে নিন।")
+                        else:
+                            dup_note = ("এই ভিডিওটি আগেই এই অ্যাকাউন্টে পোস্ট করা "
+                                        "হয়েছে"
+                                        + (" (" + dup["created_text"] + ")"
+                                           if dup["created_text"] else "")
+                                        + " — ডুপ্লিকেট এড়াতে পাঠানো হয়নি।")
+                        attempt_results.append({
+                            "account_id": account_id,
+                            "platform_key": platform_key,
+                            "platform": platform_label, "label": label,
+                            "ok": False, "state": "skipped_duplicate",
+                            "url": dup.get("url"), "note": dup_note,
+                            "error": None})
+                        continue
+                    ok, url, err, pub_note, state = _social_publish_one(
+                        acct, video_path, caption, data, meta.get(platform_key))
+                    result = {"account_id": account_id,
+                              "platform_key": platform_key,
+                              "platform": platform_label, "label": label,
+                              "ok": bool(ok), "state": state, "url": url,
+                              "note": pub_note,
+                              "remote_id": _social_result_remote_id(
+                                  platform_key, url),
+                              "error": _social_clean_log(err) if err else None}
+                    if ok and fc.get("enabled"):
+                        fc_result = _social_first_comment(acct, result, fc, data)
+                        result["first_comment"] = fc_result
+                        if fc_result.get("message"):
+                            result["note"] = ((str(pub_note) + " ")
+                                              if pub_note else "") \
+                                + fc_result["message"]
+                    attempt_results.append(result)
+            finally:
+                if delete_after and thumb_path:
+                    try:
+                        Path(thumb_path).unlink()
+                    except OSError:
+                        pass
     except Exception as exc:
         # A crash inside the send itself (not a provider error) must
-        # never lose the post: record it as failed with the real cause.
-        changes = {"status": "failed", "results": [],
-                   "error": "পাঠাতে গিয়ে সমস্যা: " + _social_clean_log(str(exc))[:200],
-                   "sent_at": time.time()}
-        updated = _schedule_update(post_id, changes)
-        return updated or {**post, **changes}
+        # never lose the post or its history record.
+        error = "পাঠাতে গিয়ে সমস্যা: " + _social_clean_log(str(exc))[:200]
+    # Merge: accounts not resent keep their earlier result, so a
+    # partial retry that fixes the failed account reads as fully sent
+    # and the earlier success link is never lost.
+    by_id = {str(r.get("account_id") or ""): r for r in previous}
+    for r in attempt_results:
+        by_id[str(r.get("account_id") or "")] = r
+    merged = [by_id[a] for a in account_ids if a in by_id]
+    for r in attempt_results:
+        if r not in merged:
+            merged.append(r)
+    status, final_error = _schedule_status(merged, error)
+    late_note = ""
+    if post.get("late"):
+        late_note = "দেরিতে পাঠানো হয়েছে (শিডিউল করা সময় পার হয়ে গিয়েছিল)।"
+    history_note = " ".join(x for x in (note, late_note) if x)
+    changes = {"status": status, "results": merged, "error": final_error,
+               "sent_at": time.time(), "note": note,
+               "retry_only_ids": [], "uncertain": False,
+               "confirm_processing": False}
+    updated = _schedule_update(post_id, changes)
+    _post_history_record(
+        video, caption, attempt_results,
+        source="scheduled",
+        fields=fields if fields else (
+            post.get("fields") if isinstance(post.get("fields"), dict) else {}),
+        thumb_source=str(post.get("thumb_source") or "frame"),
+        cover_ms=_safe_int(post.get("cover_ms"), 0),
+        product_photo_url=str(post.get("product_photo_url") or ""),
+        scheduled_post_id=post_id,
+        error=final_error if error else "",
+        first_comment=post.get("first_comment"),
+        note=history_note)
+    return updated or {**post, **changes}
 
 
 def _schedule_tick(now=None):
     """One scheduler pass: recover stuck sends, claim due posts, send
     them. Safe to call from the worker thread or a test. Returns the
-    list of posts that were sent in this pass."""
+    list of posts that were sent in this pass.
+
+    SCHEDULE_FIXES_V1 late burst: when the app was off and several
+    posts are overdue, only the earliest goes now; the rest are
+    spaced _SCHEDULE_OVERDUE_GAP_SECONDS (3 minutes) apart, stay
+    scheduled, are marked late with an honest note, and are never
+    dropped. Posts that merely came due together (app running) still
+    go together as donal scheduled them."""
     now = float(now if now is not None else time.time())
     # 1. Recover sends interrupted by a crash / app stop. They are NOT
     #    retried automatically: the provider may already have the
-    #    video, so the user must check the platform first and press
-    #    Retry explicitly.
+    #    video, so the user must check the platform first and confirm
+    #    before a retry (uncertain flag blocks a blind retry).
+    recovered = []
     with _SCHEDULE_LOCK:
         data = _schedule_load()
         changed = False
@@ -9671,40 +10100,76 @@ def _schedule_tick(now=None):
             if not isinstance(post, dict):
                 continue
             if post.get("status") == "sending" and post.get("claimed_at"):
-                try:
-                    stuck_for = now - float(post["claimed_at"])
-                except (TypeError, ValueError):
-                    stuck_for = 0
+                stuck_for = now - _safe_float(post.get("claimed_at"), now)
                 if stuck_for > _SCHEDULE_STUCK_AFTER:
                     post["status"] = "failed"
+                    post["uncertain"] = True
                     post["error"] = ("পাঠানোর সময় অ্যাপ বন্ধ হয়ে গিয়েছিল বা আটকে গিয়েছিল — "
                                      "প্ল্যাটফর্মে পোস্ট গেছে কিনা যাচাই করে তারপর Retry চাপুন।")
                     post["sent_at"] = now
                     changed = True
+                    recovered.append(dict(post))
         if changed:
             _schedule_save(data)
+    for post in recovered:
+        _post_history_record(
+            str(post.get("video") or ""), str(post.get("caption") or ""),
+            post.get("results") if isinstance(post.get("results"), list) else [],
+            source="scheduled",
+            fields=post.get("fields") if isinstance(post.get("fields"), dict) else {},
+            thumb_source=str(post.get("thumb_source") or "frame"),
+            cover_ms=_safe_int(post.get("cover_ms"), 0),
+            product_photo_url=str(post.get("product_photo_url") or ""),
+            scheduled_post_id=str(post.get("id") or ""),
+            error=str(post.get("error") or ""),
+            first_comment=post.get("first_comment"))
     # 2. Claim due posts (status flip under the lock, BEFORE any upload
-    #    starts — this is what makes double-send impossible).
+    #    starts — this is what makes double-send impossible), spacing
+    #    an overdue burst instead of firing everything back-to-back.
     claimed = []
     with _SCHEDULE_LOCK:
         data = _schedule_load()
-        changed = False
+        due = []
         for post in data.get("posts", []):
             if not isinstance(post, dict):
                 continue
             if post.get("status") != "scheduled":
                 continue
-            try:
-                due_at = float(post.get("scheduled_at") or 0)
-            except (TypeError, ValueError):
-                continue
+            due_at = _safe_float(post.get("scheduled_at"), 0.0)
             if due_at <= now:
-                post["status"] = "sending"
-                post["claimed_at"] = now
-                post["attempt"] = int(post.get("attempt") or 0) + 1
-                post["late"] = bool(now - due_at > _SCHEDULE_LATE_AFTER)
+                due.append((due_at, post))
+        due.sort(key=lambda item: item[0])
+        changed = False
+        burst = len(due) > 1 and (now - due[0][0] > _SCHEDULE_LATE_AFTER)
+        for index, (due_at, post) in enumerate(due):
+            if burst and index > 0:
+                new_at = now + _SCHEDULE_OVERDUE_GAP_SECONDS * index
+                if not post.get("original_scheduled_at"):
+                    post["original_scheduled_at"] = due_at
+                    post["original_scheduled_at_text"] = \
+                        _schedule_dhaka_text(due_at)
+                post["scheduled_at"] = new_at
+                post["scheduled_at_text"] = _schedule_dhaka_text(new_at)
+                post["late"] = True
+                post["note"] = (
+                    "অ্যাপ বন্ধ থাকায় দেরি হয়েছে — একসাথে সব পোস্ট না পাঠিয়ে "
+                    + _bn_digits(_SCHEDULE_OVERDUE_GAP_SECONDS // 60)
+                    + " মিনিট পরপর পাঠানো হবে। এই পোস্টটি দেরিতে পাঠানো হবে "
+                    "(আগের সময়: "
+                    + str(post.get("original_scheduled_at_text") or "")
+                    + "; নতুন সময়: " + post["scheduled_at_text"]
+                    + " ঢাকা সময়)।")
                 changed = True
-                claimed.append(dict(post))
+                continue
+            post["status"] = "sending"
+            post["claimed_at"] = now
+            post["attempt"] = _safe_int(post.get("attempt"), 0) + 1
+            post["late"] = bool(post.get("late")) or \
+                bool(now - due_at > _SCHEDULE_LATE_AFTER)
+            post["retry_only_ids"] = []
+            post["confirm_processing"] = False
+            changed = True
+            claimed.append(dict(post))
         if changed:
             _schedule_save(data)
     # 3. Send the claimed posts (outside the lock — uploads take
@@ -9713,7 +10178,6 @@ def _schedule_tick(now=None):
     for post in claimed:
         sent.append(_schedule_send_post(post))
     return sent
-
 
 
 def _schedule_edit_caption(post_id, caption):
@@ -9779,11 +10243,38 @@ def _schedule_day_label(epoch, now=None):
                           _bn_digits(day.day), _BN_MONTHS[day.month - 1])
 
 
+def _bulk_first_comment(enabled, text, product_url):
+    """First comment for one bulk-scheduled video. The remembered
+    wording may carry a {link} placeholder (same wording the post
+    page remembers); each video gets ITS OWN product link where
+    known, otherwise the wording alone. Empty text + known link
+    uses the same default wording as the post page."""
+    if not enabled:
+        return _first_comment_clean(False, "")
+    text = str(text or "").strip()[:1000]
+    url = str(product_url or "").strip()
+    if "{link}" in text:
+        text = text.replace("{link}", url)
+        text = re.sub(r"[ \t]{2,}", " ", text).strip()
+    elif url and url not in text:
+        text = (text + " " + url) if text else \
+            ("অর্ডার করুন: " + url + " — ক্যাশ অন ডেলিভারি")
+    return _first_comment_clean(True, text)
+
+
 def _schedule_bulk_create(videos, account_ids, caption, template_id,
-                          start_date, time_text):
+                          start_date, time_text,
+                          first_comment_enabled=False,
+                          first_comment_text="", thumb_source="frame",
+                          confirm_duplicate=False):
     """Weekly bulk schedule: up to 7 videos, one per day from
     start_date at time_text (Dhaka). A caption template, when chosen,
-    applies to every post. Returns (created_posts, error)."""
+    applies to every post. SCHEDULE_FIXES_V1: first-comment wording
+    (per-product link where known) and thumbnail choice (first frame
+    / product photo) apply to all, per-platform fields are generated
+    per video, and a video already posted to a chosen account warns
+    first — nothing is created until donal ticks the override.
+    Returns (created_posts, error)."""
     videos = [str(v or "").strip() for v in (videos or []) if str(v or "").strip()]
     account_ids = [str(a) for a in (account_ids or []) if str(a).strip()]
     if not videos:
@@ -9819,18 +10310,41 @@ def _schedule_bulk_create(videos, account_ids, caption, template_id,
         final_caption = base_caption
     if len(final_caption) > 5000:
         return [], "Caption ৫০০০ অক্ষরের বেশি হতে পারবে না।"
+    thumb_source = str(thumb_source or "frame")
+    if thumb_source not in ("frame", "photo"):
+        thumb_source = "frame"
+    info = {v["name"]: v for v in _social_finished_videos()}
+    if not confirm_duplicate:
+        warnings = []
+        for video in videos:
+            for dup in _social_duplicate_posts(video, account_ids):
+                title = str(info.get(video, {}).get("title") or video)
+                warnings.append(title + " — " + str(dup.get("platform") or "")
+                                + " " + str(dup.get("label") or "")
+                                + (" (" + dup["created_text"] + ")"
+                                   if dup.get("created_text") else ""))
+        if warnings:
+            return [], ("⚠️ ডুপ্লিকেট পোস্টের সতর্কতা — এই ভিডিও আগেই পোস্ট "
+                        "করা হয়েছে: " + "; ".join(warnings)
+                        + "। তবুও শিডিউল করতে চাইলে নিচের “তবুও শিডিউল করুন” "
+                        "টিক দিয়ে আবার চাপুন।")
     labels = {}
     for aid in account_ids:
         acct = _social_account(aid)
         labels[aid] = str(acct.get("label") if acct else aid)
-    titles = {v["name"]: v.get("title", "") for v in _social_finished_videos()}
     created = []
     for i, video in enumerate(videos):
         when = first + _sched_dt.timedelta(days=i)
-        fields = _social_prefill_fields(final_caption, titles.get(video, ""))
+        row = info.get(video, {})
+        fields = _social_prefill_fields(final_caption,
+                                        str(row.get("title") or ""))
         created.append(_schedule_create(
-            video, account_ids, final_caption, fields, "frame", 0, "",
-            when.timestamp(), account_labels=labels))
+            video, account_ids, final_caption, fields, thumb_source, 0,
+            str(row.get("product_image_url") or ""), when.timestamp(),
+            account_labels=labels,
+            first_comment=_bulk_first_comment(
+                first_comment_enabled, first_comment_text,
+                row.get("product_url"))))
     return created, None
 
 
@@ -9868,10 +10382,14 @@ def _schedule_edit_time(post_id, value):
     return False, "পোস্টটি পাওয়া যায়নি।"
 
 
-def _schedule_send_now(post_id):
+def _schedule_send_now(post_id, confirm_processing=False):
     """Claim a scheduled/failed/partial post for an immediate manual
     send and run it in a background thread (an upload can take minutes
-    — the browser must not wait). Returns (ok, message)."""
+    — the browser must not wait). SCHEDULE_FIXES_V1: a retry resends
+    ONLY to the failed accounts (sent / skipped-duplicate accounts
+    are never resent); a processing-unknown or crash-uncertain post
+    is blocked until donal confirms he checked the platform.
+    Returns (ok, message)."""
     with _SCHEDULE_LOCK:
         data = _schedule_load()
         post = next((p for p in data.get("posts", [])
@@ -9880,15 +10398,50 @@ def _schedule_send_now(post_id):
             return False, "পোস্টটি পাওয়া যায়নি।"
         if post.get("status") == "sending":
             return False, "এই পোস্টটি ইতিমধ্যে পাঠানো হচ্ছে।"
-        if post.get("status") not in ("scheduled", "failed", "partial"):
+        if post.get("status") == "skipped":
+            return False, ("এই ভিডিওটি আগেই পোস্ট করা হয়েছে বলে পাঠানো হয়নি — "
+                           "আবার পাঠালে ডুপ্লিকেট হবে। সত্যিই আবার পোস্ট করতে "
+                           "চাইলে পোস্ট পেজ থেকে নতুন করে পোস্ট করুন।")
+        if post.get("status") not in ("scheduled", "failed", "partial",
+                                      "processing"):
             return False, "এই অবস্থায় পোস্টটি আর পাঠানো যাবে না।"
+        results = post.get("results") if isinstance(post.get("results"), list) else []
+        retry_only = []
+        retry_labels = []
+        if post.get("status") in ("failed", "partial", "processing"):
+            processing_ids = _processing_account_ids(results)
+            if (post.get("uncertain")
+                    or (processing_ids and not _retry_account_ids(results))) \
+                    and not confirm_processing:
+                return False, ("⚠️ এই পোস্টটি প্ল্যাটফর্মে গেছে কিনা নিশ্চিত নয় — "
+                               "আগে প্ল্যাটফর্মে গিয়ে দেখুন। না দেখে আবার পাঠালে "
+                               "দুইবার পোস্ট হয়ে যেতে পারে। প্ল্যাটফর্মে না গিয়ে "
+                               "থাকলে “প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি” টিক দিয়ে "
+                               "আবার পাঠান।")
+            retry_only = _retry_account_ids(results, confirm_processing)
+            if results and not retry_only:
+                return False, ("এই পোস্টে ব্যর্থ কোনো অ্যাকাউন্ট নেই — যেগুলো "
+                               "পোস্ট হয়েছে সেগুলোতে আবার পাঠানো হবে না।")
+            stored_labels = post.get("account_labels") \
+                if isinstance(post.get("account_labels"), dict) else {}
+            for aid in retry_only:
+                acct = _social_account(aid)
+                retry_labels.append(str(acct.get("label") if acct
+                                        else stored_labels.get(aid) or aid))
         post["status"] = "sending"
         post["claimed_at"] = time.time()
-        post["attempt"] = int(post.get("attempt") or 0) + 1
+        post["attempt"] = _safe_int(post.get("attempt"), 0) + 1
         post["late"] = False
+        post["retry_only_ids"] = retry_only
+        post["confirm_processing"] = bool(confirm_processing)
         _schedule_save(data)
         snapshot = dict(post)
     threading.Thread(target=_schedule_send_post, args=(snapshot,), daemon=True).start()
+    if retry_labels:
+        return True, ("শুধু ব্যর্থ অ্যাকাউন্টে আবার পাঠানো শুরু হয়েছে: "
+                      + ", ".join(retry_labels)
+                      + " — যেগুলো আগেই পোস্ট হয়েছে সেগুলোতে আবার যাবে না। "
+                      + "কিছুক্ষণ পর এই পেজ রিফ্রেশ করে ফলাফল দেখুন।")
     return True, "পাঠানো শুরু হয়েছে — কিছুক্ষণ পর এই পেজ রিফ্রেশ করে ফলাফল দেখুন।"
 
 
@@ -11350,6 +11903,9 @@ def _admin_social_post_page():
                         message = ("✅ সময়সূচি করা হয়েছে — " + post["scheduled_at_text"] +
                                    " (ঢাকা সময়)-এ এই অ্যাপ নিজে পোস্ট করবে। ওই সময় অ্যাপটি "
                                    "চালু থাকতে হবে।")
+                        _tt_warn = _tiktok_schedule_warning(chosen)
+                        if _tt_warn:
+                            message += " " + _tt_warn
             else:
                 # SOCIAL_FIXES_V1: thumbnail by the chosen source. An
                 # invalid upload still blocks (as before); a product
@@ -11392,15 +11948,17 @@ def _admin_social_post_page():
                             results.append({"account_id": str(account_id),
                                             "platform_key": platform_key,
                                             "platform": platform_label, "label": label,
-                                            "ok": False, "url": None, "note": None,
+                                            "ok": False, "state": "failed",
+                                            "url": None, "note": None,
                                             "error": "অ্যাকাউন্ট পাওয়া যায়নি — আবার Connect করুন।"})
                             continue
-                        ok, url, err, note = _social_publish_one(
+                        ok, url, err, note, state = _social_publish_one(
                             acct, video_path, caption, data, meta_by_platform.get(platform_key))
                         result = {"account_id": str(account_id),
                                   "platform_key": platform_key,
                                   "platform": platform_label, "label": label,
-                                  "ok": bool(ok), "url": url, "note": note,
+                                  "ok": bool(ok), "state": state, "url": url,
+                                  "note": note,
                                   "remote_id": _social_result_remote_id(platform_key, url),
                                   "error": _social_clean_log(err) if err else None}
                         if ok and first_comment["enabled"]:
@@ -11414,12 +11972,17 @@ def _admin_social_post_page():
                         selected_name, caption, results, source="now",
                         fields=fields, thumb_source=thumb_source,
                         cover_ms=cover_ms, product_photo_url=product_photo_url,
-                        first_comment=first_comment)
+                        first_comment=first_comment, note=thumb_note)
                     if current_draft_id and any(r.get("ok") for r in results):
                         _post_draft_delete(current_draft_id)
                         current_draft_id = ""
                     succeeded = sum(1 for r in results if r["ok"])
+                    unknown = sum(1 for r in results
+                                  if r.get("state") == "processing_unknown")
                     message = f"{succeeded}/{len(results)}টি প্ল্যাটফর্মে পোস্ট হয়েছে।" if succeeded else "কোনো প্ল্যাটফর্মেই পোস্ট হয়নি — নিচে প্রতিটির আসল error দেখুন।"
+                    if unknown:
+                        message += (" কিছু অ্যাকাউন্টে প্রসেস চলছে কিনা নিশ্চিত নয় — "
+                                    "প্ল্যাটফর্মে দেখে নিন, না দেখে আবার পাঠাবেন না।")
                     if thumb_note:
                         message += " " + thumb_note
         if fields is None:
@@ -11504,6 +12067,12 @@ def _admin_social_scheduled_page():
     if denied:
         return denied
     message = ""
+    # Bulk form state is preserved across a duplicate warning so donal
+    # only ticks the override and presses again (SCHEDULE_FIXES_V1).
+    bulk_state = {"videos": [], "accounts": [], "caption": "",
+                  "template": "", "start_date": "", "time": "21:00",
+                  "first_comment_enabled": True, "first_comment_text": "",
+                  "thumb_source": "frame", "duplicate_warning": False}
     if request.method == "POST":
         if not _admin_csrf_ok():
             abort(400)
@@ -11512,26 +12081,50 @@ def _admin_social_scheduled_page():
         if action == "cancel":
             _ok, message = _schedule_cancel(post_id)
         elif action == "send_now":
-            _ok, message = _schedule_send_now(post_id)
+            _ok, message = _schedule_send_now(
+                post_id,
+                confirm_processing=request.form.get("confirm_processing") == "1")
         elif action == "edit_time":
             _ok, message = _schedule_edit_time(post_id, request.form.get("schedule_at", ""))
         elif action == "edit_caption":
             _ok, message = _schedule_edit_caption(post_id, request.form.get("caption", ""))
         elif action == "bulk_schedule":
+            bulk_state = {
+                "videos": request.form.getlist("bulk_videos"),
+                "accounts": request.form.getlist("bulk_accounts"),
+                "caption": request.form.get("bulk_caption", ""),
+                "template": request.form.get("bulk_template", ""),
+                "start_date": request.form.get("bulk_start_date", ""),
+                "time": request.form.get("bulk_time", "21:00"),
+                "first_comment_enabled":
+                    request.form.get("bulk_first_comment_enabled") == "1",
+                "first_comment_text":
+                    request.form.get("bulk_first_comment_text", ""),
+                "thumb_source": request.form.get("bulk_thumb_source", "frame"),
+                "duplicate_warning": False,
+            }
             created, bulk_error = _schedule_bulk_create(
-                request.form.getlist("bulk_videos"),
-                request.form.getlist("bulk_accounts"),
-                request.form.get("bulk_caption", ""),
-                request.form.get("bulk_template", ""),
-                request.form.get("bulk_start_date", ""),
-                request.form.get("bulk_time", "21:00"))
+                bulk_state["videos"], bulk_state["accounts"],
+                bulk_state["caption"], bulk_state["template"],
+                bulk_state["start_date"], bulk_state["time"],
+                first_comment_enabled=bulk_state["first_comment_enabled"],
+                first_comment_text=bulk_state["first_comment_text"],
+                thumb_source=bulk_state["thumb_source"],
+                confirm_duplicate=request.form.get("confirm_bulk_duplicate") == "1")
             if bulk_error:
                 message = bulk_error
+                bulk_state["duplicate_warning"] = \
+                    bulk_error.startswith("⚠️ ডুপ্লিকেট")
             else:
                 message = ("✅ %dটি পোস্ট শিডিউল হয়েছে — %s থেকে প্রতিদিন %s-এ (ঢাকা সময়) "
                            "একটা করে যাবে। ওই সময় অ্যাপ চালু থাকতে হবে।"
                            % (len(created), created[0]["scheduled_at_text"][:10],
                               created[0]["scheduled_at_text"][11:]))
+                _tt_warn = _tiktok_schedule_warning(bulk_state["accounts"])
+                if _tt_warn:
+                    message += " " + _tt_warn
+                bulk_state["videos"] = []
+                bulk_state["accounts"] = []
         else:
             message = "সঠিক কাজ নির্বাচন করুন।"
     data = _schedule_load()
@@ -11570,6 +12163,22 @@ def _admin_social_scheduled_page():
             post.get("scheduled_at_text") or "")
         post["results_display"] = _social_enrich_results(post.get("results"))
         post["error_bn"] = _social_friendly_error(post.get("error"))
+        _results = post.get("results") if isinstance(post.get("results"), list) else []
+        _label_by_id = {str(r.get("account_id") or ""): str(r.get("label") or r.get("account_id") or "")
+                        for r in _results if isinstance(r, dict)}
+        post["retry_labels"] = [_label_by_id.get(a, a)
+                                for a in _retry_account_ids(_results)]
+        post["retry_count"] = len(post["retry_labels"])
+        post["succeeded_labels"] = [str(r.get("label") or "")
+                                    for r in _results
+                                    if isinstance(r, dict)
+                                    and _result_state(r) == "sent"]
+        post["processing_labels"] = [_label_by_id.get(a, a)
+                                     for a in _processing_account_ids(_results)]
+        post["skipped_labels"] = [str(r.get("label") or "")
+                                  for r in _results
+                                  if isinstance(r, dict)
+                                  and _result_state(r) == "skipped_duplicate"]
     now = time.time()
     for post in upcoming:
         post["relative_text"] = _schedule_relative_text(post.get("scheduled_at"), now)
@@ -11608,6 +12217,7 @@ def _admin_social_scheduled_page():
         public_accounts=_social_public_accounts(),
         caption_templates=_caption_templates(),
         bulk_default_date=(today + _sched_dt.timedelta(days=1)).isoformat(),
+        bulk_state=bulk_state,
     )
 
 
@@ -11622,7 +12232,9 @@ def _admin_social_history_page():
         if not _admin_csrf_ok():
             abort(400)
         if request.form.get("action") == "retry":
-            _ok, message = _post_history_retry(request.form.get("entry_id", ""))
+            _ok, message = _post_history_retry(
+                request.form.get("entry_id", ""),
+                confirm_processing=request.form.get("confirm_processing") == "1")
         else:
             message = "সঠিক কাজ নির্বাচন করুন।"
     titles = {v["name"]: str(v.get("title") or "")
@@ -11634,6 +12246,14 @@ def _admin_social_history_page():
             entry.get("created_text") or "")
         entry["results_display"] = _social_enrich_results(entry.get("results"))
         entry["error_bn"] = _social_friendly_error(entry.get("error"))
+        _results = entry.get("results") if isinstance(entry.get("results"), list) else []
+        _label_by_id = {str(r.get("account_id") or ""): str(r.get("label") or r.get("account_id") or "")
+                        for r in _results if isinstance(r, dict)}
+        entry["retry_labels"] = [_label_by_id.get(a, a)
+                                 for a in _retry_account_ids(_results)]
+        entry["retry_count"] = len(entry["retry_labels"])
+        entry["processing_labels"] = [_label_by_id.get(a, a)
+                                      for a in _processing_account_ids(_results)]
     return render_template(
         "admin_social_history.html", csrf=_admin_csrf(), message=message,
         history=history)

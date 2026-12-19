@@ -3293,3 +3293,85 @@ added: the first comment must allow additional text with the link
   then check the post page on desktop + phone, post one real video
   to the Goince Page and confirm the first comment + pin, and press
   "ফলাফল রিফ্রেশ করুন" to see whether his token returns insights.
+
+## 50. Scheduled-post faults fixed (SCHEDULE_FIXES_V1, 2026-12-19, donal: "শিডিউলের দোষগুলো ঠিক করে দাও")
+
+Code audit found eight faults in scheduled posting; all fixed, safety
+rules kept (claim-before-send, no double-send, Dhaka time, in-app
+scheduling, history recording, duplicate warning + override,
+first-comment flow):
+
+- **1. Partial retry duplicated successes:** schedule-page "আবার পাঠান"
+  resent to ALL accounts. Now a retry resends ONLY to failed accounts
+  (like history retry), earlier successes are merged back with their
+  links, and the page/button name exactly which accounts will retry
+  ("আবার পাঠান (শুধু ব্যর্থ ১টি: Moner Abeg)") and which will not.
+- **2. No duplicate check at send time:** if the same video was posted
+  manually after scheduling, the scheduled copy still went. Send now
+  checks post history per account: a success (or processing-unknown)
+  recorded after the post was scheduled skips that account with an
+  honest Bangla note + link to the earlier post (status "skipped" when
+  all skip) — never a silent double-post. Successes from before
+  scheduling were already warned about and overridden, so they do not
+  block. Bulk creation also duplicate-checks with warn + explicit
+  "তবুও শিডিউল করুন" override, form state preserved across the warning.
+- **3. Bulk schedule gaps:** bulk create now takes the first-comment
+  toggle + wording (same remembered wording as the post page, `{link}`
+  replaced by each video's own product link where known, default
+  order-link wording when empty) and a thumbnail choice (first frame /
+  product photo) applied to all; per-platform fields are still
+  generated per video (own title/caption).
+- **4. Thumbnail inconsistency aligned with post-now:** first-frame
+  choice sends NO thumbnail (platform picks the first frame); product
+  photo failure sends NO thumbnail with an honest note in the post and
+  history; missing upload thumbnail likewise; framepick failure keeps
+  the extracted-first-frame fallback. Both paths now identical.
+- **5. Old scheduled posts crashed:** validation's normalized fields
+  were discarded and stored field keys read directly, so a missing key
+  crashed the send with NO history record. Field access is tolerant
+  with caption defaults, validation is honoured, and EVERY send
+  outcome — success, failure, validation error, crash, stuck-send
+  recovery — writes a history record.
+- **6. TikTok creator-info ignored:** the response is now read; the
+  allowed privacy level is sent (public only when offered), comment/
+  duet/stitch switches are respected, and when public is not offered
+  (unaudited) a Bangla warning says the post may stay private — at
+  schedule time and in the publish result/history note.
+- **7. Processing timeout false-failed:** Instagram/TikTok now poll up
+  to 3 minutes; still processing is a "processing-unknown" state
+  (badge "প্রসেস হচ্ছে — নিশ্চিত নয়"), not "failed". Blind retry is
+  blocked with a Bangla warning; after checking the platform donal
+  ticks "প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি" to retry. History counts
+  failed / skipped / unknown separately.
+- **8. Late burst:** app off for days no longer fires every overdue
+  post back-to-back. The earliest sends now, the rest are spaced
+  3 minutes apart, stay scheduled, carry the "দেরিতে পাঠানো হবে" badge
+  and an honest note with old/new Dhaka times, and are never dropped.
+  Posts that merely came due together still go together.
+
+- **Tests:** new `tests/test_schedule_faults.py` (20 tests, mocked
+  platform APIs): partial retry only-failed + UI labels, send-time
+  duplicate skip + override-before-scheduling still sends, bulk
+  duplicate warn/override + form preservation, bulk first comment
+  per-product link + photo/frame thumbnail, scheduled thumbnail
+  alignment (no thumb part / failure note), old post missing keys,
+  validation + crash history records, TikTok unaudited/public/
+  schedule-time warning, Instagram + TikTok processing-unknown +
+  blind-retry block + confirm escape, history processing block,
+  overdue spacing + same-time not spaced. Full suite: **320 unittest
+  tests PASS** (300 baseline + 20 new), `py_compile` clean.
+- **Screenshots:** `frame-samples/schedule-fix/fixed_desktop.png`
+  (1440px) + `fixed_mobile.png` (390px), dummy accounts, visually
+  checked: bulk first-comment field with remembered `{link}` wording,
+  thumbnail choice, late badge + spacing note, partial post retry
+  button naming only the failed account, 0px overflow.
+- **Honest limits:** TikTok public posting still needs TikTok's audit
+  — until then the warning is the truth, not a fix. A
+  processing-unknown post can only be settled by looking at the
+  platform; the app blocks the blind retry but cannot know the
+  outcome. Overdue spacing delays later posts by design (3-minute
+  gaps). NOT live-verified on donal's PC: `git pull` + restart, then
+  schedule one post, post the same video manually first and confirm
+  the scheduled one is skipped with the note; bulk-schedule two
+  videos and confirm first comment + thumbnail; check the TikTok
+  warning with his real account.
