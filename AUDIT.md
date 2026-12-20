@@ -3775,34 +3775,60 @@ path (post-now, scheduled, bulk, history retry all identical):
   Facebook + one more destination with real keys, start, check both
   platforms, comments panel, reply all + single, stop-one.
 
-## 56. Multi-live deep audit (2026-12-20, after 857e95b)
+## 56. Social page SaaS layout in Midnight Neon (SOCIAL_SAAS_UI_V1, 2026-12-20)
 
-Owner asked "আর অন্য কোনো issue আছে?" — full audit of the multi-live
-page + backend. Found & fixed: start/stop/restart/clear races
-(operation lock; restart/clear refused while stopping; monitor
-reconnect spawn cannot race a stop), duplicate same URL+Key across
-destinations refused, session-only keys now redacted from logs (were
-only saved keys), key/URL paste validation (spaces/length), secret
-files written 0600 from first byte with unique temp names + file
-locks (keys/sessions/quick replies), reconnect spawn-failure no
-longer stuck "failed" (retries with 10/20/40s backoff; attempts reset
-after 120s stable), deadline-passed reconnect can no longer spawn an
-unlimited stream, visible clock split from duration-deadline base,
-stalled-ffmpeg detection (alive but no frame progress 90s → kill →
-reconnect instead of fake LIVE), Bangla ffmpeg error hints +
-redacted log tail on each card, no-audio videos get silent AAC
-(platforms reject audio-less lives), orphan-PID kill verifies the
-PID is still ffmpeg (PID-reuse safety), all-failed aggregate status,
-comment poll single-flight (cached reply for concurrent tabs),
-discovery id kept on transient API errors, YouTube comment count
-stat, duplicate-reply guard + no forced re-poll after reply, reply
-box enabled only when Facebook/YouTube actually live, Facebook
-viewers relabelled মোট ভিউ (live_views is total, not concurrent),
-setup form hidden while a dashboard exists, YouTube tick disabled
-until channel restored, dynamic bandwidth total (~3 Mbps/dest + CPU
-note), start double-submit guard + label-off confirm, reply draft
-survives status reload, poll in-flight guard, mobile 44px targets.
-9 new tests (tests/test_multi_live_audit.py).
-Honest limits: stall detection is progress-log based (90s); Facebook
-comments still first 50 per poll; stats depend on platform APIs;
-not PC-verified — git pull + restart, real multi-live check.
+- **What donal picked:** Variant 3 "SaaS Dashboard" for `/admin/social`,
+  with his clarification "but ekhon je ui ache sei ui e hobe" — the
+  LAYOUT (stat strip, equal card grid, meta rows, button hierarchy,
+  connect steps) rendered in the CURRENT Midnight Neon UI (deep navy,
+  cyan/violet/magenta glows, glass cards, existing sidebar/fonts), not
+  the demo's light theme. It sits with generate/post/scheduled.
+- **Layout:** quick actions (ভিডিও পোস্ট করুন / শিডিউল করা পোস্ট with
+  waiting count / লুপ লাইভ / পোস্ট হিস্ট্রি) → 4 stat cards (যুক্ত
+  অ্যাকাউন্ট / এই সপ্তাহে পোস্ট / শিডিউল অপেক্ষায় / সতর্কতা) with
+  sparklines → token-security line → connected chips → যুক্ত অ্যাকাউন্ট
+  account-card grid (avatar + logo badge, status pill ঠিক আছে/সতর্কতা/
+  টেস্ট ব্যর্থ/মেয়াদ শেষ, meta rows শেষ টেস্ট:/টোকেনের মেয়াদ দিন বাকি
+  + date/শেষ পোস্ট/যুক্ত:, primary টেস্ট করুন, soft আবার যুক্ত করুন on
+  warning, quiet ghost মুছুন) → connect-again compact bars per
+  connected platform (folded forms, no empty-pit cards) → এখনো যুক্ত
+  হয়নি cards (big logo, ৩ ধাপ, honest note, primary যুক্ত করুন,
+  guide fold, folded উন্নত অপশন Client ID/Secret) + manual platform
+  card (WhatsApp/Likee/SnackVideo/IMO rows, video picker + download).
+  Facebook stays token-first with its guide; advanced OAuth/Client
+  fold after it. Mobile stacked, stats 2-up, 0px overflow 1440/390.
+- **Real numbers only:** `_social_dashboard_stats` computes the strip
+  from local records — connected accounts (+ added this Dhaka month),
+  successful per-account post-history results this Dhaka week vs last,
+  scheduled waiting + next post day/time, warnings (expired / failed
+  test / token ≤৭ দিন / untested) naming the first account. Sparklines
+  draw only from real series (known added_at cumulative, last-৭-day
+  sent results, next-৭-day scheduled counts); no data = ০ with an
+  honest sub-line and no sparkline. Last-post meta comes from post
+  history; none recorded says so. `_social_public_accounts` now also
+  exposes added_at + expires_days (timestamps only, never tokens).
+- **Preserved:** token connect + Page picker, OAuth connect, Test
+  (profile picture fetch + health stamp), remove with confirmation +
+  re-add jump, Client ID/Secret save/remove, all setup guides, manual
+  download, token-health warnings, remove-note once. Two small fixes
+  on the way: the flash message no longer renders twice (base notice
+  + old template card), and Instagram's card now shows the shared
+  Meta client Connect will actually use. Connect buttons without a
+  saved client open the Client fold instead of dead-ending.
+- **Tests:** 6 new in `tests/test_social_saas_ui.py` (real stat
+  numbers, empty-state honesty, expiry days/no token leak, page
+  layout/meta/forms/quick actions, remove message once + re-add);
+  two older assertions updated for the new meta-row/marker format.
+  Full suite **394 PASS**, `py_compile` clean. Headless-Chromium
+  click-tests: TikTok Client fold opens from its connect button,
+  manual download href, stat numbers ৪/২/২/১, status pills, remove
+  confirm dismiss keeps page; screenshots connected + empty,
+  desktop + mobile: `frame-samples/social-ui/real_{desktop,mobile,
+  empty_desktop,empty_mobile}.png`, visually compared with the demo.
+- **Honest limits:** stat sparklines need recorded history/added_at —
+  older accounts without stamps contribute no series, never an
+  invented one. The বাংলা ৪ glyph still depends on the system font
+  (Hind Siliguri is preferred in the stat stack when installed; the
+  VM's Noto renders it 8-like). Not live-verified on donal's PC —
+  `git pull` + restart, open /admin/social, check stat numbers against
+  his accounts/history, Test one account, open a connect fold.

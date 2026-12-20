@@ -7688,6 +7688,12 @@ def _social_public_accounts(platform=None):
             "expired": expired,
             "auth_label": auth_label,
             "added_text": _social_date_text(acct.get("added_at")),
+            # SOCIAL_SAAS_UI_V1: raw stamps for the dashboard stat strip
+            # (timestamps only, never token values).
+            "added_at": (_safe_float(acct.get("added_at"), 0.0) or None),
+            "expires_days": (int((float(expires_at) - time.time()
+                                  + 86399) // 86400)
+                             if expires_at and not expired else None),
             "expires_text": _social_date_text(expires_at) if not expired else "",
             # SOCIAL_PRO_V1: token health — last Test outcome + expiry
             # warning. Timestamps only, never token values.
@@ -8223,25 +8229,18 @@ def _social_video_info(path):
     """Width/height/duration via ffprobe; duration falls back to the
     app's ffprobe helper. duration_known=False means the length could
     not be measured (warnings are then skipped, not invented)."""
-    info = {"duration": None, "width": None, "height": None, "duration_known": False,
-            "has_audio": True}
+    info = {"duration": None, "width": None, "height": None, "duration_known": False}
     try:
         result = subprocess.run(
-            ["ffprobe", "-v", "error",
-             "-show_entries", "stream=codec_type,width,height",
-             "-show_entries", "format=duration",
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-show_entries", "format=duration",
              "-of", "json", str(path)], capture_output=True, text=True, timeout=20)
         if result.returncode == 0:
             parsed = json.loads(result.stdout or "{}")
             streams = parsed.get("streams") or []
-            video_streams = [x for x in streams
-                             if x.get("codec_type") == "video"] or streams
-            if video_streams:
-                info["width"] = video_streams[0].get("width")
-                info["height"] = video_streams[0].get("height")
             if streams:
-                info["has_audio"] = any(
-                    x.get("codec_type") == "audio" for x in streams)
+                info["width"] = streams[0].get("width")
+                info["height"] = streams[0].get("height")
             duration = (parsed.get("format") or {}).get("duration")
             if duration:
                 info["duration"] = float(duration)
@@ -11562,34 +11561,6 @@ _LIVE_STOP_WAIT = 8           # seconds after SIGTERM before SIGKILL
 _LIVE_LABEL_TEXT = "Recorded video"
 _LIVE_LABEL_FONT = "Montserrat[wght].ttf"
 _LIVE_MAX_HISTORY = 20
-_LIVE_OP_LOCK = threading.RLock()      # serialises start/stop/restart/clear
-_LIVE_FILE_LOCK = threading.RLock()    # keys/sessions/quick-reply files
-_LIVE_POLL_LOCK = threading.Lock()     # one comment poll at a time
-_LIVE_SESSION_SECRETS = set()          # session-only keys, for log redaction
-_LIVE_STALL_SECONDS = 90               # ffmpeg alive but no frame progress
-
-
-def _live_write_secret_file(path, data):
-    """Write JSON with 0600 from the first byte (no world-readable
-    window), via a unique temp name so concurrent writers never
-    clobber each other's temp file."""
-    tmp = path.with_name(path.name + "." + uuid.uuid4().hex[:8] + ".tmp")
-    fd = _admin_os.open(str(tmp), _admin_os.O_WRONLY | _admin_os.O_CREAT
-                        | _admin_os.O_TRUNC, 0o600)
-    try:
-        with _admin_os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    except Exception:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-    tmp.replace(path)
-    try:
-        _admin_os.chmod(path, 0o600)
-    except OSError:
-        pass
 
 _LIVE_DESTINATIONS = {
     "facebook": {
@@ -11670,8 +11641,10 @@ def _live_load_keys():
 
 
 def _live_save_keys(data):
-    with _LIVE_FILE_LOCK:
-        _live_write_secret_file(_LIVE_FILE, data)
+    tmp = _LIVE_FILE.with_suffix(".tmp")
+    tmp.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _admin_os.chmod(tmp, 0o600)
+    tmp.replace(_LIVE_FILE)
 
 
 def _live_destination_saved(destination):
@@ -11691,21 +11664,18 @@ def _live_load_sessions():
 
 
 def _live_save_sessions(sessions):
-    with _LIVE_FILE_LOCK:
-        _live_write_secret_file(
-            _LIVE_SESSIONS_FILE,
-            {"sessions": sessions[:_LIVE_MAX_HISTORY]})
+    tmp = _LIVE_SESSIONS_FILE.with_suffix(".tmp")
+    tmp.write_text(_admin_json.dumps(
+        {"sessions": sessions[:_LIVE_MAX_HISTORY]}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8")
+    _admin_os.chmod(tmp, 0o600)
+    tmp.replace(_LIVE_SESSIONS_FILE)
 
 
 def _live_record_session(entry):
     """Upsert one session in the history file (same id replaces the
     older row — one live session is one row, not a new row per
     status change)."""
-    with _LIVE_FILE_LOCK:
-        return _live_record_session_locked(entry)
-
-
-def _live_record_session_locked(entry):
     sessions = _live_load_sessions()
     entry = dict(entry)
     for i, old in enumerate(sessions):
@@ -11731,7 +11701,6 @@ def _live_clean_log(text):
                 url = str(entry.get("rtmp_url") or "").strip()
                 if url:
                     secrets.append(url)
-        secrets.extend(_LIVE_SESSION_SECRETS)
         for secret in secrets:
             if secret and len(secret) >= 4:
                 text = text.replace(secret, "[REDACTED]")
@@ -11739,22 +11708,6 @@ def _live_clean_log(text):
         pass
     text = re.sub(r"(?i)rtmps?://[^\s'\"<>]+", "[RTMP]", text)
     return text
-
-
-def _live_key_problem(key, url=""):
-    """Bangla reason a pasted key/URL cannot work, or "". A key with
-    spaces/newlines is a paste mistake (half a line, two keys) and
-    would silently fail at the platform."""
-    key = str(key or "")
-    if len(key) > 1024:
-        return "Stream Key অস্বাভাবিক দীর্ঘ — ঠিক Key-টা কপি করেছেন কিনা যাচাই করুন।"
-    if any(ch.isspace() for ch in key):
-        return ("Stream Key-তে ফাঁকা জায়গা আছে — Key-টা এক লাইনে পুরোটা "
-                "কপি করে আবার বসান।")
-    url = str(url or "")
-    if len(url) > 1024 or any(ch.isspace() for ch in url):
-        return "Server URL সঠিক নয় — এক লাইনে পুরো URL-টা বসান।"
-    return ""
 
 
 def _live_join_rtmp(base, key):
@@ -11783,21 +11736,14 @@ def _live_filter(label_on):
     return vf
 
 
-def _live_build_command(video_path, rtmp_url, label_on, duration_seconds=0,
-                        has_audio=True):
+def _live_build_command(video_path, rtmp_url, label_on, duration_seconds=0):
     """The exact FFmpeg command that loops the video into the live
     stream. -re reads in real time; -stream_loop -1 loops forever;
     -t (only with a chosen duration) stops it; re-encode to H.264 +
     AAC so every loop restarts cleanly."""
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "info",
-           "-re", "-stream_loop", "-1", "-i", str(video_path)]
-    if not has_audio:
-        # A video with no audio track makes Facebook/YouTube reject
-        # or drop the live — feed silent AAC instead of nothing.
-        cmd += ["-f", "lavfi", "-i",
-                "anullsrc=channel_layout=stereo:sample_rate=44100",
-                "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
-    cmd += ["-vf", _live_filter(label_on),
+           "-re", "-stream_loop", "-1", "-i", str(video_path),
+           "-vf", _live_filter(label_on),
            "-c:v", "libx264", "-preset", "veryfast", "-b:v", "2500k",
            "-maxrate", "3000k", "-bufsize", "6000k", "-g", "60", "-r", "30",
            "-c:a", "aac", "-b:a", "128k", "-ar", "44100"]
@@ -11831,7 +11777,6 @@ _LIVE_STATE = {
     # SOCIAL_PRO_V1: auto-reconnect context (memory only — contains the
     # stream key inside restart_url, so it is NEVER exposed/logged).
     "restart": None,
-    "last_progress_at": None,
     "reconnect_attempts": 0,
     "reconnect_at": None,
 }
@@ -11904,18 +11849,11 @@ def _live_reader(proc):
         for line in stream:
             with _LIVE_LOCK:
                 _LIVE_STATE["log"].append(_live_clean_log(line.rstrip("\n")))
-                if "frame=" in line or "time=" in line:
-                    _LIVE_STATE["last_progress_at"] = time.time()
     except Exception:
         pass
 
 
-def _live_start(*args, **kwargs):
-    with _LIVE_OP_LOCK:
-        return _live_start_locked(*args, **kwargs)
-
-
-def _live_start_locked(video_name, destination, duration_minutes=0, label_on=True, session_key="", auto_reconnect=False):
+def _live_start(video_name, destination, duration_minutes=0, label_on=True, session_key="", auto_reconnect=False):
     """Start looping a finished video as a live stream. Returns
     (ok, message). The key never appears in the message or the log."""
     destination = str(destination or "").strip()
@@ -11947,11 +11885,6 @@ def _live_start_locked(video_name, destination, duration_minutes=0, label_on=Tru
                        "নিচের “আমার চ্যানেল ফিরে এসেছে” টিক দিয়ে লাইভ চালু করুন।")
     saved_url, saved_key = _live_destination_saved(destination)
     key = str(session_key or "").strip() or saved_key
-    problem = _live_key_problem(key)
-    if problem:
-        return False, meta["label"] + " — " + problem
-    if key:
-        _LIVE_SESSION_SECRETS.add(key)
     if not key:
         return False, (meta["label"] + " — Stream Key পাওয়া যায়নি। নিচে “" + meta["label"] +
                        "” কার্ডে Key বসিয়ে সংরক্ষণ করুন, অথবা এই লাইভের Key ঘরে বসান।")
@@ -11964,9 +11897,7 @@ def _live_start_locked(video_name, destination, duration_minutes=0, label_on=Tru
         return False, meta["label"] + " — Server URL বা Key সঠিক নয়।"
     info = _social_video_info(video_path)
     duration_seconds = int(duration_minutes) * 60 if duration_minutes else 0
-    cmd = _live_build_command(video_path, full_url, bool(label_on),
-                              duration_seconds,
-                              has_audio=bool(info.get("has_audio", True)))
+    cmd = _live_build_command(video_path, full_url, bool(label_on), duration_seconds)
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                 text=True, bufsize=1, start_new_session=True)
@@ -11986,10 +11917,8 @@ def _live_start_locked(video_name, destination, duration_minutes=0, label_on=Tru
         _LIVE_STATE.update({"status": "starting", "session": dict(session), "proc": proc,
                             "stop_requested": False, "last_error": "",
                             "reconnect_attempts": 0, "reconnect_at": None,
-                            "last_progress_at": now,
                             "restart": {"video_path": str(video_path),
                                         "full_url": full_url,
-                                        "has_audio": bool(info.get("has_audio", True)),
                                         "label_on": bool(label_on),
                                         "deadline": (now + duration_seconds) if duration_seconds else None}
                             if auto_reconnect else None})
@@ -12003,11 +11932,6 @@ def _live_start_locked(video_name, destination, duration_minutes=0, label_on=Tru
 
 
 def _live_stop():
-    with _LIVE_OP_LOCK:
-        return _live_stop_locked()
-
-
-def _live_stop_locked():
     """Stop the running live stream (one click): terminate the FFmpeg
     process group and verify it is actually gone. Returns (ok, message)."""
     with _LIVE_LOCK:
@@ -12070,20 +11994,10 @@ def _live_monitor_tick(now=None):
         rc = proc.poll()
         started_at = float(session.get("started_at") or now)
         if rc is None:
-            last_progress = _LIVE_STATE.get("last_progress_at") or started_at
-            if now - float(last_progress) >= _LIVE_STALL_SECONDS:
-                # FFmpeg alive but sending nothing (dead network):
-                # kill it so the reconnect/failed path below runs
-                # instead of showing LIVE forever.
-                session["end_note"] = "সংযোগ আটকে গেছে — আবার যুক্ত করার চেষ্টা হবে…"
-                _live_terminate_proc(proc)
-                return status
             if status == "starting" and now - started_at >= _LIVE_PROMOTE_AFTER:
                 _LIVE_STATE["status"] = "live"
                 session["status"] = "live"
                 return "live"
-            if status == "live" and now - started_at >= 120:
-                _LIVE_STATE["reconnect_attempts"] = 0
             return status
         # FFmpeg exited on its own.
         # SOCIAL_PRO_V1: optional auto-reconnect (max 3 attempts, 10s
@@ -12102,7 +12016,7 @@ def _live_monitor_tick(now=None):
                 _live_close_proc_streams(proc)
                 _LIVE_STATE["proc"] = None
                 _LIVE_STATE["reader"] = None
-                _LIVE_STATE["reconnect_at"] = now + 10 * (2 ** attempts)
+                _LIVE_STATE["reconnect_at"] = now + 10
                 _LIVE_STATE["status"] = "starting"
                 session["status"] = "starting"
                 session["end_note"] = "সংযোগ ছিন্ন হয়েছে — আবার যুক্ত করার চেষ্টা হবে…"
@@ -12110,14 +12024,9 @@ def _live_monitor_tick(now=None):
             if now < reconnect_at:
                 return status
             remaining = int(deadline - now) if deadline else 0
-            if deadline and remaining <= 0:
-                _LIVE_STATE["restart"] = None
-                _LIVE_STATE["reconnect_at"] = None
-                return status
             cmd = _live_build_command(Path(restart["video_path"]),
                                       restart["full_url"],
-                                      bool(restart.get("label_on")), remaining,
-                                      has_audio=bool(restart.get("has_audio", True)))
+                                      bool(restart.get("label_on")), remaining)
             try:
                 new_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                                             stderr=subprocess.PIPE, text=True,
@@ -12139,7 +12048,7 @@ def _live_monitor_tick(now=None):
                 _live_record_session(dict(session))
                 return "starting"
             _LIVE_STATE["reconnect_attempts"] = attempts + 1
-            _LIVE_STATE["reconnect_at"] = now + 10 * (2 ** attempts)
+            _LIVE_STATE["reconnect_at"] = now + 10
             return status
         log_tail = list(_LIVE_STATE["log"])[-8:]
         _live_close_proc_streams(proc)
@@ -12159,26 +12068,14 @@ def _live_monitor_tick(now=None):
                                  ") — লাইভ নিজে থেকে বন্ধ হয়েছে।")
         else:
             _LIVE_STATE["status"] = "failed"
-            hint = _live_ffmpeg_hint(log_tail)
             _LIVE_STATE["last_error"] = ("FFmpeg হঠাৎ বন্ধ হয়ে গেছে (কোড " + str(rc) +
-                                         ") — " + (hint or "Key/URL ঠিক আছে কিনা যাচাই করুন।"))
+                                         ") — নিচের লগ দেখুন, Key/URL ঠিক আছে কিনা যাচাই করুন।")
             ended["status"] = "failed"
             ended["error"] = _LIVE_STATE["last_error"]
             ended["end_note"] = "FFmpeg নিজে থেকে বন্ধ হয়ে গেছে।"
         _LIVE_STATE["session"] = ended
         _live_record_session(ended)
         return _LIVE_STATE["status"]
-
-
-def _live_pid_is_ffmpeg(pid):
-    """True only when the stored PID still belongs to an ffmpeg
-    process — after a reboot the PID may have been reused by an
-    unrelated program, which must never be killed."""
-    try:
-        cmdline = Path("/proc/%d/cmdline" % int(pid)).read_bytes()
-    except Exception:
-        return False
-    return b"ffmpeg" in cmdline.split(b"\x00")[0]
 
 
 def _live_reconcile_after_restart():
@@ -12194,7 +12091,7 @@ def _live_reconcile_after_restart():
             continue
         pid = entry.get("pid")
         killed = False
-        if pid and _live_pid_is_ffmpeg(pid):
+        if pid:
             try:
                 _admin_os.killpg(int(pid), _live_signal.SIGTERM)
                 killed = True
@@ -12332,7 +12229,6 @@ _LIVE_MULTI = {
     "group_id": "",
     "video": "",
     "started_at": None,
-    "clock_started_at": None,
     "duration_minutes": 0,
     "label_on": True,
     "auto_reconnect": True,
@@ -12350,8 +12246,7 @@ def _live_multi_reset_state():
     with _LIVE_LOCK:
         _LIVE_MULTI.update({
             "status": "off", "group_id": "", "video": "",
-            "started_at": None, "clock_started_at": None,
-            "duration_minutes": 0, "label_on": True,
+            "started_at": None, "duration_minutes": 0, "label_on": True,
             "auto_reconnect": True, "dests": {}, "comments": [],
             "comment_state": {"fb_live_id": "", "yt_chat_id": "",
                               "yt_video_id": "", "yt_page_token": "",
@@ -12404,10 +12299,6 @@ def _live_destination_full_url(destination, session_key="", session_url=""):
     if not key:
         return "", (meta["label"] + " — Stream Key পাওয়া যায়নি। কার্ডে "
                     "এই লাইভের Key বসান, অথবা নিচে সংরক্ষণ করুন।")
-    problem = _live_key_problem(key, str(session_url or "").strip())
-    if problem:
-        return "", meta["label"] + " — " + problem
-    _LIVE_SESSION_SECRETS.add(key)
     rtmp_url = str(session_url or "").strip() or saved_url \
         or meta.get("default_rtmp") or ""
     if rtmp_url and not rtmp_url.startswith(("rtmp://", "rtmps://")):
@@ -12421,24 +12312,6 @@ def _live_destination_full_url(destination, session_key="", session_url=""):
     return full_url, ""
 
 
-def _live_ffmpeg_hint(log_lines):
-    """Plain-Bangla likely cause from the ffmpeg log tail, or ""."""
-    text = " ".join(str(x) for x in (log_lines or [])).lower()
-    if "connection refused" in text or "failed to connect" in text:
-        return "প্ল্যাটফর্মের সার্ভারে সংযোগ হয়নি — Server URL ঠিক আছে কিনা, ইন্টারনেট চলছে কিনা যাচাই করুন।"
-    if "404" in text or "not found" in text:
-        return "প্ল্যাটফর্ম লাইভটা খুঁজে পায়নি — Key-এর মেয়াদ শেষ হতে পারে, নতুন Key নিন।"
-    if "403" in text or "permission" in text or "unauthorized" in text:
-        return "প্ল্যাটফর্ম অনুমতি দেয়নি — Key ঠিক আছে কিনা, অ্যাকাউন্টে লাইভের অনুমতি আছে কিনা যাচাই করুন।"
-    if "name or service not known" in text or "temporary failure in name" in text:
-        return "ইন্টারনেট/DNS সমস্যা মনে হচ্ছে — সংযোগ যাচাই করে আবার চেষ্টা করুন।"
-    if "invalid argument" in text or "invalid data" in text:
-        return "ভিডিও বা URL-এ সমস্যা — অন্য ভিডিও দিয়ে, URL আবার কপি করে চেষ্টা করুন।"
-    if "broken pipe" in text or "connection reset" in text:
-        return "মাঝপথে সংযোগ ছিন্ন হয়েছে — ইন্টারনেট স্থির আছে কিনা যাচাই করুন।"
-    return ""
-
-
 def _live_multi_reader(destination, proc):
     """Drain one destination's ffmpeg stderr into its own log tail."""
     try:
@@ -12450,8 +12323,6 @@ def _live_multi_reader(destination, proc):
                 state = _LIVE_MULTI["dests"].get(destination)
                 if state is not None:
                     state["log"].append(_live_clean_log(line.rstrip("\n")))
-                    if "frame=" in line or "time=" in line:
-                        state["last_progress_at"] = time.time()
     except Exception:
         pass
 
@@ -12459,15 +12330,10 @@ def _live_multi_reader(destination, proc):
 def _live_multi_spawn(destination, state, remaining_seconds=0):
     """Spawn (or respawn) one destination's FFmpeg. Returns True when
     the process started. Caller holds no lock."""
-    with _LIVE_LOCK:
-        if state.get("stop_requested") or state.get("status") == "stopping":
-            return False
     cmd = _live_build_command(Path(state["restart"]["video_path"]),
                               state["restart"]["full_url"],
                               bool(state.get("label_on")),
-                              int(remaining_seconds or 0),
-                              has_audio=bool(state["restart"].get(
-                                  "has_audio", True)))
+                              int(remaining_seconds or 0))
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, text=True,
@@ -12484,7 +12350,6 @@ def _live_multi_spawn(destination, state, remaining_seconds=0):
         state["reader"] = reader
         state["status"] = "starting"
         state["spawned_at"] = time.time()
-        state["last_progress_at"] = state["spawned_at"]
         if state.get("session"):
             state["session"]["status"] = "starting"
             state["session"]["pid"] = proc.pid
@@ -12492,12 +12357,7 @@ def _live_multi_spawn(destination, state, remaining_seconds=0):
     return True
 
 
-def _live_multi_start(*args, **kwargs):
-    with _LIVE_OP_LOCK:
-        return _live_multi_start_locked(*args, **kwargs)
-
-
-def _live_multi_start_locked(video_name, destinations, duration_minutes=0,
+def _live_multi_start(video_name, destinations, duration_minutes=0,
                       label_on=True, session_keys=None, session_urls=None,
                       auto_reconnect=True):
     """Start the same video live on every selected destination at
@@ -12535,8 +12395,7 @@ def _live_multi_start_locked(video_name, destinations, duration_minutes=0,
     with _LIVE_LOCK:
         _LIVE_MULTI.update({
             "status": "live", "group_id": group_id, "video": video_name,
-            "started_at": now, "clock_started_at": now,
-            "duration_minutes": duration_minutes,
+            "started_at": now, "duration_minutes": duration_minutes,
             "label_on": bool(label_on),
             "auto_reconnect": bool(auto_reconnect),
             "dests": {}, "comments": [], "last_reply": "",
@@ -12544,18 +12403,10 @@ def _live_multi_start_locked(video_name, destinations, duration_minutes=0,
                               "yt_video_id": "", "yt_page_token": "",
                               "last_poll": 0.0, "errors": {}},
         })
-    seen_urls = {}
     for dest in dests:
         meta = _LIVE_DESTINATIONS[dest]
         full_url, error = _live_destination_full_url(
             dest, session_keys.get(dest, ""), session_urls.get(dest, ""))
-        if full_url and full_url in seen_urls:
-            error = (meta["label"] + " — একই Server URL + Key "
-                     + _LIVE_DESTINATIONS[seen_urls[full_url]]["label"]
-                     + "-তেও দেওয়া হয়েছে; একই জায়গায় দুবার লাইভ যাবে না।")
-            full_url = ""
-        elif full_url:
-            seen_urls[full_url] = dest
         session = {
             "id": uuid.uuid4().hex, "group_id": group_id,
             "video": video_name, "destination": dest,
@@ -12575,9 +12426,7 @@ def _live_multi_start_locked(video_name, destinations, duration_minutes=0,
             "stop_requested": False, "error": "", "spawned_at": now,
             "reconnect_attempts": 0, "reconnect_at": None,
             "stats": {"viewers": None, "likes": None, "comments": None},
-            "last_progress_at": now,
             "restart": {"video_path": str(video_path), "full_url": full_url,
-                        "has_audio": bool(info.get("has_audio", True)),
                         "label_on": bool(label_on),
                         "deadline": (now + duration_seconds)
                         if duration_seconds else None}
@@ -12642,24 +12491,15 @@ def _live_multi_finish_dest(destination, status, note, error=""):
         if error:
             session["error"] = error
         state["session"] = session
-        statuses = [s.get("status")
-                    for s in _LIVE_MULTI["dests"].values()]
-        if any(x in ("starting", "live") for x in statuses):
-            _LIVE_MULTI["status"] = "live"
-        elif statuses and all(x == "failed" for x in statuses):
-            _LIVE_MULTI["status"] = "failed"
-        elif statuses:
-            _LIVE_MULTI["status"] = "stopped"
+        if not any(s.get("status") in ("starting", "live")
+                   for s in _LIVE_MULTI["dests"].values()):
+            _LIVE_MULTI["status"] = "failed" if status == "failed" \
+                and _LIVE_MULTI["status"] == "live" else "stopped"
     if session:
         _live_record_session(session)
 
 
 def _live_multi_stop_one(destination):
-    with _LIVE_OP_LOCK:
-        return _live_multi_stop_one_locked(destination)
-
-
-def _live_multi_stop_one_locked(destination):
     """Stop only one destination; the others keep streaming."""
     destination = str(destination or "").strip()
     with _LIVE_LOCK:
@@ -12679,11 +12519,6 @@ def _live_multi_stop_one_locked(destination):
 
 
 def _live_multi_stop_all():
-    with _LIVE_OP_LOCK:
-        return _live_multi_stop_all_locked()
-
-
-def _live_multi_stop_all_locked():
     """Stop every running destination. Returns (ok, message)."""
     active = _live_multi_active_dests()
     if not active:
@@ -12706,8 +12541,6 @@ def _live_multi_restart_block(destination, state):
     or the group's chosen duration already over."""
     if state.get("status") in ("starting", "live"):
         return "এই গন্তব্যে লাইভ ইতিমধ্যে চলছে।"
-    if state.get("status") == "stopping":
-        return "বন্ধ করা হচ্ছে — একটু পরে আবার চেষ্টা করুন।"
     if destination == "youtube" and not _live_load_keys().get(
             "youtube_restored"):
         return ("YouTube চ্যানেল ফিরে আসেনি — “আমার চ্যানেল ফিরে "
@@ -12725,28 +12558,16 @@ def _live_multi_restart_block(destination, state):
 
 
 def _live_multi_clear():
-    with _LIVE_OP_LOCK:
-        return _live_multi_clear_locked()
-
-
-def _live_multi_clear_locked():
     """Clear a finished multi-live dashboard (all destinations
     stopped/failed) so the page returns to the setup form only.
     Refused while anything is still live."""
-    if _live_multi_active_dests() or any(
-            st.get("status") == "stopping"
-            for st in _LIVE_MULTI["dests"].values()):
+    if _live_multi_active_dests():
         return False, "লাইভ চলছে — আগে সব লাইভ বন্ধ করুন।"
     _live_multi_reset_state()
     return True, "আগের লাইভের অবস্থা মুছে ফেলা হয়েছে — নতুন লাইভ সাজান।"
 
 
 def _live_multi_restart_one(destination):
-    with _LIVE_OP_LOCK:
-        return _live_multi_restart_one_locked(destination)
-
-
-def _live_multi_restart_one_locked(destination):
     """Restart one failed/stopped destination from its in-memory
     context (same key). The others are untouched."""
     destination = str(destination or "").strip()
@@ -12775,8 +12596,6 @@ def _live_multi_restart_one_locked(destination):
         deadline = (started_at + duration_minutes * 60
                     if duration_minutes else None)
         restart = {"video_path": str(video_path), "full_url": full_url,
-                   "has_audio": bool((state.get("restart") or {}).get(
-                       "has_audio", True)),
                    "label_on": bool(state.get("label_on", True)),
                    "deadline": deadline}
         with _LIVE_LOCK:
@@ -12798,10 +12617,9 @@ def _live_multi_restart_one_locked(destination):
         if not any(s.get("status") in ("starting", "live")
                    for d, s in _LIVE_MULTI["dests"].items()
                    if d != destination):
-            # Reviving from all-stopped: the visible clock starts
-            # again from zero; started_at (the duration deadline
-            # base) is untouched so auto-stop still fires on time.
-            _LIVE_MULTI["clock_started_at"] = time.time()
+            # Reviving from all-stopped: the clock starts again
+            # from zero instead of counting the stopped gap.
+            _LIVE_MULTI["started_at"] = time.time()
     if _live_multi_spawn(destination, state, remaining):
         _live_record_session(dict(state.get("session") or {}))
         label = _LIVE_DESTINATIONS.get(destination, {}).get("label", destination)
@@ -12837,11 +12655,6 @@ def _live_multi_monitor_tick(now=None):
             restart = state.get("restart") or {}
             deadline = restart.get("deadline")
             remaining = int(deadline - now) if deadline else 0
-            if deadline and remaining <= 0:
-                _live_multi_finish_dest(
-                    dest, "stopped",
-                    "সময় শেষ হয়েছে — লাইভ নিজে থেকে বন্ধ হয়েছে।")
-                continue
             if _live_multi_spawn(dest, state, remaining):
                 with _LIVE_LOCK:
                     state["reconnect_attempts"] = \
@@ -12855,34 +12668,18 @@ def _live_multi_monitor_tick(now=None):
                             % state["reconnect_attempts"])
                 _live_record_session(dict(state.get("session") or {}))
             else:
-                # Spawn itself failed: stay "starting" so the next
-                # tick retries at the backoff moment (a "failed"
-                # status here would never be retried).
                 with _LIVE_LOCK:
-                    attempts_now = int(state.get("reconnect_attempts") or 0)
-                    state["reconnect_attempts"] = attempts_now + 1
-                    state["status"] = "starting"
-                    state["proc"] = None
-                    state["reconnect_at"] = now + 10 * (2 ** attempts_now)
+                    state["reconnect_attempts"] = \
+                        int(state.get("reconnect_attempts") or 0) + 1
+                    state["reconnect_at"] = now + 10
             continue
         rc = proc.poll()
         if rc is None:
-            last_progress = state.get("last_progress_at") or spawned_at
-            if now - float(last_progress) >= _LIVE_STALL_SECONDS:
-                with _LIVE_LOCK:
-                    if state.get("session"):
-                        state["session"]["end_note"] = (
-                            "সংযোগ আটকে গেছে — আবার যুক্ত করার চেষ্টা হবে…")
-                _live_terminate_proc(proc)
-                continue
             if status == "starting" and now - spawned_at >= _LIVE_PROMOTE_AFTER:
                 with _LIVE_LOCK:
                     state["status"] = "live"
                     if state.get("session"):
                         state["session"]["status"] = "live"
-            elif status == "live" and now - spawned_at >= 120:
-                with _LIVE_LOCK:
-                    state["reconnect_attempts"] = 0
             continue
         # This destination's FFmpeg exited on its own.
         _live_close_proc_streams(proc)
@@ -12898,7 +12695,7 @@ def _live_multi_monitor_tick(now=None):
                 state["proc"] = None
                 state["reader"] = None
                 state["status"] = "starting"
-                state["reconnect_at"] = now + 10 * (2 ** attempts)
+                state["reconnect_at"] = now + 10
                 if state.get("session"):
                     state["session"]["status"] = "starting"
                     state["session"]["end_note"] = \
@@ -12913,10 +12710,9 @@ def _live_multi_monitor_tick(now=None):
                 _LIVE_DURATIONS.get(duration_minutes, "") +
                 ") — লাইভ নিজে থেকে বন্ধ হয়েছে।")
         else:
-            hint = _live_ffmpeg_hint(list(state.get("log") or [])[-8:])
             error = ("FFmpeg হঠাৎ বন্ধ হয়ে গেছে (কোড " + str(rc) +
-                     ") — " + (hint or "Key/URL ঠিক আছে কিনা যাচাই করুন।") +
-                     " বাকি গন্তব্যের লাইভ চলছে।")
+                     ") — Key/URL ঠিক আছে কিনা যাচাই করুন। "
+                     "বাকি গন্তব্যের লাইভ চলছে।")
             _live_multi_finish_dest(dest, "failed",
                                     "FFmpeg নিজে থেকে বন্ধ হয়ে গেছে।", error)
     with _LIVE_LOCK:
@@ -12928,8 +12724,7 @@ def _live_multi_status():
     now = time.time()
     with _LIVE_LOCK:
         status = _LIVE_MULTI["status"]
-        started_at = _LIVE_MULTI.get("clock_started_at") \
-            or _LIVE_MULTI.get("started_at")
+        started_at = _LIVE_MULTI.get("started_at")
         video = _LIVE_MULTI.get("video") or ""
         duration_minutes = int(_LIVE_MULTI.get("duration_minutes") or 0)
         last_reply = _LIVE_MULTI.get("last_reply") or ""
@@ -12946,8 +12741,6 @@ def _live_multi_status():
                 "reconnect_attempts": int(state.get("reconnect_attempts") or 0),
                 "reconnecting": state.get("reconnect_at") is not None,
                 "viewers": stats.get("viewers"),
-                "viewers_label": ("মোট ভিউ" if dest == "facebook"
-                                  else "এখন দেখছেন"),
                 "likes": stats.get("likes"),
                 "comments": stats.get("comments"),
                 "log_tail": [_live_clean_log(line)
@@ -12999,8 +12792,11 @@ def _live_quick_replies():
 def _live_save_quick_replies(replies):
     out = [str(r).strip()[:200] for r in (replies or [])
            if str(r or "").strip()][:12]
-    with _LIVE_FILE_LOCK:
-        _live_write_secret_file(_LIVE_QUICK_FILE, {"replies": out})
+    tmp = _LIVE_QUICK_FILE.with_suffix(".tmp")
+    tmp.write_text(_admin_json.dumps({"replies": out}, ensure_ascii=False,
+                                     indent=2) + "\n", encoding="utf-8")
+    _admin_os.chmod(tmp, 0o600)
+    tmp.replace(_LIVE_QUICK_FILE)
     return out
 
 
@@ -13144,27 +12940,6 @@ def _live_poll_comments(force=False):
     """Poll FB + YT comments/stats for live destinations (throttled).
     Returns the public comments payload. Never invents a number."""
     targets = _live_comment_targets()
-    if targets and not _LIVE_POLL_LOCK.acquire(blocking=False):
-        # Another tab/request is already polling the APIs — serve
-        # the cached comments instead of doubling API quota use.
-        with _LIVE_LOCK:
-            comments = [dict(c) for c in _LIVE_MULTI["comments"]]
-            errors = dict(_LIVE_MULTI["comment_state"].get("errors") or {})
-        counts = {"all": len(comments),
-                  "facebook": sum(1 for c in comments
-                                  if c["platform"] == "facebook"),
-                  "youtube": sum(1 for c in comments
-                                 if c["platform"] == "youtube")}
-        return {"comments": comments, "counts": counts,
-                "errors": errors, "targets": targets}
-    try:
-        return _live_poll_comments_locked(targets, force)
-    finally:
-        if targets:
-            _LIVE_POLL_LOCK.release()
-
-
-def _live_poll_comments_locked(targets, force=False):
     now = time.time()
     with _LIVE_LOCK:
         state = _LIVE_MULTI["comment_state"]
@@ -13205,9 +12980,8 @@ def _live_poll_comments_locked(targets, force=False):
                             if resp.status_code != 200:
                                 errors["facebook"] = _social_error_text(
                                     body, "Facebook কমেন্ট আনা যায়নি — অনুমতি লাগতে পারে।")
-                                if resp.status_code in (400, 404):
-                                    with _LIVE_LOCK:
-                                        _LIVE_MULTI["comment_state"]["fb_live_id"] = ""
+                                with _LIVE_LOCK:
+                                    _LIVE_MULTI["comment_state"]["fb_live_id"] = ""
                             else:
                                 new_rows += _live_parse_fb_comments(body)
                             stats_resp = requests.get(
@@ -13265,10 +13039,9 @@ def _live_poll_comments_locked(targets, force=False):
                             if resp.status_code != 200:
                                 errors["youtube"] = _social_error_text(
                                     body, "YouTube কমেন্ট আনা যায়নি — অনুমতি লাগতে পারে।")
-                                if resp.status_code in (400, 403, 404):
-                                    with _LIVE_LOCK:
-                                        _LIVE_MULTI["comment_state"]["yt_chat_id"] = ""
-                                        _LIVE_MULTI["comment_state"]["yt_page_token"] = ""
+                                with _LIVE_LOCK:
+                                    _LIVE_MULTI["comment_state"]["yt_chat_id"] = ""
+                                    _LIVE_MULTI["comment_state"]["yt_page_token"] = ""
                             else:
                                 new_rows += _live_parse_yt_comments(body)
                                 with _LIVE_LOCK:
@@ -13298,11 +13071,6 @@ def _live_poll_comments_locked(targets, force=False):
         with _LIVE_LOCK:
             _LIVE_MULTI["comments"] = _live_merge_comments(
                 _LIVE_MULTI["comments"], new_rows)
-            yt_count = sum(1 for c in _LIVE_MULTI["comments"]
-                           if c.get("platform") == "youtube")
-        if "youtube" in targets and yt_count:
-            _live_set_dest_stats("youtube", {"comments": yt_count})
-        with _LIVE_LOCK:
             _LIVE_MULTI["comment_state"]["errors"] = errors
             _LIVE_MULTI["comment_state"]["last_poll"] = now
     with _LIVE_LOCK:
@@ -13340,12 +13108,6 @@ def _live_reply(target, text, pin=False):
         wanted = [target] if target in live_targets else []
     else:
         return False, "সঠিক জায়গা বাছুন — সবগুলোতে, Facebook, বা YouTube।", []
-    with _LIVE_LOCK:
-        last = _LIVE_MULTI.get("last_reply_sent") or {}
-        if (last.get("text") == text and last.get("target") == target
-                and time.time() - float(last.get("at") or 0) < 15):
-            return False, ("একই উত্তর একটু আগেই পাঠানো হয়েছে — "
-                           "দুবার পাঠানো হয়নি।"), []
     if not wanted:
         return False, ("এখন Facebook/YouTube লাইভ চলছে না — উত্তর "
                        "পাঠানোর জায়গা নেই। TikTok/Instagram-এ কমেন্ট "
@@ -13435,11 +13197,8 @@ def _live_reply(target, text, pin=False):
     message = " ".join(r["message"] for r in results)
     with _LIVE_LOCK:
         _LIVE_MULTI["last_reply"] = message
-        if ok:
-            _LIVE_MULTI["last_reply_sent"] = {
-                "text": text, "target": target, "at": time.time()}
-    # No forced re-poll here: the page polls every 8s anyway, and a
-    # forced poll doubled API use + reply latency.
+    if ok:
+        _live_poll_comments(force=True)
     return ok, message, results
 
 
@@ -13467,8 +13226,6 @@ def _admin_social_live_page():
                 stream_key = request.form.get("stream_key", "").strip()
                 if not stream_key:
                     message = "Stream Key দিন — Key ছাড়া লাইভ চালু হবে না।"
-                elif _live_key_problem(stream_key, rtmp_url):
-                    message = _live_key_problem(stream_key, rtmp_url)
                 elif rtmp_url and not rtmp_url.startswith(("rtmp://", "rtmps://")):
                     message = "Server URL সঠিক নয় — rtmp:// বা rtmps:// দিয়ে শুরু হতে হবে।"
                 else:
@@ -13482,9 +13239,6 @@ def _admin_social_live_page():
                     _live_save_keys(keys)
                     message = (_LIVE_DESTINATIONS[dest]["label"] +
                                " — Stream Key সংরক্ষণ হয়েছে (Key কখনো দেখানো হবে না)।")
-                    if dest in _live_multi_active_dests():
-                        message += (" চলমান লাইভে পুরনো Key-ই চলবে — "
-                                    "নতুন Key পরের লাইভ থেকে কাজ করবে।")
         elif action == "remove_key":
             dest = request.form.get("destination", "").strip()
             if dest in keys.get("destinations", {}):
@@ -13651,6 +13405,206 @@ def _admin_social_live_reply():
 # SOCIAL_FRAMEPICK_V1: frame-picker thumbnail (scrubber + 3 suggested
 # frames, YouTube exact frame + TikTok video_cover_timestamp_ms) and a
 # real playing video inside every per-platform preview tab.
+
+# SOCIAL_SAAS_UI_V1 (2026-12-20, donal picked Variant 3 SaaS Dashboard
+# layout, kept in the current Midnight Neon UI): the /admin/social stat
+# strip + meta rows are computed from real local records only — connected
+# accounts, post history, scheduled posts. A number with no data behind
+# it is shown as ০ with an honest sub-line, and a sparkline is drawn only
+# when the underlying series actually exists. Nothing is invented.
+def _spark_points(values, width=96, height=32):
+    """SVG polyline points for a small real series; '' when there is no
+    series worth drawing (empty, or all zeros)."""
+    vals = [float(v or 0) for v in (values or [])]
+    if len(vals) < 2 or max(vals) <= 0:
+        return ""
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    pts = []
+    for i, v in enumerate(vals):
+        x = width * i / (len(vals) - 1)
+        y = height - 4 - (v - lo) * (height - 10) / span
+        pts.append("%.1f,%.1f" % (x, y))
+    return " ".join(pts)
+
+
+def _bn_relative_day_text(epoch, now=None):
+    """Epoch -> 'আজ' / 'গতকাল' / '৩ দিন আগে' / Bangla date (Dhaka)."""
+    epoch = _safe_float(epoch, 0.0)
+    if not epoch:
+        return ""
+    now = float(now if now is not None else time.time())
+    day = _sched_dt.datetime.fromtimestamp(epoch, tz=_SCHEDULED_TZ).date()
+    today = _sched_dt.datetime.fromtimestamp(now, tz=_SCHEDULED_TZ).date()
+    delta = (today - day).days
+    if delta <= 0:
+        return "আজ"
+    if delta == 1:
+        return "গতকাল"
+    if delta < 30:
+        return "%s দিন আগে" % _bn_digits(delta)
+    return _bn_date_parts(day.year, day.month, day.day)
+
+
+def _social_dashboard_stats(connected, scheduled_posts, history, now=None):
+    now = float(now if now is not None else time.time())
+    today_dt = _sched_dt.datetime.fromtimestamp(now, tz=_SCHEDULED_TZ)
+    today = today_dt.date()
+    week_start = (today_dt - _sched_dt.timedelta(
+        days=today_dt.weekday())).replace(hour=0, minute=0, second=0,
+                                           microsecond=0)
+    week_end = week_start + _sched_dt.timedelta(days=7)
+    prev_start = week_start - _sched_dt.timedelta(days=7)
+
+    def _day(epoch):
+        return _sched_dt.datetime.fromtimestamp(
+            float(epoch), tz=_SCHEDULED_TZ).date()
+
+    # -- connected accounts -------------------------------------------
+    added_known = [a for a in connected if a.get("added_at")]
+    added_month = sum(
+        1 for a in added_known
+        if _day(a["added_at"]).year == today.year
+        and _day(a["added_at"]).month == today.month)
+    platforms_active = len({a.get("platform") for a in connected
+                            if a.get("platform")})
+    if added_month:
+        connected_sub = "▲ এই মাসে %sটি যুক্ত হয়েছে" % _bn_digits(added_month)
+    elif connected:
+        connected_sub = "%sটি প্ল্যাটফর্ম সক্রিয়" % _bn_digits(platforms_active)
+    else:
+        connected_sub = "নিচ থেকে প্রথম অ্যাকাউন্ট যুক্ত করুন"
+    connected_series = []
+    if added_known:
+        base = len(connected) - sum(
+            1 for a in added_known
+            if _day(a["added_at"]) > today - _sched_dt.timedelta(days=7))
+        for offset in range(6, -1, -1):
+            day = today - _sched_dt.timedelta(days=offset)
+            connected_series.append(base + sum(
+                1 for a in added_known if _day(a["added_at"]) <= day
+                and _day(a["added_at"]) > today - _sched_dt.timedelta(days=7)))
+
+    # -- posts this week (successful per-account results) -------------
+    def _sent_results(start_ts, end_ts):
+        total = 0
+        for entry in history or []:
+            stamp = _safe_float(entry.get("created_at"), 0.0)
+            if not stamp or not (start_ts <= stamp < end_ts):
+                continue
+            total += sum(1 for r in entry.get("results") or []
+                         if isinstance(r, dict) and _result_state(r) == "sent")
+        return total
+
+    posts_week = _sent_results(week_start.timestamp(), week_end.timestamp())
+    posts_prev = _sent_results(prev_start.timestamp(), week_start.timestamp())
+    if not history:
+        posts_sub = "এখনো পোস্ট হিস্ট্রি নেই"
+    elif posts_week > posts_prev:
+        posts_sub = "▲ আগের সপ্তাহের চেয়ে %sটি বেশি" % _bn_digits(
+            posts_week - posts_prev)
+    elif posts_week < posts_prev:
+        posts_sub = "▼ আগের সপ্তাহের চেয়ে %sটি কম" % _bn_digits(
+            posts_prev - posts_week)
+    else:
+        posts_sub = "আগের সপ্তাহের সমান"
+    posts_series = []
+    for offset in range(6, -1, -1):
+        day = today - _sched_dt.timedelta(days=offset)
+        start = _sched_dt.datetime(day.year, day.month, day.day,
+                                   tzinfo=_SCHEDULED_TZ).timestamp()
+        posts_series.append(_sent_results(start, start + 86400))
+
+    # -- scheduled waiting ---------------------------------------------
+    waiting = [p for p in (scheduled_posts or [])
+               if isinstance(p, dict) and p.get("status") == "scheduled"]
+    waiting.sort(key=lambda p: _safe_float(p.get("scheduled_at"), 0.0))
+    if waiting:
+        nxt = waiting[0]
+        nxt_at = _safe_float(nxt.get("scheduled_at"), 0.0)
+        nxt_label = _schedule_day_label(nxt_at, now) if nxt_at else ""
+        nxt_time = ""
+        if nxt_at:
+            dt = _sched_dt.datetime.fromtimestamp(nxt_at, tz=_SCHEDULED_TZ)
+            nxt_time = _bn_time_text(dt.hour, dt.minute)
+            if nxt_time.endswith(":০০"):
+                nxt_time = nxt_time[:-3] + "টা"
+        scheduled_sub = "পরেরটা %s %s" % (nxt_label, nxt_time)
+        scheduled_sub = scheduled_sub.strip()
+    else:
+        scheduled_sub = "কিছু অপেক্ষায় নেই"
+    scheduled_series = []
+    for offset in range(7):
+        day = today + _sched_dt.timedelta(days=offset)
+        scheduled_series.append(sum(
+            1 for p in waiting
+            if _safe_float(p.get("scheduled_at"), 0.0)
+            and _day(p["scheduled_at"]) == day))
+
+    # -- warnings --------------------------------------------------------
+    warnings = []
+    for a in connected:
+        reason = ""
+        if a.get("expired"):
+            reason = "টোকেনের মেয়াদ শেষ"
+        elif a.get("last_test_ok") is False:
+            reason = "শেষ টেস্ট ব্যর্থ"
+        elif a.get("expires_days") is not None and a["expires_days"] <= 7:
+            reason = "টোকেন %s দিন বাকি" % _bn_digits(
+                max(1, a["expires_days"]))
+        elif a.get("expiry_warning"):
+            reason = ("টেস্ট করা হয়নি" if "টেস্ট করা হয়নি" in a["expiry_warning"]
+                      else "যাচাই দরকার")
+        if reason:
+            warnings.append({"label": a.get("label") or "",
+                             "platform": a.get("platform") or "",
+                             "reason": reason})
+    if warnings:
+        warning_sub = "%s · %s" % (warnings[0]["label"], warnings[0]["reason"])
+        if len(warnings) > 1:
+            warning_sub += " (+আরও %sটি)" % _bn_digits(len(warnings) - 1)
+    elif connected:
+        warning_sub = "সব অ্যাকাউন্ট ঠিক আছে"
+    else:
+        warning_sub = "অ্যাকাউন্ট যুক্ত হলে এখানে দেখাবে"
+
+    # -- last successful post per account --------------------------------
+    last_post = {}
+    for entry in history or []:
+        stamp = _safe_float(entry.get("created_at"), 0.0)
+        if not stamp:
+            continue
+        for r in entry.get("results") or []:
+            if not isinstance(r, dict) or _result_state(r) != "sent":
+                continue
+            aid = str(r.get("account_id") or "")
+            if aid and stamp > last_post.get(aid, 0):
+                last_post[aid] = stamp
+    last_post_text = {aid: _bn_relative_day_text(ts, now)
+                      for aid, ts in last_post.items()}
+
+    return {
+        "connected": len(connected),
+        "connected_bn": _bn_digits(len(connected)),
+        "connected_sub": connected_sub,
+        "connected_spark": _spark_points(connected_series),
+        "platforms_active": platforms_active,
+        "posts_week": posts_week,
+        "posts_week_bn": _bn_digits(posts_week),
+        "posts_sub": posts_sub,
+        "posts_spark": _spark_points(posts_series) if history else "",
+        "scheduled": len(waiting),
+        "scheduled_bn": _bn_digits(len(waiting)),
+        "scheduled_sub": scheduled_sub,
+        "scheduled_spark": _spark_points(scheduled_series),
+        "warnings": len(warnings),
+        "warnings_bn": _bn_digits(len(warnings)),
+        "warning_sub": warning_sub,
+        "warning_labels": warnings,
+        "last_post_text": last_post_text,
+        "has_history": bool(history),
+    }
+
 
 @app.route("/admin/social", methods=["GET", "POST"])
 def _admin_social_page():
@@ -13838,7 +13792,9 @@ def _admin_social_page():
                 session.pop("_social_fb_paste", None)
     platforms = []
     for key, meta in _SOCIAL_PLATFORMS.items():
-        client = data.get("clients", {}).get(key, {}) if isinstance(data.get("clients"), dict) else {}
+        # Instagram shares the Meta app: show the client that Connect
+        # will actually use, not only an Instagram-specific entry.
+        client = _social_meta_client(key) if meta["kind"] == "oauth" else {}
         platforms.append({
             "key": key, "label": meta["label"], "kind": meta["kind"],
             "accounts": _social_public_accounts(key),
@@ -13849,15 +13805,24 @@ def _admin_social_page():
             "redirect_uri": _social_redirect_uri(key) if meta["kind"] == "oauth" else "",
         })
     connected = _social_public_accounts()
+    # SOCIAL_SAAS_UI_V1: real stat strip + last-post meta rows.
+    dashboard = _social_dashboard_stats(
+        connected, _schedule_load().get("posts", []), _post_history())
+    for _acct in connected:
+        _acct["last_post_text"] = dashboard["last_post_text"].get(
+            _acct["id"], "")
+    for _plat in platforms:
+        for _acct in _plat["accounts"]:
+            _acct["last_post_text"] = dashboard["last_post_text"].get(
+                _acct["id"], "")
     return render_template(
         "admin_social.html", csrf=_admin_csrf(), message=message,
-        platforms=platforms,
+        platforms=platforms, dashboard=dashboard,
         manual_only=[{"key": k, "name": _SOCIAL_MANUAL_NAMES.get(k, k),
                       "line": v} for k, v in _SOCIAL_MANUAL_ONLY.items()],
         fb_paste_pages=fb_paste_pages, readd=readd,
         connected=connected, videos=_social_finished_videos(),
-        scheduled_count=len([p for p in _schedule_load().get("posts", [])
-                           if isinstance(p, dict) and p.get("status") == "scheduled"]),
+        scheduled_count=dashboard["scheduled"],
     )
 
 

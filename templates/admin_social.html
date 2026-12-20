@@ -1,128 +1,100 @@
 {% extends "admin_base.html" %}
 {% block title %}সোশ্যাল মিডিয়া{% endblock %}
-{% block heading %}সোশ্যাল মিডিয়া যোগ করুন{% endblock %}
-{% block subtitle %}ভিডিও পোস্ট করার আগে আপনার Page / চ্যানেল / অ্যাকাউন্ট এখানে যুক্ত করুন{% endblock %}
+{% block heading %}অ্যাকাউন্টসমূহ{% endblock %}
+{% block subtitle %}সব প্ল্যাটফর্ম এক জায়গা থেকে পরিচালনা করুন{% endblock %}
 {% block content %}
 {% from "_social_brand.html" import brand_logo, avatar, account_chip, warn_icon, help_icon %}
-{# SOCIAL_DESIGN_V1: professional platform cards — brand colour only as a
-   small dot / top accent; every form, field, id, guide and help text is
-   unchanged, only the layout and styling are new. #}
+{# SOCIAL_SAAS_UI_V1 (2026-12-20): donal picked Variant 3 "SaaS
+   Dashboard" LAYOUT (stat strip, equal card grid, meta rows, button
+   hierarchy, connect steps) rendered in the CURRENT Midnight Neon UI
+   — same deep navy, cyan/violet/magenta glows, glass cards, sidebar
+   and fonts as generate/post/scheduled. Every form, field, guide and
+   flow below is the previous page's, unchanged. Stat numbers come
+   from _social_dashboard_stats (real local records only). #}
 <style>
-.card:target{outline:2px solid var(--blue);outline-offset:3px}
-.sp-topbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:4px 0 6px}
-.sp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:14px;align-items:start;margin-top:12px}
-.sp-card{display:flex;flex-direction:column}
-.sp-card{border-top:3px solid var(--brand,var(--blue));margin:0}
-.sp-card-head{display:flex;align-items:center;gap:10px;margin-bottom:6px}
-.sp-card-head h2{margin:0;flex:1;min-width:0}
-.sp-dot{width:11px;height:11px;border-radius:50%;background:var(--brand,var(--blue));display:inline-block;flex-shrink:0;vertical-align:middle}
-.sp-status{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
-.sp-status.on{color:var(--green);border-color:var(--green)}
-.sp-accts{display:grid;gap:8px;margin:10px 0}
-.sp-acct{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;background:var(--inner);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-.sp-acct-info{flex:1;min-width:180px}
-.sp-acct-token{color:var(--muted);font-size:13px;padding-top:2px}
-.sp-acct-actions{display:flex;gap:6px;flex-wrap:wrap}
-.sp-acct-actions form{margin:0}
-.sp-token{border-left:3px solid var(--brand,var(--blue));margin-top:12px}
-.sp-manual-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:10px;margin-top:10px}
-.sp-manual{background:var(--inner);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-/* SOCIAL_FIXES_V1: goince-admin skin — floating cards with a light
-   shadow and a gold primary accent (see AUDIT §30); Page logo avatars
-   (real picture when stored, else the account's initial letter). */
-.sp-card{box-shadow:0 8px 24px rgba(0,0,0,.35)}
-.sp-acct{box-shadow:0 4px 14px rgba(0,0,0,.28)}
-.sp-manual{box-shadow:0 4px 14px rgba(0,0,0,.25)}
-.sp-avatar-wrap{position:relative;width:40px;height:40px;flex-shrink:0}
-.sp-avatar-fallback{position:absolute;inset:0;display:grid;place-items:center;border-radius:50%;background:var(--brand,var(--blue));color:#fff;font-weight:800;font-size:18px}
-.sp-avatar-wrap img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
-.sp-connect-fold{margin-top:12px;border:1px solid var(--line);border-radius:12px;background:rgba(9,13,34,.45);overflow:hidden}
-.sp-connect-fold>summary{list-style:none;cursor:pointer;padding:11px 14px;font-weight:700;color:var(--muted);display:flex;align-items:center;gap:9px}
-.sp-connect-fold>summary::-webkit-details-marker{display:none}
-.sp-connect-fold>summary:after{content:"+";margin-left:auto;color:var(--blue);font-size:20px;font-weight:400}
-.sp-connect-fold[open]>summary:after{content:"−"}
-.sp-connect-fold>summary:hover{color:#fff}
-.sp-connect-body{padding:4px 14px 14px;border-top:1px solid var(--line)}
-.sp-manual-head{display:flex;align-items:center;gap:10px;margin-bottom:6px}
-.sp-date{white-space:nowrap}
-.sp-remove-note{margin:12px 0 0}
-@media(max-width:760px){.sp-grid{grid-template-columns:1fr}.sp-acct-actions{width:100%}.sp-acct-actions form{flex:1}.sp-acct-actions button{width:100%}}
+.card:target,.sp3-card:target{outline:2px solid var(--blue);outline-offset:3px}
+.sp3-quick{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:2px 0 4px}
+.sp3-quick .sp3-count{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:99px;background:rgba(139,92,246,.25);color:#ddd6fe;font-size:12px;font-weight:800}
+.sp3-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:16px 0 6px}
+.sp3-stat{position:relative;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px 14px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
+.sp3-stat::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--grad)}
+.sp3-stat .lbl{font-size:12.5px;font-weight:700;color:var(--muted);letter-spacing:.2px;margin:0}
+/* Hind Siliguri first: its ৪ glyph is unambiguous (Noto's can read
+   like 8 at stat size); falls back to the admin font when absent. */
+.sp3-stat .num{display:block;width:auto;height:auto;background:none;color:var(--text);font-family:"Hind Siliguri","Noto Serif Bengali","Noto Sans Bengali",system-ui,sans-serif;font-size:32px;font-weight:800;line-height:1.15;margin:5px 0 2px;letter-spacing:0}
+.sp3-stat .delta{font-size:12.5px;font-weight:650;color:var(--muted)}
+.sp3-stat .delta.up{color:var(--green)}.sp3-stat .delta.warn{color:var(--amber)}
+.sp3-spark{width:100%;height:32px;margin-top:10px;display:block}
+.sp3-secure{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px;margin:10px 2px 0}
+.sp3-secure svg{width:16px;height:16px;color:var(--green);flex-shrink:0}
+.sp3-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:14px 0 2px}
+.sp3-chips b{font-size:13.5px}
+.sp3-sec{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font-size:17px;font-weight:800;margin:30px 0 14px}
+.sp3-sec small{font-size:12.5px;font-weight:550;color:var(--muted)}
+.sp3-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}
+.sp3-card{position:relative;overflow:hidden;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px 24px;box-shadow:var(--shadow);backdrop-filter:blur(10px);margin:0;min-width:0}
+.sp3-card::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(320px 160px at 100% 0,color-mix(in srgb,var(--brand,#8b5cf6) 16%,transparent),transparent 70%)}
+.sp3-card>*{position:relative}
+.sp3-chead{display:flex;align-items:center;gap:14px;min-width:0}
+.sp3-who{flex:1;min-width:0}
+.sp3-who h3{font-size:16.5px;font-weight:800;margin:0;overflow-wrap:anywhere}
+.sp3-who p{font-size:12.5px;color:var(--muted);margin:2px 0 0}
+.sp3-card .sp-avatar-wrap{width:48px;height:48px}
+.sp3-card .sp-avatar-fallback,.sp3-card .sp-avatar-wrap>img{border-radius:14px}
+.sp3-card .avatar-badge{width:20px;height:20px;right:-5px;bottom:-5px}
+.sp3-pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800;padding:4px 11px;border-radius:99px;white-space:nowrap;border:1px solid var(--line);color:var(--muted)}
+.sp3-pill i{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+.sp3-pill.ok{color:var(--green);border-color:rgba(74,222,128,.5);background:rgba(74,222,128,.09)}
+.sp3-pill.warn{color:var(--amber);border-color:rgba(251,191,36,.5);background:rgba(251,191,36,.09)}
+.sp3-pill.bad{color:var(--red);border-color:rgba(253,164,175,.5);background:rgba(253,164,175,.09)}
+.sp3-pill.off{color:var(--muted)}
+.sp3-meta{margin:16px 0 4px}
+.sp3-mrow{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:9px 0;font-size:13px;border-bottom:1px solid rgba(103,232,249,.10)}
+.sp3-mrow:last-child{border-bottom:0}
+.sp3-mrow span{color:var(--muted);flex-shrink:0}
+.sp3-mrow b{font-weight:650;text-align:right;overflow-wrap:anywhere}
+.sp3-mrow b.warn-t{color:var(--amber)}
+.sp3-warnline{display:flex;gap:7px;align-items:flex-start;color:#fde68a;font-size:12.5px;line-height:1.5;margin:10px 0 0}
+.sp3-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:auto;padding-top:16px;border-top:1px solid rgba(103,232,249,.12)}
+.sp3-acts form{margin:0}
+.sp3-acts .sp{flex:1}
+.sp3-acts .grow{flex:1}
+button.sp3-soft,.btn.sp3-soft{background:rgba(251,191,36,.10);color:#fde68a;border:1px solid rgba(251,191,36,.45);box-shadow:none}
+button.sp3-soft:hover,.btn.sp3-soft:hover{background:rgba(251,191,36,.20);color:#fff}
+button.sp3-ghost,.btn.sp3-ghost{background:transparent;border:1px solid transparent;color:#7c89b8;box-shadow:none;min-height:38px;padding:7px 12px}
+button.sp3-ghost:hover,.btn.sp3-ghost:hover{background:rgba(225,29,72,.14);color:#fda4af;border-color:rgba(253,164,175,.35)}
+.sp3-steps{list-style:none;margin:18px 0 10px;padding:0;display:grid;gap:11px;font-size:13.5px}
+.sp3-steps li{display:flex;align-items:center;gap:11px}
+.sp3-steps b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:12px;flex-shrink:0;color:#fff;background:linear-gradient(135deg,#06b6d4,#8b5cf6)}
+.sp3-note{font-size:12.5px;line-height:1.6;color:var(--muted);margin:6px 0 4px}
+.sp3-fold{margin-top:12px;border:1px solid var(--line);border-radius:13px;background:rgba(9,13,34,.5);overflow:hidden}
+.sp3-fold>summary{list-style:none;cursor:pointer;padding:11px 14px;font-weight:700;color:var(--muted);display:flex;align-items:center;gap:9px;font-size:13.5px}
+.sp3-fold>summary::-webkit-details-marker{display:none}
+.sp3-fold>summary:after{content:"+";margin-left:auto;color:var(--blue);font-size:20px;font-weight:400}
+.sp3-fold[open]>summary:after{content:"−"}
+.sp3-fold>summary:hover{color:#fff}
+.sp3-fold-body{padding:4px 14px 14px;border-top:1px solid var(--line)}
+.sp3-fold-body .section{box-shadow:none}
+.sp3-token{border-left:3px solid var(--brand,#1877F2);background:rgba(9,13,34,.55);border-radius:13px;padding:14px 16px;margin-top:14px}
+.sp3-token h3{margin:0 0 4px}
+.sp3-mrows{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0 4px}
+.sp3-mrows>span{display:flex;align-items:center;gap:10px;font-weight:650;font-size:13.5px;padding:10px 12px;background:rgba(9,13,34,.55);border:1px solid rgba(103,232,249,.12);border-radius:12px;min-width:0}
+.sp3-connect-bar{margin-top:14px;padding:16px 20px}
+.sp3-remove-note{margin:12px 2px 0}
+@media(max-width:900px){.sp3-stats{grid-template-columns:1fr 1fr}}
+@media(max-width:760px){.sp3-grid{grid-template-columns:1fr}.sp3-card{padding:18px 16px}.sp3-quick .btn{flex:1 1 42%}.sp3-mrows{grid-template-columns:1fr}}
 </style>
-{% if message %}<div class="card">{{ message }}{% if readd %}<br><br><a class="btn primary" href="#{{ readd.anchor }}">আবার যুক্ত করুন</a>{% endif %}</div>{% endif %}
-<div class="sp-topbar"><a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a><a class="btn secondary" href="/admin/social/scheduled">শিডিউল করা পোস্ট{% if scheduled_count %} ({{ scheduled_count|bn }}টি অপেক্ষায়){% endif %}</a><a class="btn secondary" href="/admin/social/history">পোস্ট হিস্ট্রি</a></div>
-{# SOCIAL_PRO_V1: connected summary chips + token health. #}
-<div class="card" style="margin:10px 0"><b>যুক্ত অ্যাকাউন্ট ({{ connected|length|bn }}টি):</b>
-{% if connected %}<div style="margin-top:8px">{% for a in connected %}{{ account_chip(a) }}{% endfor %}</div>
-{% else %} <span class="muted">এখনো কোনো অ্যাকাউন্ট যুক্ত হয়নি — নিচ থেকে যুক্ত করুন।</span>{% endif %}</div>
-<p class="muted">আপনার token আর secret শুধু এই কম্পিউটারেই থাকে — এখানে কখনো পুরোটা দেখানো হয় না।</p>
-{% set ns = namespace(remove_note_shown=false) %}
-<div class="sp-grid">
-{% for p in platforms %}
-{% set brand = {'facebook': '#1877F2', 'instagram': '#E1306C', 'tiktok': '#FE2C55', 'youtube': '#FF0000', 'telegram': '#229ED9'}[p.key] %}
-<div class="card sp-card" id="platform-{{ p.key }}" style="--brand:{{ brand }}">
-<div class="sp-card-head">{{ brand_logo(p.key, 'logo-lg') }}<h2>{{ p.label }}</h2>{% if p.accounts %}<span class="badge on">✓ যুক্ত আছে ({{ p.accounts|length|bn }}টি)</span>{% else %}<span class="badge off">যুক্ত হয়নি</span>{% endif %}</div>
-{% if p.accounts %}
-<div class="sp-accts">
-{% for a in p.accounts %}
-<div class="sp-acct">
-{# SOCIAL_FIXES_V1: the Page's real logo (stored picture URL) — or its
-   initial letter when no picture is stored. Never a blank box. #}
-{{ avatar(p.key, a.label, a.picture_url) }}
-<div class="sp-acct-info"><b>{{ a.label }}</b> <span class="muted">— {{ a.auth_label }}</span>{% if a.expired %} <span style="color:#efbf8c">— মেয়াদ শেষ, আবার যুক্ত করুন</span>{% endif %}{% if a.added_text or a.expires_text %}<br><span class="muted">{% if a.added_text %}<span class="sp-date">যুক্ত: {{ a.added_text }}</span>{% endif %}{% if a.added_text and a.expires_text %} • {% endif %}{% if a.expires_text %}<span class="sp-date">Token-এর মেয়াদ: {{ a.expires_text }} পর্যন্ত</span>{% endif %}</span>{% endif %}
-<br><span class="muted">{{ a.health_text }}</span>{% if a.expiry_warning %}<br><span style="color:#efbf8c">{{ warn_icon() }} {{ a.expiry_warning }}</span>{% endif %}</div>
-<div class="sp-acct-actions"><form method="post" action="/admin/social"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="secondary">টেস্ট</button></form>
-<form method="post" action="/admin/social" data-confirm="{{ '"' + a.label + '" মুছে ফেলবেন? সংযোগ ছিন্ন হবে — এই অ্যাকাউন্টে আর ভিডিও পোস্ট হবে না। ' + p.readd_hint }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="danger">মুছুন</button></form></div>
-</div>
-{% endfor %}
-</div>
-{% if not ns.remove_note_shown %}{% set ns.remove_note_shown = true %}<p class="muted sp-remove-note">“মুছুন” চাপলে সেই প্ল্যাটফর্মের সংযোগ ছিন্ন হবে — আবার যুক্ত করা যাবে, Client ID/Secret মুছবে না।</p>{% endif %}
-{% else %}
-<p class="muted">এখনো যুক্ত হয়নি।</p>
-{% endif %}
-{% if p.accounts %}<details class="sp-connect-fold"{% if p.key == 'facebook' and fb_paste_pages %} open{% endif %}><summary>{{ brand_logo(p.key, 'logo-sm') }} আরেকটি {{ p.label }} অ্যাকাউন্ট যুক্ত করুন / আবার যুক্ত করুন</summary><div class="sp-connect-body">{% endif %}
-{% if p.kind == 'oauth' %}
-{% if p.key == 'facebook' %}
-{# FACEBOOK_TOKEN_PASTE_V1: token paste is the working path — Meta's
-   Facebook Login for Business enforces HTTPS for redirect URIs, so
-   the local http callback URL cannot be registered. #}
-<div class="card sp-token" id="fb-token-paste">
-<h3>{% if p.accounts %}Token দিয়ে যুক্ত করুন{% else %}অথবা Token দিয়ে যুক্ত করুন — এটাই কাজের পথ{% endif %}</h3>
-<details class="section" style="margin:10px 0"><summary>{{ help_icon() }} কীভাবে Token নেবেন — গাইড</summary><div class="content">
-<p>OAuth-এর <b>“যুক্ত করুন”</b> বোতাম রাখা আছে, কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক বলে এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/admin/social/callback/facebook</code> URL-টি Meta-তে বসানো যায় না — তাই ওই বোতাম চাপলে ধাপটি ব্যর্থ হবে। Token দিয়ে যুক্ত করাই এই অ্যাপের কাজের পথ।</p>
-<p>১. <b>Graph API Explorer</b> (developers.facebook.com/tools/explorer) খুলুন → উপরে <b>Meta App: “Goince Video Post”</b> বাছুন → <b>User Token</b> → <b>Add a Permission</b> → <code>pages_show_list, pages_read_engagement, pages_manage_posts</code> টিক দিন → <b>Generate Access Token</b> → Facebook-এ অনুমতি দিন → token-টি কপি করুন।<br>
-২. Token-টি নিচে বসিয়ে <b>Token যাচাই করুন</b> চাপুন → আপনার Page-গুলো দেখাবে → যেগুলো যুক্ত করতে চান টিক দিয়ে <b>Page যুক্ত করুন</b> চাপুন। Page-এর token সরাসরি বসালেও চলবে — তখন Page-টি সরাসরি যুক্ত হবে।</p>
-<p class="muted">{{ warn_icon() }} এই token শুধু আপনার নিজের Page-এর জন্য — কাউকে দেবেন না, কোথাও পোস্ট করবেন না। উপরে Client ID/Secret বসানো থাকলে যাচাইয়ের সময় token-টি দীর্ঘমেয়াদী (~৬০ দিনের) token-এ বদলে নেওয়া হবে; না বসানো থাকলে Explorer-এর token কয়েক ঘণ্টার মধ্যে মেয়াদোত্তীর্ণ হবে।</p>
-</div></details>
-<form method="post" action="/admin/social">
-<input type="hidden" name="csrf_token" value="{{ csrf }}">
-<input type="hidden" name="action" value="paste_facebook_token">
-<label>Facebook access token</label>
-<input type="password" name="fb_token" placeholder="EAA..." autocomplete="off">
-<div class="actions"><button type="submit" class="primary">Token যাচাই করুন</button></div>
-</form>
-{% if fb_paste_pages %}
-<form method="post" action="/admin/social" style="margin-top:10px">
-<input type="hidden" name="csrf_token" value="{{ csrf }}">
-<input type="hidden" name="action" value="save_pasted_pages">
-<p><b>কোন Page যুক্ত করবেন?</b></p>
-{% for pg in fb_paste_pages %}
-<label><input type="checkbox" name="page_ids" value="{{ pg.id }}" checked> {{ pg.name }} ({{ pg.id }})</label><br>
-{% endfor %}
-<div class="actions"><button type="submit" class="primary">Page যুক্ত করুন</button></div>
-</form>
-{% endif %}
-</div>
-{% endif %}
-{% if p.key == 'facebook' %}<details class="section" style="margin:10px 0"><summary>{{ help_icon() }} উন্নত অপশন — Client ID/Secret ও OAuth (সাধারণত লাগে না)</summary><div class="content">
-<p class="muted">Meta-তে redirect URL-তে HTTPS বাধ্যতামূলক বলে OAuth পথটা এই লোকাল অ্যাপে কাজ করে না — উপরের Token পথটাই ব্যবহার করুন। Client ID/Secret শুধু token দীর্ঘমেয়াদী করতে কাজে লাগে।</p>{% endif %}
-<details class="section" style="margin:10px 0"><summary>{{ help_icon() }} সেটআপ গাইড — সংক্ষেপে</summary><div class="content">
+
+{% macro spark(points, color) %}{% if points %}<svg class="sp3-spark" viewBox="0 0 96 32" preserveAspectRatio="none" aria-hidden="true"><polygon points="{{ points }} 96,32 0,32" fill="{{ color }}" opacity=".12"/><polyline points="{{ points }}" fill="none" stroke="{{ color }}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endif %}{% endmacro %}
+
+{% macro guide_body(p) %}
 {% if p.key == 'facebook' %}
 <p>১. <b>Meta for Developers</b> (developers.facebook.com) → My Apps → Create App → “Other” → Business।<br>
 ২. App-এ <b>Facebook Login</b> ও <b>Pages API</b> যোগ করুন; Permissions: <code>pages_show_list, pages_manage_posts, pages_read_engagement</code>।<br>
 ৩. App Settings → Basic থেকে <b>App ID</b> (Client ID) ও <b>App Secret</b> নিচে বসান।<br>
 ৪. Facebook Login → Settings → Valid OAuth Redirect URIs-তে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
 ৫. “যুক্ত করুন” চাপুন → Facebook-এ লগইন করে Page বাছুন। সব Page-ই যুক্ত হবে; যেটা লাগবে না সেটা মুছে ফেলুন। ভিডিও সীমা: একবারে ১ GB পর্যন্ত (এর বেশি হলে resumable upload লাগে — এখনো নেই)।<br>
-{{ warn_icon() }} কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক — এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/…</code> URL-টি Meta-তে বসানো যায় না, তাই যুক্ত করার ধাপটি ব্যর্থ হবে। নিচের <b>Token দিয়ে যুক্ত করুন</b> — সেটাই এই অ্যাপের কাজের পথ।</p>
+{{ warn_icon() }} কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক — এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/…</code> URL-টি Meta-তে বসানো যায় না, তাই যুক্ত করার ধাপটি ব্যর্থ হবে। <b>Token দিয়ে যুক্ত করুন</b> — সেটাই এই অ্যাপের কাজের পথ।</p>
 {% elif p.key == 'instagram' %}
 <p>১. Facebook Page-এর সঙ্গে আপনার <b>Instagram Business/Creator অ্যাকাউন্ট</b> যুক্ত করুন (Page Settings → Linked accounts → Instagram)। ব্যক্তিগত (Personal) অ্যাকাউন্টে API দিয়ে পোস্ট হয় না।<br>
 ২. Facebook-এর মতোই একই <b>Meta app</b> ব্যবহার করুন — আলাদা app লাগে না। Meta app-এ Permissions: <code>instagram_basic, instagram_content_publish</code>।<br>
@@ -139,60 +111,216 @@
 ২. APIs &amp; Services → OAuth consent screen → External → App-এর নাম/ইমেইল দিন; Scope: <code>youtube.upload</code>। Consent screen <b>Production</b>-এ রাখুন — Testing-এ থাকলে token ৭ দিনে মরে যায়।<br>
 ৩. Credentials → Create Credentials → OAuth client ID → <b>Web application</b> → Authorized redirect URI-তে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
 ৪. নিচে Client ID/Secret বসিয়ে “যুক্ত করুন” চাপুন → আপনার channel বাছুন। খাড়া ৯:১৬ ও ৬০ সেকেন্ডের কম হলে Shorts হিসেবে যাবে।</p>
+{% elif p.key == 'telegram' %}
+<p>১. Telegram-এ <b>@BotFather</b>-কে খুলে <code>/newbot</code> পাঠান → নাম দিন → BotFather যে token দেয় সেটা নিচে বসান।<br>
+২. আপনার channel/group খুলে bot-টিকে <b>Admin</b> বানান (নইলে bot পোস্ট করতে পারবে না)।<br>
+৩. Channel-এর username নিচে বসান (যেমন <code>@goince</code>) অথবা chat ID। কোনো OAuth/App Review লাগে না — এটাই সবচেয়ে সহজ পথ।</p>
 {% endif %}
-</div></details>
+{% endmacro %}
+
+{% macro client_form(p, csrf) %}
 <form method="post" action="/admin/social">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <input type="hidden" name="action" value="save_client">
 <input type="hidden" name="platform" value="{{ p.key }}">
-<label>Client ID {% if p.key == 'tiktok' %}(Client Key){% endif %} {% if p.client_configured %}— বসানো আছে ({{ p.masked_client_id }}){% endif %}</label>
-<input type="text" name="client_id" placeholder="Client ID লিখুন (খালি রাখলে আগেরটাই থাকবে না — নতুন করে দিতে হবে)" autocomplete="off">
-<label>Client Secret</label>
-<input type="password" name="client_secret" placeholder="Client Secret লিখুন" autocomplete="off">
+<label for="client-id-{{ p.key }}">Client ID {% if p.key == 'tiktok' %}(Client Key){% endif %} {% if p.client_configured %}— বসানো আছে ({{ p.masked_client_id }}){% endif %}</label>
+<input type="text" id="client-id-{{ p.key }}" name="client_id" placeholder="Client ID লিখুন" autocomplete="off">
+<label for="client-secret-{{ p.key }}">Client Secret</label>
+<input type="password" id="client-secret-{{ p.key }}" name="client_secret" placeholder="Client Secret লিখুন" autocomplete="off">
 <div class="actions"><button type="submit">সংরক্ষণ করুন</button></div>
 </form>
 <div class="actions" style="margin-top:8px">
 {% if p.client_configured %}<a class="btn {% if p.accounts %}quiet{% else %}primary{% endif %}" href="/admin/social/connect/{{ p.key }}">{{ brand_logo(p.key, 'logo-sm') }} {% if p.accounts %}আবার যুক্ত করুন{% else %}{{ p.label }} যুক্ত করুন{% endif %}</a>{% endif %}
-<form method="post" action="/admin/social" style="display:inline" data-confirm="{{ '"' + p.label + '"-এর Client ID/Secret মুছে ফেলবেন? যুক্ত করা অ্যাকাউন্ট থাকবে, শুধু Client মুছবে — আবার যুক্ত করতে হলে Client ID/Secret আবার বসাতে হবে।' }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_client"><input type="hidden" name="platform" value="{{ p.key }}"><button type="submit" class="danger secondary" {% if not p.client_configured %}disabled{% endif %}>Client মুছুন</button></form></div>
-{% if p.key == 'facebook' %}</div></details>{% endif %}
-{% elif p.key == 'telegram' %}
-<details class="section" style="margin:10px 0"><summary>{{ help_icon() }} সেটআপ গাইড — সংক্ষেপে</summary><div class="content">
-<p>১. Telegram-এ <b>@BotFather</b>-কে খুলে <code>/newbot</code> পাঠান → নাম দিন → BotFather যে token দেয় সেটা নিচে বসান।<br>
-২. আপনার channel/group খুলে bot-টিকে <b>Admin</b> বানান (নইলে bot পোস্ট করতে পারবে না)।<br>
-৩. Channel-এর username নিচে বসান (যেমন <code>@goince</code>) অথবা chat ID। কোনো OAuth/App Review লাগে না — এটাই সবচেয়ে সহজ পথ।</p>
+<form method="post" action="/admin/social" style="display:inline" data-confirm="{{ '"' + p.label + '"-এর Client ID/Secret মুছে ফেলবেন? যুক্ত করা অ্যাকাউন্ট থাকবে, শুধু Client মুছবে — আবার যুক্ত করতে হলে Client ID/Secret আবার বসাতে হবে।' }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_client"><input type="hidden" name="platform" value="{{ p.key }}"><button type="submit" class="sp3-ghost" {% if not p.client_configured %}disabled{% endif %}>Client মুছুন</button></form></div>
+{% endmacro %}
+
+{% macro connect_body(p, csrf, fb_paste_pages) %}
+{% if p.key == 'facebook' %}
+{# FACEBOOK_TOKEN_PASTE_V1: token paste is the working path — Meta's
+   Facebook Login for Business enforces HTTPS for redirect URIs, so
+   the local http callback URL cannot be registered. Token first. #}
+<ol class="sp3-steps">
+<li><b>১</b><span>Graph API Explorer থেকে token নিন</span></li>
+<li><b>২</b><span>নিচে token বসিয়ে যাচাই করুন</span></li>
+<li><b>৩</b><span>Page বেছে যুক্ত করুন</span></li>
+</ol>
+<div class="sp3-token" id="fb-token-paste">
+<h3>Token দিয়ে যুক্ত করুন{% if not p.accounts %} — এটাই কাজের পথ{% endif %}</h3>
+<details class="sp3-fold"><summary>{{ help_icon() }} কীভাবে Token নেবেন — গাইড</summary><div class="sp3-fold-body">
+<p>OAuth-এর <b>“যুক্ত করুন”</b> বোতাম রাখা আছে, কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক বলে এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/admin/social/callback/facebook</code> URL-টি Meta-তে বসানো যায় না — তাই ওই বোতাম চাপলে ধাপটি ব্যর্থ হবে। Token দিয়ে যুক্ত করাই এই অ্যাপের কাজের পথ।</p>
+<p>১. <b>Graph API Explorer</b> (developers.facebook.com/tools/explorer) খুলুন → উপরে <b>Meta App: “Goince Video Post”</b> বাছুন → <b>User Token</b> → <b>Add a Permission</b> → <code>pages_show_list, pages_read_engagement, pages_manage_posts</code> টিক দিন → <b>Generate Access Token</b> → Facebook-এ অনুমতি দিন → token-টি কপি করুন।<br>
+২. Token-টি নিচে বসিয়ে <b>Token যাচাই করুন</b> চাপুন → আপনার Page-গুলো দেখাবে → যেগুলো যুক্ত করতে চান টিক দিয়ে <b>Page যুক্ত করুন</b> চাপুন। Page-এর token সরাসরি বসালেও চলবে — তখন Page-টি সরাসরি যুক্ত হবে।</p>
+<p class="muted">{{ warn_icon() }} এই token শুধু আপনার নিজের Page-এর জন্য — কাউকে দেবেন না, কোথাও পোস্ট করবেন না। Client ID/Secret বসানো থাকলে যাচাইয়ের সময় token-টি দীর্ঘমেয়াদী (~৬০ দিনের) token-এ বদলে নেওয়া হবে; না বসানো থাকলে Explorer-এর token কয়েক ঘণ্টার মধ্যে মেয়াদোত্তীর্ণ হবে।</p>
 </div></details>
 <form method="post" action="/admin/social">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
-<input type="hidden" name="action" value="save_telegram">
-<label>Bot token (BotFather থেকে)</label>
-<input type="password" name="bot_token" placeholder="123456:ABC-DEF..." autocomplete="off">
-<label>Channel / Group (@username বা chat ID)</label>
-<input type="text" name="chat_id" placeholder="@goince">
-<div class="actions"><button type="submit" class="{% if p.accounts %}quiet{% else %}primary{% endif %}">{{ brand_logo('telegram', 'logo-sm') }} {% if p.accounts %}আবার যুক্ত করুন{% else %}Telegram যুক্ত করুন{% endif %}</button></div>
+<input type="hidden" name="action" value="paste_facebook_token">
+<label for="fb-token">Facebook access token</label>
+<input type="password" id="fb-token" name="fb_token" placeholder="EAA..." autocomplete="off">
+<div class="actions"><button type="submit" class="primary">Token যাচাই করুন</button></div>
+</form>
+{% if fb_paste_pages %}
+<form method="post" action="/admin/social" style="margin-top:10px">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="save_pasted_pages">
+<p><b>কোন Page যুক্ত করবেন?</b></p>
+{% for pg in fb_paste_pages %}
+<label><input type="checkbox" name="page_ids" value="{{ pg.id }}" checked> {{ pg.name }} ({{ pg.id }})</label><br>
+{% endfor %}
+<div class="actions"><button type="submit" class="primary">Page যুক্ত করুন</button></div>
 </form>
 {% endif %}
-{% if p.accounts %}</div></details>{% endif %}
 </div>
-{% endfor %}
-</div>
-<div class="card">
-<details class="section"><summary>{{ brand_logo('whatsapp', 'logo-sm') }}{{ brand_logo('likee', 'logo-sm') }}{{ brand_logo('snackvideo', 'logo-sm') }}{{ brand_logo('imo', 'logo-sm') }} ম্যানুয়াল — WhatsApp / Likee / SnackVideo / IMO (অ্যাপ থেকে পোস্ট করতে হবে)</summary><div class="content">
-<p class="muted">এগুলোতে ভিডিও পোস্ট করার কোনো public API নেই — ভিডিও ডাউনলোড করে সংশ্লিষ্ট অ্যাপ থেকে পোস্ট করুন।</p>
-{% if videos %}
-<label>কোন ভিডিও ডাউনলোড করবেন</label>
-<select id="manualVideoSelect">{% for v in videos %}<option value="{{ v.name }}">{{ v.name }}{% if v.title %} — {{ v.title }}{% endif %} ({{ v.size_mb|bn }} MB)</option>{% endfor %}</select>
-<p class="actions"><a class="btn primary" id="manualDownloadBtn" href="/output/{{ videos[0].name }}" download>ভিডিও ডাউনলোড করুন</a></p>
-<script>document.getElementById('manualVideoSelect').addEventListener('change',function(){document.getElementById('manualDownloadBtn').href='/output/'+encodeURIComponent(this.value);});</script>
-{% else %}<p class="muted">এখনো কোনো তৈরি ভিডিও নেই — আগে <a href="/admin/generate">ভিডিও বানান</a>।</p>{% endif %}
-<div class="sp-manual-grid">
-{% for m in manual_only %}<div class="sp-manual"><div class="sp-manual-head">{{ brand_logo(m.key, 'logo-md') }}<b>{{ m.name }}</b></div><span class="muted">{{ m.line }}</span></div>{% endfor %}
-</div>
+<details class="sp3-fold"><summary>{{ help_icon() }} উন্নত অপশন — Client ID/Secret ও OAuth (সাধারণত লাগে না)</summary><div class="sp3-fold-body">
+<p class="muted">Meta-তে redirect URL-তে HTTPS বাধ্যতামূলক বলে OAuth পথটা এই লোকাল অ্যাপে কাজ করে না — উপরের Token পথটাই ব্যবহার করুন। Client ID/Secret শুধু token দীর্ঘমেয়াদী করতে কাজে লাগে।</p>
+<details class="sp3-fold"><summary>{{ help_icon() }} সেটআপ গাইড — সংক্ষেপে</summary><div class="sp3-fold-body">{{ guide_body(p) }}</div></details>
+{{ client_form(p, csrf) }}
 </div></details>
+{% elif p.kind == 'oauth' %}
+<ol class="sp3-steps">
+{% if p.client_configured %}
+<li><b>১</b><span>“যুক্ত করুন” চাপুন</span></li>
+<li><b>২</b><span>{{ p.label }}-এ লগইন করে অনুমতি দিন</span></li>
+<li><b>৩</b><span>যুক্ত হয়ে যাবে</span></li>
+{% else %}
+<li><b>১</b><span>উন্নত অপশনে Client ID/Secret বসান</span></li>
+<li><b>২</b><span>“যুক্ত করুন” চাপুন</span></li>
+<li><b>৩</b><span>অনুমতি দিলেই যুক্ত হয়ে যাবে</span></li>
+{% endif %}
+</ol>
+{% if p.key == 'instagram' %}<p class="sp3-note">Business/Creator অ্যাকাউন্ট লাগবে, Facebook Page-এর সঙ্গে যুক্ত থাকতে হবে। Reels হিসেবে পোস্ট যাবে।</p>
+{% elif p.key == 'tiktok' %}<p class="sp3-note">TikTok-এর অনুমোদন না পেলে ভিডিও private থাকতে পারে — সৎভাবে জানানো হবে।</p>
+{% elif p.key == 'youtube' %}<p class="sp3-note">চ্যানেল ফিরে এলে যুক্ত করুন। খাড়া ৯:১৬ ও ৬০ সেকেন্ডের কম হলে Shorts হিসেবে যাবে।</p>{% endif %}
+<div class="sp3-acts" style="border-top:0;padding-top:8px">
+{% if p.client_configured %}<a class="btn primary grow" href="/admin/social/connect/{{ p.key }}">{{ brand_logo(p.key, 'logo-sm') }} {% if p.accounts %}আবার যুক্ত করুন{% else %}{{ p.label }} যুক্ত করুন{% endif %}</a>
+{% else %}<button type="button" class="primary grow" data-open-fold="client-{{ p.key }}">{{ brand_logo(p.key, 'logo-sm') }} {{ p.label }} যুক্ত করুন</button>{% endif %}
 </div>
+<details class="sp3-fold"><summary>{{ help_icon() }} সেটআপ গাইড — সংক্ষেপে</summary><div class="sp3-fold-body">{{ guide_body(p) }}</div></details>
+<details class="sp3-fold" id="client-{{ p.key }}"><summary>{{ help_icon() }} উন্নত অপশন — Client ID/Secret{% if p.client_configured %} (বসানো আছে){% endif %}</summary><div class="sp3-fold-body">{{ client_form(p, csrf) }}</div></details>
+{% elif p.key == 'telegram' %}
+<ol class="sp3-steps">
+<li><b>১</b><span>@BotFather থেকে bot token নিন</span></li>
+<li><b>২</b><span>bot-কে channel/group-এ Admin বানান</span></li>
+<li><b>৩</b><span>নিচে token ও channel বসান</span></li>
+</ol>
+<details class="sp3-fold"><summary>{{ help_icon() }} সেটআপ গাইড — সংক্ষেপে</summary><div class="sp3-fold-body">{{ guide_body(p) }}</div></details>
+<form method="post" action="/admin/social">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="save_telegram">
+<label for="bot-token">Bot token (BotFather থেকে)</label>
+<input type="password" id="bot-token" name="bot_token" placeholder="123456:ABC-DEF..." autocomplete="off">
+<label for="chat-id">Channel / Group (@username বা chat ID)</label>
+<input type="text" id="chat-id" name="chat_id" placeholder="@goince">
+<div class="sp3-acts" style="border-top:0;padding-top:8px"><button type="submit" class="{% if p.accounts %}quiet{% else %}primary{% endif %} grow">{{ brand_logo('telegram', 'logo-sm') }} {% if p.accounts %}আবার যুক্ত করুন{% else %}Telegram যুক্ত করুন{% endif %}</button></div>
+</form>
+{% endif %}
+{% endmacro %}
+
+{% macro account_card(p, a, csrf, dashboard) %}
+{% set brand = {'facebook': '#1877F2', 'instagram': '#E1306C', 'tiktok': '#FE2C55', 'youtube': '#FF0000', 'telegram': '#229ED9'}[p.key] %}
+<article class="sp3-card" style="--brand:{{ brand }}">
+<div class="sp3-chead">{{ avatar(p.key, a.label, a.picture_url) }}
+<div class="sp3-who"><h3>{{ a.label }}</h3><p>{{ p.label }} · {{ a.auth_label }}</p></div>
+{% if a.expired %}<span class="sp3-pill bad"><i></i>মেয়াদ শেষ</span>
+{% elif a.last_test_ok is sameas false %}<span class="sp3-pill bad"><i></i>টেস্ট ব্যর্থ</span>
+{% elif a.expiry_warning %}<span class="sp3-pill warn"><i></i>সতর্কতা</span>
+{% else %}<span class="sp3-pill ok"><i></i>ঠিক আছে</span>{% endif %}
+</div>
+<div class="sp3-meta">
+<div class="sp3-mrow"><span>শেষ টেস্ট:</span><b>{{ a.health_text.replace('শেষ টেস্ট: ', '') }}</b></div>
+<div class="sp3-mrow"><span>টোকেনের মেয়াদ</span>{% if a.expired %}<b class="warn-t">মেয়াদ শেষ</b>{% elif a.expires_days is not none %}<b{% if a.expires_days <= 7 %} class="warn-t"{% endif %}>{% if a.expires_days <= 0 %}আজই শেষ{% else %}{{ a.expires_days|bn }} দিন বাকি{% endif %}{% if a.expires_text %} ({{ a.expires_text }}){% endif %}</b>{% else %}<b>জানা নেই</b>{% endif %}</div>
+<div class="sp3-mrow"><span>শেষ পোস্ট</span><b>{{ a.last_post_text or ('হিস্ট্রিতে সফল পোস্ট নেই' if dashboard.has_history else 'এখনো পোস্ট হিস্ট্রি নেই') }}</b></div>
+{% if a.added_text %}<div class="sp3-mrow"><span>যুক্ত:</span><b>{{ a.added_text }}</b></div>{% endif %}
+</div>
+{% if a.expiry_warning %}<p class="sp3-warnline">{{ warn_icon() }}<span>{{ a.expiry_warning }}</span></p>{% endif %}
+<div class="sp3-acts">
+<form method="post" action="/admin/social"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="primary">টেস্ট করুন</button></form>
+{% if a.expired or a.expiry_warning %}<a class="btn sp3-soft" href="#{% if p.key == 'facebook' %}fb-token-paste{% else %}platform-{{ p.key }}{% endif %}">আবার যুক্ত করুন</a>{% endif %}
+<span class="sp"></span>
+<form method="post" action="/admin/social" data-confirm="{{ '"' + a.label + '" মুছে ফেলবেন? সংযোগ ছিন্ন হবে — এই অ্যাকাউন্টে আর ভিডিও পোস্ট হবে না। ' + p.readd_hint }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="sp3-ghost">মুছুন</button></form>
+</div>
+</article>
+{% endmacro %}
+
+{# Message text itself is shown once by admin_base (notice); here only
+   the re-add jump button after a removal. #}
+{% if readd %}<p class="actions"><a class="btn primary" href="#{{ readd.anchor }}">আবার যুক্ত করুন</a></p>{% endif %}
+<div class="sp3-quick">
+<a class="btn primary" href="/admin/social/post">＋ ভিডিও পোস্ট করুন</a>
+<a class="btn secondary" href="/admin/social/scheduled">শিডিউল করা পোস্ট{% if scheduled_count %}<span class="sp3-count">{{ scheduled_count|bn }}</span>{% endif %}</a>
+<a class="btn secondary" href="/admin/social/live">লুপ লাইভ</a>
+<a class="btn secondary" href="/admin/social/history">পোস্ট হিস্ট্রি</a>
+</div>
+
+<section class="sp3-stats" aria-label="সোশ্যাল সারাংশ">
+<div class="sp3-stat"><p class="lbl">যুক্ত অ্যাকাউন্ট</p><p class="num">{{ dashboard.connected_bn }}</p><span class="delta{% if dashboard.connected_sub.startswith('▲') %} up{% endif %}">{{ dashboard.connected_sub }}</span>{{ spark(dashboard.connected_spark, '#22d3ee') }}</div>
+<div class="sp3-stat"><p class="lbl">এই সপ্তাহে পোস্ট</p><p class="num">{{ dashboard.posts_week_bn }}</p><span class="delta{% if dashboard.posts_sub.startswith('▲') %} up{% endif %}">{{ dashboard.posts_sub }}</span>{{ spark(dashboard.posts_spark, '#4ade80') }}</div>
+<div class="sp3-stat"><p class="lbl">শিডিউল অপেক্ষায়</p><p class="num">{{ dashboard.scheduled_bn }}</p><span class="delta">{{ dashboard.scheduled_sub }}</span>{{ spark(dashboard.scheduled_spark, '#a78bfa') }}</div>
+<div class="sp3-stat"><p class="lbl">সতর্কতা</p><p class="num">{{ dashboard.warnings_bn }}</p><span class="delta{% if dashboard.warnings %} warn{% endif %}">{{ dashboard.warning_sub }}</span></div>
+</section>
+<p class="sp3-secure"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span>আপনার token আর secret শুধু এই কম্পিউটারেই থাকে — এখানে কখনো পুরোটা দেখানো হয় না, কোথাও পাঠানো হয় না।</span></p>
+
+<div class="sp3-chips"><b>যুক্ত অ্যাকাউন্ট ({{ connected|length|bn }}টি):</b>
+{% if connected %}{% for a in connected %}{{ account_chip(a) }}{% endfor %}
+{% else %}<span class="muted">এখনো কোনো অ্যাকাউন্ট যুক্ত হয়নি — নিচ থেকে যুক্ত করুন।</span>{% endif %}</div>
+
+{% set brands = {'facebook': '#1877F2', 'instagram': '#E1306C', 'tiktok': '#FE2C55', 'youtube': '#FF0000', 'telegram': '#229ED9'} %}
+{% if connected %}
+<h2 class="sp3-sec">যুক্ত অ্যাকাউন্ট <small>{{ dashboard.platforms_active|bn }}টি প্ল্যাটফর্ম সক্রিয়</small></h2>
+<section class="sp3-grid">
+{% for p in platforms %}{% if p.accounts %}
+{% for a in p.accounts %}{{ account_card(p, a, csrf, dashboard) }}{% endfor %}
+{% endif %}{% endfor %}
+</section>
+{# Connect-again forms as compact full-width bars under the account
+   grid — no empty-pit cards beside the account cards. #}
+{% for p in platforms %}{% if p.accounts %}
+<article class="sp3-card sp3-connect-bar" id="platform-{{ p.key }}" style="--brand:{{ brands[p.key] }}">
+<div class="sp3-chead">{{ brand_logo(p.key, 'logo-md') }}<div class="sp3-who"><h3>{{ p.label }}</h3><p>আরেকটি অ্যাকাউন্ট যুক্ত করুন / আবার যুক্ত করুন</p></div><span class="sp3-pill ok"><i></i>যুক্ত আছে ({{ p.accounts|length|bn }}টি)</span></div>
+<details class="sp-connect-fold sp3-fold"{% if p.key == 'facebook' and fb_paste_pages %} open{% endif %}><summary>{{ brand_logo(p.key, 'logo-sm') }} আরেকটি {{ p.label }} অ্যাকাউন্ট যুক্ত করুন / আবার যুক্ত করুন</summary><div class="sp3-fold-body">{{ connect_body(p, csrf, fb_paste_pages) }}</div></details>
+</article>
+{% endif %}{% endfor %}
+<p class="muted sp3-remove-note">“মুছুন” চাপলে সেই প্ল্যাটফর্মের সংযোগ ছিন্ন হবে — আবার যুক্ত করা যাবে, Client ID/Secret মুছবে না।</p>
+{% endif %}
+
+<h2 class="sp3-sec">{% if connected %}এখনো যুক্ত হয়নি{% else %}অ্যাকাউন্ট যুক্ত করুন{% endif %} <small>যুক্ত করলে এক ক্লিকে পোস্ট যাবে</small></h2>
+<section class="sp3-grid">
+{% for p in platforms %}{% if not p.accounts %}
+<article class="sp3-card" id="platform-{{ p.key }}" style="--brand:{{ brands[p.key] }}">
+<div class="sp3-chead">{{ brand_logo(p.key, 'logo-lg') }}<div class="sp3-who"><h3>{{ p.label }}</h3><p>এখনো যুক্ত হয়নি</p></div><span class="sp3-pill off"><i></i>যুক্ত হয়নি</span></div>
+{{ connect_body(p, csrf, fb_paste_pages) }}
+</article>
+{% endif %}{% endfor %}
+<article class="sp3-card" style="--brand:#25D366">
+<div class="sp3-chead"><div class="sp3-who"><h3>ম্যানুয়াল প্ল্যাটফর্ম</h3><p>API নেই — ডাউনলোড করে নিজে পোস্ট করুন</p></div></div>
+<div class="sp3-mrows">
+{% for m in manual_only %}<span title="{{ m.line }}">{{ brand_logo(m.key, 'logo-md') }}{{ m.name }}</span>{% endfor %}
+</div>
+<p class="sp3-note">এগুলোতে ভিডিও পোস্ট করার কোনো public API নেই — ভিডিও ডাউনলোড করে সংশ্লিষ্ট অ্যাপ থেকে পোস্ট করুন।</p>
+{% if videos %}
+<label for="manualVideoSelect">কোন ভিডিও ডাউনলোড করবেন</label>
+<select id="manualVideoSelect">{% for v in videos %}<option value="{{ v.name }}">{{ v.name }}{% if v.title %} — {{ v.title }}{% endif %} ({{ v.size_mb|bn }} MB)</option>{% endfor %}</select>
+<div class="sp3-acts"><a class="btn primary grow" id="manualDownloadBtn" href="/output/{{ videos[0].name }}" download>ভিডিও ডাউনলোড করুন</a></div>
+<script>document.getElementById('manualVideoSelect').addEventListener('change',function(){document.getElementById('manualDownloadBtn').href='/output/'+encodeURIComponent(this.value);});</script>
+{% else %}<p class="sp3-note">এখনো কোনো তৈরি ভিডিও নেই — আগে <a href="/admin/generate">ভিডিও বানান</a>।</p>{% endif %}
+</article>
+</section>
 <script>
-/* SOCIAL_REMOVE_SAFETY_V1: a "#..." jump (e.g. the "আবার যুক্ত করুন"
-   button after a removal) also focuses the connect form inside. */
-function _socialFocusTarget(){var h=location.hash;if(!h)return;var t=document.querySelector(h);if(!t)return;var f=t.querySelector('a.btn[href*="/connect/"]')||t.querySelector('input,select,textarea,button');if(f)f.focus({preventScroll:true});}
+/* SOCIAL_SAAS_UI_V1: connect buttons open their Client fold; a "#..."
+   jump (re-add after removal) opens any folded form on the way and
+   focuses it. */
+document.querySelectorAll('[data-open-fold]').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var fold=document.getElementById(btn.dataset.openFold);
+    if(fold){fold.open=true;fold.scrollIntoView({behavior:'smooth',block:'center'});
+      var input=fold.querySelector('input');if(input)input.focus({preventScroll:true});}
+  });
+});
+function _socialFocusTarget(){var h=location.hash;if(!h)return;var t=document.querySelector(h);if(!t)return;
+  var d=t.closest('details');if(d)d.open=true;
+  t.querySelectorAll('details').forEach(function(x){if(x.contains(t)||t.contains(x))x.open=true;});
+  var f=t.querySelector('a.btn[href*="/connect/"]')||t.querySelector('input,select,textarea,button');
+  if(f)f.focus({preventScroll:true});}
 document.addEventListener('DOMContentLoaded',_socialFocusTarget);
 window.addEventListener('hashchange',_socialFocusTarget);
 </script>

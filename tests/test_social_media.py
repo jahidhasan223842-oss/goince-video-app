@@ -1021,10 +1021,12 @@ class SocialMediaTests(unittest.TestCase):
         self.assertIn("Token দিয়ে যুক্ত", html)
         self.assertIn("Connect (OAuth) দিয়ে যুক্ত", html)
         # Added date + expiry shown only where the data exists.
-        self.assertIn("যুক্ত: " + self.app._social_date_text(added_at), html)
-        self.assertIn("Token-এর মেয়াদ: " + self.app._social_date_text(expires_at), html)
-        self.assertEqual(html.count("Token-এর মেয়াদ:"), 1)
-        self.assertEqual(html.count("যুক্ত: "), 1)
+        # SOCIAL_SAAS_UI_V1 meta row: days left + expiry date.
+        self.assertIn("যুক্ত:", html)
+        self.assertIn(self.app._social_date_text(added_at), html)
+        self.assertIn("টোকেনের মেয়াদ", html)
+        self.assertIn("দিন বাকি (" + self.app._social_date_text(expires_at) + ")", html)
+        self.assertEqual(html.count("যুক্ত:"), 1)
 
     def test_remove_unknown_account_no_readd_button(self):
         self._login()
@@ -1058,10 +1060,11 @@ class SocialMediaTests(unittest.TestCase):
         self._login()
         self._seed([self._fb_token_account()], self._seed_clients())
         html = self._page_html(self.client.get("/admin/social"))
-        # New layout: platform cards with status pills, account rows.
-        for marker in ("sp-grid", "sp-card", "sp-status", "sp-acct",
-                       'id="platform-facebook"', 'id="platform-tiktok"',
-                       'id="fb-token-paste"'):
+        # SOCIAL_SAAS_UI_V1 layout: stat strip + equal card grid with
+        # status pills and meta rows (Midnight Neon theme kept).
+        for marker in ("sp3-stats", "sp3-grid", "sp3-card", "sp3-pill",
+                       "sp3-mrow", 'id="platform-facebook"',
+                       'id="platform-tiktok"', 'id="fb-token-paste"'):
             self.assertIn(marker, html)
         # Every form field / flow still present.
         for field in ('name="client_id"', 'name="client_secret"',

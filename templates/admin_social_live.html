@@ -80,7 +80,7 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 .live-hist-row{display:flex;gap:14px;border:1px solid var(--line);border-radius:14px;padding:12px;margin:9px 0;background:var(--inner);align-items:flex-start}
 .live-hist-thumb{width:58px;aspect-ratio:9/16;object-fit:cover;border-radius:9px;background:#000;border:1px solid var(--line);flex-shrink:0}
 .live-hist-main{flex:1;min-width:0}
-@media(max-width:820px){.comment-cols{grid-template-columns:1fr}.stop-all{margin-left:0}.start-multi{width:100%}.dest-tick{width:32px;height:32px}.stop-one,.retry-one,.comment-tab,.qchip,.dur-chip{min-height:44px}.reply-target{min-height:48px}.stat-nums{gap:12px;flex-wrap:wrap}}
+@media(max-width:820px){.comment-cols{grid-template-columns:1fr}.stop-all{margin-left:0}.start-multi{width:100%}}
 </style>
 {% if message %}<div class="card">{{ message }}</div>{% endif %}
 
@@ -119,12 +119,11 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 {% else %}<span class="sp-badge">{{ r.status }}</span>{% endif %}
 </span></div>
 <div class="stat-nums">
-<span><b data-stat-viewers>{{ r.viewers|bn if r.viewers is not none else "—" }}</b>{{ r.viewers_label }}</span>
+<span><b data-stat-viewers>{{ r.viewers|bn if r.viewers is not none else "—" }}</b>দর্শক</span>
 <span><b data-stat-likes>{{ r.likes|bn if r.likes is not none else "—" }}</b>লাইক</span>
 <span><b data-stat-comments>{{ r.comments|bn if r.comments is not none else "—" }}</b>কমেন্ট</span>
 </div>
 {% if r.error %}<div class="fail-note">{{ r.error }}</div>{% endif %}
-{% if r.log_tail %}<details style="margin-top:8px"><summary class="muted" style="font-size:12.5px;cursor:pointer">কারিগরি লগ দেখুন (Key লুকানো)</summary><div class="sp-live-log">{{ r.log_tail|join("\n") }}</div></details>{% endif %}
 {% if r.end_note %}<p class="muted" style="font-size:12.5px">{{ r.end_note }}</p>{% endif %}
 {% if r.status in ("starting", "live") %}
 <form method="post" action="/admin/social/live" onsubmit="return confirm('শুধু {{ r.label }} বন্ধ করবেন? বাকিগুলো চলবে।');"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="stop_one"><input type="hidden" name="destination" value="{{ r.destination }}"><button type="submit" class="stop-one">শুধু {{ r.label }} বন্ধ করুন</button></form>
@@ -148,14 +147,14 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 <button type="button" class="comment-tab" data-comment-filter="youtube">{{ brand_logo('youtube', 'logo-sm') }} YouTube (<span data-count-youtube>০</span>)</button>
 </div>
 <div id="commentErrors"></div>
-<div id="commentList"><p class="muted">{% if comment_targets %}কমেন্ট আসছে…{% else %}Facebook/YouTube লাইভ চালু থাকলেই কমেন্ট এখানে আসবে।{% endif %}</p></div>
+<div id="commentList"><p class="muted">কমেন্ট আসছে… Facebook/YouTube লাইভ চালু থাকলে এখানে দেখা যাবে।</p></div>
 <div class="noapi">{{ brand_logo('tiktok', 'logo-sm') }} {{ brand_logo('instagram', 'logo-sm') }} TikTok আর Instagram-এ কমেন্ট API নেই — ওগুলোতে শুধু লাইভ যাবে, কমেন্ট এখানে আসবে না।</div>
 </div>
 
 <div class="card sp-live" style="margin-bottom:0">
 <h2>উত্তর পাঠান</h2>
 <p class="muted">কোথায় যাবে বেছে নিন — সবগুলোতে একসাথে, বা আলাদা একটাতে।</p>
-{% if not comment_targets %}<p class="muted">এখন Facebook/YouTube লাইভ চলছে না — ওগুলোর একটা চালু হলেই উত্তর পাঠানো যাবে (TikTok/Instagram-এ কমেন্ট API নেই)।</p>{% endif %}
+{% if not multi.active_count %}<p class="muted">এখন কোনো লাইভ চলছে না — লাইভ চালু হলেই উত্তর পাঠানো যাবে।</p>{% endif %}
 <form id="replyForm">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <div class="reply-targets">
@@ -164,11 +163,11 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 <label class="reply-target"><input type="radio" name="target" value="youtube"> {{ brand_logo('youtube', 'logo-sm') }} শুধু YouTube-এ</label>
 </div>
 <div class="quick-chips">
-{% for q in quick_replies %}<button type="button" class="qchip" data-quick="{{ q }}" {% if not comment_targets %}disabled{% endif %}>{{ q }}</button>{% endfor %}
+{% for q in quick_replies %}<button type="button" class="qchip" data-quick="{{ q }}">{{ q }}</button>{% endfor %}
 </div>
-<textarea class="reply-box" name="text" id="replyText" placeholder="উত্তর লিখুন…" maxlength="1000" {% if not comment_targets %}disabled{% endif %}></textarea>
-<label class="switch-row"><input type="checkbox" name="pin" value="1" id="replyPin" {% if not comment_targets %}disabled{% endif %}> এই উত্তরটা পিন করে রাখুন (Facebook-এ হয়; YouTube চ্যাটে API দিয়ে পিন হয় না)</label>
-<button type="submit" class="send-reply" id="replySendBtn" {% if not comment_targets %}disabled{% endif %}>উত্তর পাঠান</button>
+<textarea class="reply-box" name="text" id="replyText" placeholder="উত্তর লিখুন…" maxlength="1000" {% if not multi.active_count %}disabled{% endif %}></textarea>
+<label class="switch-row"><input type="checkbox" name="pin" value="1" id="replyPin"> এই উত্তরটা পিন করে রাখুন (Facebook-এ হয়; YouTube চ্যাটে API দিয়ে পিন হয় না)</label>
+<button type="submit" class="send-reply" id="replySendBtn" {% if not multi.active_count %}disabled{% endif %}>উত্তর পাঠান</button>
 <div class="sent-note" id="replyResult">{{ multi.last_reply }}</div>
 </form>
 <details class="section" style="margin-top:14px">
@@ -187,7 +186,7 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 </div>
 {% endif %}
 
-{% if state.status not in ("starting", "live") and not multi.dests %}
+{% if state.status not in ("starting", "live") and not multi.active_count %}
 <div class="card sp-live">
 <h2><span class="step-num">১</span>ভিডিও বাছুন</h2>
 {% if not videos %}<div class="empty-state"><p>এখনো কোনো তৈরি ভিডিও নেই — লাইভ চালাতে আগে একটি ভিডিও বানান।</p><a class="btn primary" href="/admin/generate">ভিডিও বানান</a></div>{% endif %}
@@ -210,7 +209,7 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 <div class="dest-top">
 {% if d.account_label %}{{ avatar(d.key, d.account_label, d.account_picture) }}{% else %}{{ brand_logo(d.key, 'logo-lg') }}{% endif %}
 <div><div class="pname">{{ d.label }}</div><div class="aname">{{ d.account_label or ("Key বসানো আছে" if d.has_key else "Key সংরক্ষিত নেই") }}</div></div>
-<input type="checkbox" class="dest-tick" name="destinations" value="{{ d.key }}" aria-label="{{ d.label }}-এ লাইভ যাবে"{% if d.key == "youtube" and not youtube_restored %} disabled title="চ্যানেল ফিরে এলেই চালু হবে"{% endif %}>
+<input type="checkbox" class="dest-tick" name="destinations" value="{{ d.key }}" aria-label="{{ d.label }}-এ লাইভ যাবে">
 </div>
 {% if not d.persistent_key or d.key == "custom" %}
 <label>Server URL (এই লাইভের জন্য)</label>
@@ -234,7 +233,7 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
 </div>
 <label class="switch-row"><input type="checkbox" name="label_on" value="1" checked> ভিডিওতে “Recorded video” লেখা জ্বালিয়ে রাখুন (Facebook-এর নিয়মে এটা বাধ্যতামূলক)</label>
 <label class="switch-row"><input type="checkbox" name="auto_reconnect" value="1" checked> সংযোগ ছিন্ন হলে নিজে থেকে আবার যুক্ত করার চেষ্টা করুন (প্রতি গন্তব্যে সর্বোচ্চ ৩ বার)</label>
-<div class="sp-live-warn">{{ warn_icon() }} <b>শুরু করার আগে:</b> একসাথে যত জায়গায় লাইভ, আপলোড স্পিড তত বেশি লাগবে (প্রতি জায়গায় প্রায় ৩ Mbps<span id="bwTotal"></span>)। প্ল্যাটফর্মে লাইভের শিরোনামে “রেকর্ড করা ভিডিও” লিখে দিন। Instagram-এ লাইভ শুরুর পর সেখানে “Go live” চাপতে হবে। অ্যাপ আর পিসি চালু থাকতে হবে।</div>
+<div class="sp-live-warn">{{ warn_icon() }} <b>শুরু করার আগে:</b> একসাথে যত জায়গায় লাইভ, আপলোড স্পিড তত বেশি লাগবে (প্রতি জায়গায় প্রায় ৪–৬ Mbps)। প্ল্যাটফর্মে লাইভের শিরোনামে “রেকর্ড করা ভিডিও” লিখে দিন। Instagram-এ লাইভ শুরুর পর সেখানে “Go live” চাপতে হবে। অ্যাপ আর পিসি চালু থাকতে হবে।</div>
 <button type="submit" class="start-multi" id="liveStartBtn" {% if not videos %}disabled{% endif %}>লাইভ শুরু করুন</button>
 {% if not videos %}<p class="muted">ভিডিও নেই বলে লাইভ চালু করা যাবে না — আগে একটি ভিডিও বানান।</p>{% endif %}
 </form>
@@ -306,9 +305,6 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
     var n=document.querySelectorAll('.dest-tick:checked').length;
     startBtn.disabled=!(videoSel&&videoSel.value&&n>0);
     startBtn.textContent=n>0?('🔴 '+bn(n)+' জায়গায় লাইভ শুরু করুন'):'লাইভ শুরু করুন';
-    var bw=document.getElementById('bwTotal');
-    if(bw)bw.textContent=n>1?(' — '+bn(n)+' জায়গায় মোট প্রায় '+bn(n*3)+' Mbps আপলোড + '+bn(n)+'টা ভিডিও এনকোডে পিসির CPU'):'';
-
   }
   if(videoSel){videoSel.addEventListener('change',function(){
     if(preview&&videoSel.value){preview.style.display='';
@@ -326,12 +322,6 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
     });
   });
   updStart();
-  var startForm=document.getElementById('multiStartForm');
-  if(startForm){startForm.addEventListener('submit',function(ev){
-    var labelBox=startForm.querySelector('input[name="label_on"]');
-    if(labelBox&&!labelBox.checked&&!confirm('“Recorded video” লেখা বন্ধ রাখলে Facebook পেজের ক্ষতি হতে পারে। তবু চালু করবেন?')){ev.preventDefault();return;}
-    if(startBtn){startBtn.disabled=true;startBtn.textContent='লাইভ চালু হচ্ছে…';}
-  });}
   // reply targets + quick chips
   document.querySelectorAll('.reply-target').forEach(function(row){
     row.addEventListener('click',function(){
@@ -405,10 +395,8 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
       if(svg){svg.setAttribute('width','13');svg.setAttribute('height','13');}
     });
   }
-  var pollBusy=false;
   function pollComments(){
-    if(!document.getElementById('commentList')||pollBusy)return;
-    pollBusy=true;
+    if(!document.getElementById('commentList'))return;
     fetch('/admin/social/live/comments.json').then(function(r){return r.json();})
     .then(function(data){
       lastComments=data.comments||[];
@@ -429,9 +417,7 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
       if(health)health.textContent=multi.health_text||'';
       var sig=(multi.dests||[]).map(function(r){
         return r.destination+':'+r.status+':'+(r.can_restart?1:0);}).join('|');
-      if(window.__multiSig&&sig!==window.__multiSig){
-        try{if(replyText&&replyText.value)sessionStorage.setItem('liveReplyDraft',replyText.value);}catch(e){}
-        location.reload();return;}
+      if(window.__multiSig&&sig!==window.__multiSig){location.reload();return;}
       window.__multiSig=sig;
       (multi.dests||[]).forEach(function(r){
         var card=document.querySelector('[data-stat-dest="'+r.destination+'"]');
@@ -442,11 +428,8 @@ button[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.6)}
           if(el)el.textContent=r[pair[0]]==null?'—':bn(r[pair[0]]);
         });
       });
-    }).catch(function(){}).finally(function(){pollBusy=false;});
+    }).catch(function(){});
   }
-  try{var draft=sessionStorage.getItem('liveReplyDraft');
-    if(draft&&replyText&&!replyText.value){replyText.value=draft;}
-    sessionStorage.removeItem('liveReplyDraft');}catch(e){}
   if(document.getElementById('commentList')){
     pollComments();setInterval(pollComments,8000);
   }
