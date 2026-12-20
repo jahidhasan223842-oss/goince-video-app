@@ -3925,3 +3925,33 @@ Tests: 5 new in `tests/test_full_sweep.py`. Full suite **403 PASS**
 `frame-samples/full-sweep/{scheduled,library,control,live}_desktop.png`.
 Honest limits: dummy data/headless only — real key/token flows, real
 render/post/live still need donal's PC (`git pull` + restart).
+
+## 59. TIKTOK_PKCE_V1 — TikTok Connect PKCE fix (2026-12-21)
+
+Donal pasted the Sandbox Client Key/Secret and clicked Connect; TikTok
+rejected the authorize request: "Something went wrong ... code_challenge".
+Root cause: the developer app uses the Desktop platform (loopback
+redirect http://127.0.0.1:8787/...), and TikTok Login Kit for Desktop
+REQUIRES PKCE. The authorize URL carried no code_challenge.
+
+Fix (TikTok only; Facebook/Instagram/YouTube unchanged):
+- Connect generates a fresh code_verifier per attempt
+  (`secrets.token_urlsafe(64)` = 86 unreserved chars, inside TikTok's
+  43-128 rule), stores it only in the session OAuth state.
+- Authorize URL adds `code_challenge` + `code_challenge_method=S256`.
+  Per TikTok's Desktop docs the challenge is the HEX-encoded SHA256 of
+  the verifier — not RFC 7636 base64url; implemented exactly that way.
+- Callback passes the verifier to the token exchange, which sends
+  `code_verifier` to open.tiktokapis.com/v2/oauth/token/.
+- Missing verifier on callback: honest Bangla error ("আবার Connect
+  চাপুন"), no token call, no crash.
+
+Tests: 4 new in `tests/test_tiktok_pkce.py` (connect URL challenge =
+hex SHA256 of session verifier + S256, verifier length/charset/freshness
+and never in the URL, other platforms carry no PKCE params, token
+exchange sends verifier, missing verifier errors honestly); the older
+TikTok callback test now seeds a verifier like real Connect does.
+Full suite **407 PASS** (403 + 4), py_compile clean.
+Honest limits: mocked only — NOT live-verified. Donal: `git pull` +
+restart, then TikTok Connect again. Sandbox/unaudited posts may still
+stay private until TikTok Production audit approval.

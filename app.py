@@ -7834,7 +7834,22 @@ def _social_is_expired(acct):
 
 # -- OAuth ---------------------------------------------------------------
 
-def _social_auth_url(platform, client, state):
+# TIKTOK_PKCE_V1: TikTok Login Kit (Desktop platform, loopback redirect)
+# REQUIRES PKCE — without code_challenge TikTok shows "Something went
+# wrong ... code_challenge". Per TikTok's Desktop docs the challenge is
+# the HEX-encoded SHA256 of the verifier (not RFC 7636 base64url), with
+# code_challenge_method=S256, and the token exchange sends code_verifier.
+def _tiktok_pkce_pair():
+    """Return (code_verifier, code_challenge) for one TikTok connect."""
+    import hashlib
+    # token_urlsafe(64) -> 86 chars from [A-Za-z0-9_-], inside TikTok's
+    # 43-128 length and unreserved-character rules.
+    verifier = _admin_secrets.token_urlsafe(64)
+    challenge = hashlib.sha256(verifier.encode("ascii")).hexdigest()
+    return verifier, challenge
+
+
+def _social_auth_url(platform, client, state, code_verifier=""):
     from urllib.parse import urlencode
     redirect_uri = _social_redirect_uri(platform)
     client_id = str(client.get("client_id") or "").strip()
@@ -7845,11 +7860,17 @@ def _social_auth_url(platform, client, state):
             "scope": "pages_show_list,pages_manage_posts,pages_read_engagement,instagram_basic,instagram_content_publish",
         }))
     if platform == "tiktok":
-        return "https://www.tiktok.com/v2/auth/authorize/?" + urlencode({
+        import hashlib
+        params = {
             "client_key": client_id, "redirect_uri": redirect_uri,
             "state": state, "response_type": "code",
             "scope": "user.info.basic,video.upload,video.publish",
-        })
+        }
+        if code_verifier:
+            params["code_challenge"] = hashlib.sha256(
+                code_verifier.encode("ascii")).hexdigest()
+            params["code_challenge_method"] = "S256"
+        return "https://www.tiktok.com/v2/auth/authorize/?" + urlencode(params)
     if platform == "youtube":
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
             "client_id": client_id, "redirect_uri": redirect_uri,
@@ -7860,7 +7881,7 @@ def _social_auth_url(platform, client, state):
     return ""
 
 
-def _social_exchange_code(platform, client, code):
+def _social_exchange_code(platform, client, code, code_verifier=""):
     """Exchange an OAuth code for tokens. Returns (token_dict, error)."""
     redirect_uri = _social_redirect_uri(platform)
     client_id = str(client.get("client_id") or "").strip()
@@ -7877,11 +7898,15 @@ def _social_exchange_code(platform, client, code):
             return {"access_token": body["access_token"],
                     "expires_in": body.get("expires_in")}, None
         if platform == "tiktok":
+            if not code_verifier:
+                return None, ("TikTok যাচাইয়ের তথ্য (code_verifier) পাওয়া যায়নি — "
+                              "আবার Connect চাপুন।")
             resp = requests.post(
                 "https://open.tiktokapis.com/v2/oauth/token/",
                 data={"client_key": client_id, "client_secret": client_secret,
                       "code": code, "grant_type": "authorization_code",
-                      "redirect_uri": redirect_uri}, timeout=30)
+                      "redirect_uri": redirect_uri,
+                      "code_verifier": code_verifier}, timeout=30)
             body = _social_http_ok(resp)
             if resp.status_code != 200 or not isinstance(body.get("data"), dict) or not body["data"].get("access_token"):
                 return None, _social_error_text(body, f"TikTok token exchange ব্যর্থ (HTTP {resp.status_code})")
@@ -13871,8 +13896,12 @@ def _social_connect(platform):
         session["_admin_flash_message"] = "আগে " + _SOCIAL_PLATFORMS[platform]["label"] + "-এর Client ID ও Secret সংরক্ষণ করুন, তারপর Connect চাপুন।"
         return redirect(url_for("_admin_social_page"))
     state = _admin_secrets.token_urlsafe(24)
-    session["_social_oauth_state"] = {"platform": platform, "state": state}
-    return redirect(_social_auth_url(platform, client, state))
+    # TIKTOK_PKCE_V1: fresh verifier per connect attempt, kept only in
+    # the session until the callback exchanges the code.
+    code_verifier = _tiktok_pkce_pair()[0] if platform == "tiktok" else ""
+    session["_social_oauth_state"] = {"platform": platform, "state": state,
+                                      "code_verifier": code_verifier}
+    return redirect(_social_auth_url(platform, client, state, code_verifier))
 
 
 @app.route("/admin/social/callback/<platform>", methods=["GET"])
@@ -13897,7 +13926,9 @@ def _social_callback(platform):
         session["_admin_flash_message"] = "Provider থেকে কোনো code আসেনি — আবার Connect চাপুন।"
         return redirect(url_for("_admin_social_page"))
     client = _social_meta_client(platform)
-    tokens, err = _social_exchange_code(platform, client, code)
+    tokens, err = _social_exchange_code(
+        platform, client, code,
+        code_verifier=str(saved_state.get("code_verifier") or ""))
     if err:
         session["_admin_flash_message"] = "Token নেওয়া যায়নি: " + _social_clean_log(err)[:300]
         return redirect(url_for("_admin_social_page"))

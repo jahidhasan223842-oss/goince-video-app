@@ -161,7 +161,10 @@ class SocialMediaTests(unittest.TestCase):
     def _start_oauth(self, platform):
         """Prime the session state the callback checks, like /connect does."""
         with self.client.session_transaction() as sess:
-            sess["_social_oauth_state"] = {"platform": platform, "state": "STATE-DUMMY"}
+            sess["_social_oauth_state"] = {
+                "platform": platform, "state": "STATE-DUMMY",
+                # TIKTOK_PKCE_V1: connect stores a verifier for TikTok.
+                "code_verifier": "v" * 64 if platform == "tiktok" else ""}
 
     # -- pages / auth ------------------------------------------------------
     def test_sidebar_and_pages_logged_in_anon_redirect(self):
