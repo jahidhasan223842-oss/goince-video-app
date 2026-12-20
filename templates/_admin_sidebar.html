@@ -31,6 +31,7 @@
 <div class="scrim" id="navScrim"></div>
 <aside class="sidebar" id="adminSidebar">
 <div class="brand">AI Video Studio<small>ভিডিও বানানো ও পোস্টের প্যানেল</small></div>
+<div class="sidebar-scroll">
 <div class="navlabel">কাজ</div>
 <nav>
 <a href="/admin/control" class="{% if request.path == '/admin/control' %}active{% endif %}">{{ icon('grid') }}ড্যাশবোর্ড</a>
@@ -59,6 +60,7 @@
 <a href="/admin/backup" class="{% if request.path == '/admin/backup' %}active{% endif %}">{{ icon('archive') }}ব্যাকআপ</a>
 <a href="/admin/security" class="{% if request.path == '/admin/security' %}active{% endif %}">{{ icon('shield') }}নিরাপত্তা</a>
 </nav>
+</div>
 <div class="sidebar-foot">
 <form method="post" action="/admin/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}">
 <button type="submit" class="secondary logout-btn">{{ icon('logout') }}লগআউট</button></form>

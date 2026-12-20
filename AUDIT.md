@@ -3832,3 +3832,55 @@ path (post-now, scheduled, bulk, history retry all identical):
   VM's Noto renders it 8-like). Not live-verified on donal's PC —
   `git pull` + restart, open /admin/social, check stat numbers against
   his accounts/history, Test one account, open a connect fold.
+
+## 57. Fixed admin sidebar (SIDEBAR_FIXED_V1, 2026-12-20)
+
+- **What donal reported:** with the left admin sidebar marked in red,
+  scrolling down a long page made the marked part hide / move up; it
+  must not move up ("nicer dike asle mark kora part ta hide hoye jay
+  mane upre uthe jay, eta jeno upre chole na jay").
+- **Root cause reproduced:** the desktop sidebar was
+  `position:sticky; top:0; height:100vh`, but the shared shell also
+  sets `overflow-x:hidden` on `html,body`. In Chromium at 1440×900 on
+  `/admin/social`, scrolling to the bottom (scrollY 1974) moved the
+  sidebar to y=-1974 — completely above the viewport. The sticky rule
+  was therefore not doing what its name promised.
+- **Fix:** the shared desktop sidebar is now viewport-fixed
+  (`position:fixed; top/left/bottom:0; width:262px; height:100dvh`)
+  on every admin shell page (dashboard, generate, batch, social,
+  post, scheduled, live, history and settings). `.shell` reserves the
+  same 262px with left padding, so main content never slides under
+  the sidebar and its centred max-width layout is unchanged.
+- **Internal menu scroll + pinned logout:** the menu groups now live
+  in `.sidebar-scroll` (`flex:1; min-height:0; overflow-y:auto;
+  overscroll-behavior:contain`); brand stays at the top and the
+  logout footer is a non-scrolling flex item pinned to the bottom.
+  At 1440×520 with the page scrolled 900px and the menu scrolled to
+  its end, sidebar y=0/height=520 and logout bottom=520.
+- **Mobile:** the off-canvas drawer behaviour is unchanged (fixed,
+  translateX(-105%) closed, translateX(0) open, scrim, internal menu
+  scroll, logout pinned). The mobile topbar had the same broken
+  sticky dependency, so it is now fixed too and the shell reserves
+  its 63px height; after scrolling 900px at 390×844 the hamburger is
+  still at y=10, opens the drawer, and a sidebar link click reaches
+  the scheduled page.
+- **Verification:** headless Chromium with dummy accounts — desktop
+  1440×900 top and fully scrolled (sidebar x/y/width/height/bottom
+  identical: 0/0/262/900/900; logout bottom 900; 0px horizontal
+  overflow), coordinate click on the sidebar post link while scrolled
+  (no scroll-into-view), short-viewport internal menu scroll, mobile
+  390×844 closed/open while scrolled. Screenshots:
+  `frame-samples/sidebar-fixed/{before,after}_desktop_{top,scrolled}.png`,
+  `after_desktop_short_internal.png`,
+  `after_mobile_{closed,open_scrolled}.png`.
+- **Tests:** 4 new in `tests/test_sidebar_fixed.py` (desktop fixed
+  rule + reserved shell width, internal menu scroll/pinned logout,
+  mobile drawer/topbar, fixed sidebar present on dashboard/generate/
+  batch/social/post/scheduled/live/history); the older motion-effects
+  sidebar assertion updated from sticky to fixed. Full suite
+  **398 PASS** (394 + 4), `py_compile` clean.
+- **Honest limits:** verified in headless Chromium with dummy data,
+  not yet on donal's PC/Brave — `git pull` + restart, scroll to the
+  bottom of /admin/social, and confirm the marked sidebar and logout
+  stay in place. On short windows the lower menu items are reached by
+  scrolling inside the sidebar, by design, so logout never leaves.

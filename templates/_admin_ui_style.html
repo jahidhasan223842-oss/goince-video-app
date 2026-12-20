@@ -2,7 +2,7 @@
 /* MIDNIGHT_NEON_V1 + ADMIN_UI_FIX_V1: donal-chosen Midnight Neon theme,
    cleaned up — one icon set, Bangla headings, quiet secondary buttons,
    styled uploads/toggles, mobile drawer. Design only. */
-:root{color-scheme:dark;--bg:#070b1e;--side:rgba(10,14,36,.94);--card:rgba(17,23,52,.82);
+:root{color-scheme:dark;--sidebar-w:262px;--bg:#070b1e;--side:rgba(10,14,36,.94);--card:rgba(17,23,52,.82);
 --inner:rgba(9,13,34,.75);--line:rgba(103,232,249,.16);--text:#eef2ff;--muted:#9aa7cf;
 --blue:#67e8f9;--green:#4ade80;--violet:#8b5cf6;--magenta:#ec4899;--amber:#fbbf24;--red:#fda4af;
 --grad:linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899);
@@ -18,12 +18,17 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
 background:linear-gradient(rgba(103,232,249,.045) 1px,transparent 1px),
 linear-gradient(90deg,rgba(103,232,249,.045) 1px,transparent 1px);background-size:44px 44px}
 a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
-.shell{min-height:100vh;display:grid;grid-template-columns:262px minmax(0,1fr);position:relative;z-index:1}
-/* SIDEBAR_STICKY_V1: menu stays visible while the page scrolls (desktop). */
-.sidebar{background:var(--side);border-right:1px solid var(--line);padding:24px 16px 18px;
-position:sticky;top:0;align-self:start;height:100vh;overflow-y:auto;backdrop-filter:blur(12px);
-display:flex;flex-direction:column}
-.brand{padding:2px 8px 13px;font-weight:800;font-size:18px;line-height:1.2;letter-spacing:.2px;
+.shell{min-height:100vh;padding-left:var(--sidebar-w);position:relative;z-index:1}
+/* SIDEBAR_FIXED_V1: the desktop menu is viewport-fixed and never scrolls
+   away with the page. Sticky was unreliable here because html/body use
+   overflow-x:hidden; fixed positioning removes that dependency. The
+   shell reserves the same width so main content never slides under it. */
+.sidebar{background:var(--side);border-right:1px solid var(--line);padding:24px 16px 0;
+position:fixed;top:0;left:0;bottom:0;width:var(--sidebar-w);height:100vh;height:100dvh;
+z-index:60;overflow:hidden;backdrop-filter:blur(12px);display:flex;flex-direction:column}
+.sidebar-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:2px}
+.brand{flex:0 0 auto;padding:2px 8px 13px;font-weight:800;font-size:18px;line-height:1.2;letter-spacing:.2px;
 border-bottom:1px solid var(--line);margin-bottom:4px;
 background:linear-gradient(90deg,#67e8f9,#a78bfa,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
 .brand small{display:block;color:var(--muted);-webkit-text-fill-color:var(--muted);font-size:12px;font-weight:400;margin-top:4px}
@@ -35,7 +40,7 @@ nav a.active{background:var(--grad);color:#fff;font-weight:700;box-shadow:0 8px 
 nav a.active svg{opacity:1}
 nav a:hover{background:rgba(139,92,246,.16);color:#fff;text-decoration:none}
 nav a.active:hover{background:var(--grad)}
-.sidebar-foot{margin-top:auto;padding:12px 0 2px;border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--side)}
+.sidebar-foot{flex:0 0 auto;margin-top:0;padding:12px 0 14px;border-top:1px solid var(--line);background:var(--side)}
 .sidebar-foot form{margin:0}
 .logout-btn{width:100%;justify-content:flex-start;gap:11px}
 .logout-btn svg{width:18px;height:18px}
@@ -184,9 +189,9 @@ input[type=range]{padding:0;min-height:32px;accent-color:#8b5cf6;background:tran
 background:rgba(139,92,246,.18);border:1px solid rgba(139,92,246,.4);color:#ddd6fe}
 .scrim{display:none}
 @media(max-width:860px){
-.shell{grid-template-columns:1fr}
-.topbar{display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:60;
-padding:10px 14px;background:var(--side);border-bottom:1px solid var(--line);backdrop-filter:blur(12px)}
+.shell{padding-left:0;padding-top:63px}
+.topbar{display:flex;align-items:center;gap:12px;position:fixed;top:0;left:0;right:0;z-index:60;
+min-height:63px;padding:10px 14px;background:var(--side);border-bottom:1px solid var(--line);backdrop-filter:blur(12px)}
 .topbar .topbar-brand{font-weight:800;font-size:16px;
 background:linear-gradient(90deg,#67e8f9,#a78bfa,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
 .hamburger{width:42px;height:42px;min-height:42px;padding:0;border-radius:11px}
@@ -197,7 +202,7 @@ body.nav-open .sidebar{transform:translateX(0)}
 .scrim{display:block;position:fixed;inset:0;background:rgba(3,6,18,.66);z-index:65;opacity:0;pointer-events:none;transition:opacity .22s}
 body.nav-open .scrim{opacity:1;pointer-events:auto}
 .sidebar{padding-bottom:0}
-.sidebar-foot{position:sticky;bottom:0;margin-top:auto;padding:12px 0 14px;background:var(--side);z-index:2}
+.sidebar-foot{padding:12px 0 14px;background:var(--side);z-index:2}
 .main{padding:20px 13px 44px}
 h1{font-size:23px}.card{padding:17px 15px}
 .grid{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}

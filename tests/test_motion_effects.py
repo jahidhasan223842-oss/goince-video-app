@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for MOTION_EFFECTS_ALL_V1 + MOTION_PREVIEW_V1 + SIDEBAR_STICKY_V1
+"""Tests for MOTION_EFFECTS_ALL_V1 + MOTION_PREVIEW_V1 + SIDEBAR_FIXED_V1
 + VOICE_PROVIDERS_REMOVED_V1.
 
 Proves (offline, dummy data only — no network, no real key):
@@ -10,7 +10,7 @@ Proves (offline, dummy data only — no network, no real key):
 - the generate + batch pages list all 20 presets with a live preview box
   per scene, and no longer offer ElevenLabs / Google Cloud / Vexyl /
   Custom voices,
-- the admin sidebar is sticky (stays visible while the page scrolls),
+- the admin sidebar is fixed (stays visible while the page scrolls),
 - real FFmpeg zoompan clips for 3 presets actually move differently
   (pan_left moves across frames, zoom_in_fast zooms, static is frozen).
 Run:  PYTHONPATH=/tmp/pylibs python3 -m unittest tests.test_motion_effects -v
@@ -267,12 +267,12 @@ class MotionEffectsTests(unittest.TestCase):
                           f"{path} must label Off clearly")
 
     # -- 4. sidebar stays visible while the page scrolls -----------------
-    def test_sidebar_is_sticky(self):
+    def test_sidebar_is_fixed(self):
         self._login()
         page = self.client.get("/admin/batch")
         html = page.get_data(as_text=True)
-        self.assertIn("SIDEBAR_STICKY_V1", html)
-        self.assertIn("position:sticky", html)
+        self.assertIn("SIDEBAR_FIXED_V1", html)
+        self.assertIn("position:fixed", html)
         self.assertIn("height:100vh", html)
         self.assertIn("overflow-y:auto", html)
 
