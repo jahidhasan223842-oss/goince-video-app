@@ -3955,3 +3955,32 @@ Full suite **407 PASS** (403 + 4), py_compile clean.
 Honest limits: mocked only — NOT live-verified. Donal: `git pull` +
 restart, then TikTok Connect again. Sandbox/unaudited posts may still
 stay private until TikTok Production audit approval.
+
+## 60. TIKTOK_TOKEN_FLAT_V1 — TikTok token response parsing fix (2026-12-21)
+
+After the PKCE fix, Connect reached the token exchange and failed:
+"Token নেওয়া যায়নি: TikTok token exchange ব্যর্থ (HTTP 200)".
+Root cause: `_social_exchange_code` expected `body["data"]["access_token"]`,
+but TikTok POST open.tiktokapis.com/v2/oauth/token/ returns FLAT JSON
+on success {access_token, expires_in, open_id, refresh_token,
+refresh_expires_in, scope, token_type} and flat
+{error, error_description, log_id} on failure (verified against TikTok
+developer docs, "Get a User Access Token"). HTTP 200 with a valid flat
+token was therefore reported as failure.
+
+Fix:
+- `_tiktok_token_payload()` parses the flat body first, falls back to a
+  data-wrapped body; used by BOTH token exchange and token refresh
+  (refresh had the same bug).
+- `_tiktok_token_error()` surfaces "error: error_description" exactly
+  instead of generic "HTTP 200"; no tokens/secrets in errors.
+- `refresh_expires_in` is returned and stored as `refresh_expires_at`
+  on the account (connect + refresh).
+
+Tests: 3 new in `tests/test_tiktok_pkce.py` (flat success incl.
+refresh_expires_in, error body surfaces invalid_grant description,
+missing token honest error); data-wrapped success already covered.
+Full suite **410 PASS** (407 + 3), py_compile clean.
+Honest limits: mocked only — NOT live-verified. Donal: `git pull` +
+restart, then TikTok Connect again. Sandbox/unaudited posts may still
+stay private until TikTok Production audit approval.

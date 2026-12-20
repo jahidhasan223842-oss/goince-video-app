@@ -7881,6 +7881,36 @@ def _social_auth_url(platform, client, state, code_verifier=""):
     return ""
 
 
+def _tiktok_token_payload(body):
+    """TikTok /v2/oauth/token/ success body is FLAT JSON
+    {access_token, expires_in, open_id, refresh_token,
+    refresh_expires_in, scope, token_type} — no "data" wrapper
+    (unlike user/info). Accept the flat body first, fall back to a
+    data-wrapped body. Returns {} when no token is present."""
+    if not isinstance(body, dict):
+        return {}
+    if body.get("access_token"):
+        return body
+    data = body.get("data")
+    if isinstance(data, dict) and data.get("access_token"):
+        return data
+    return {}
+
+
+def _tiktok_token_error(body, default):
+    """TikTok token failure body is flat {error, error_description,
+    log_id}. Surface "error: error_description" exactly; never
+    include tokens/secrets (they are not in this body)."""
+    if isinstance(body, dict):
+        for src in (body, body.get("data") if isinstance(body.get("data"), dict) else {}):
+            err = src.get("error")
+            desc = str(src.get("error_description") or "").strip()
+            if isinstance(err, str) and err:
+                return f"{err}: {desc}"[:500] if desc else err
+            if desc:
+                return desc[:500]
+    return _social_error_text(body, default)
+
 def _social_exchange_code(platform, client, code, code_verifier=""):
     """Exchange an OAuth code for tokens. Returns (token_dict, error)."""
     redirect_uri = _social_redirect_uri(platform)
@@ -7908,11 +7938,14 @@ def _social_exchange_code(platform, client, code, code_verifier=""):
                       "redirect_uri": redirect_uri,
                       "code_verifier": code_verifier}, timeout=30)
             body = _social_http_ok(resp)
-            if resp.status_code != 200 or not isinstance(body.get("data"), dict) or not body["data"].get("access_token"):
-                return None, _social_error_text(body, f"TikTok token exchange ব্যর্থ (HTTP {resp.status_code})")
-            d = body["data"]
+            d = _tiktok_token_payload(body)
+            if resp.status_code != 200 or not d:
+                return None, _tiktok_token_error(
+                    body, f"TikTok token exchange ব্যর্থ (HTTP {resp.status_code})")
             return {"access_token": d["access_token"], "refresh_token": d.get("refresh_token"),
-                    "expires_in": d.get("expires_in"), "open_id": d.get("open_id"),
+                    "expires_in": d.get("expires_in"),
+                    "refresh_expires_in": d.get("refresh_expires_in"),
+                    "open_id": d.get("open_id"),
                     "scope": d.get("scope")}, None
         if platform == "youtube":
             resp = requests.post(
@@ -8142,13 +8175,16 @@ def _social_refresh_token(acct, data):
                 "client_secret": str(client.get("client_secret") or "").strip(),
                 "grant_type": "refresh_token", "refresh_token": refresh}, timeout=30)
             body = _social_http_ok(resp)
-            if resp.status_code != 200 or not isinstance(body.get("data"), dict) or not body["data"].get("access_token"):
-                return None, _social_error_text(body, "TikTok token refresh ব্যর্থ — আবার Connect করুন।")
-            d = body["data"]
+            d = _tiktok_token_payload(body)
+            if resp.status_code != 200 or not d:
+                return None, _tiktok_token_error(
+                    body, "TikTok token refresh ব্যর্থ — আবার Connect করুন।")
             _social_update_account(data, acct["id"], {
                 "access_token": d["access_token"],
                 "refresh_token": d.get("refresh_token") or refresh,
-                "expires_at": time.time() + int(d.get("expires_in") or 86400)})
+                "expires_at": time.time() + int(d.get("expires_in") or 86400),
+                "refresh_expires_at": (time.time() + int(d["refresh_expires_in"]))
+                if d.get("refresh_expires_in") else acct.get("refresh_expires_at")})
             return d["access_token"], None
     except Exception as exc:
         return None, "Token refresh-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
@@ -14006,6 +14042,8 @@ def _social_callback(platform):
                 "label": str(user.get("display_name") or open_id), "remote_id": open_id,
                 "access_token": token, "refresh_token": tokens.get("refresh_token"),
                 "expires_at": time.time() + int(tokens.get("expires_in") or 86400),
+                "refresh_expires_at": (time.time() + int(tokens["refresh_expires_in"]))
+                if tokens.get("refresh_expires_in") else None,
                 "extra": tt_extra}])
             session["_admin_flash_message"] = "TikTok অ্যাকাউন্ট যুক্ত হয়েছে।"
         elif platform == "youtube":

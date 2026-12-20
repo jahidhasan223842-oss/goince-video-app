@@ -143,6 +143,47 @@ class TikTokPkceTests(unittest.TestCase):
         self.assertIn("আবার Connect চাপুন", err)
         post.assert_not_called()
 
+    def _exchange(self, body, status=200):
+        with self.app.app.test_request_context("/"):
+            with mock.patch.object(
+                    self.app.requests, "post",
+                    return_value=FakeResponse(status, body)):
+                return self.app._social_exchange_code(
+                    "tiktok",
+                    {"client_id": "TT-KEY-DUMMY",
+                     "client_secret": "TT-SECRET-DUMMY"},
+                    "CODE-DUMMY", code_verifier="v" * 64)
+
+    def test_token_exchange_flat_success(self):
+        # Real TikTok /v2/oauth/token/ success body is FLAT (no data).
+        tokens, err = self._exchange({
+            "access_token": "TT-ACCESS-DUMMY", "expires_in": 86400,
+            "open_id": "tt-open-1", "refresh_token": "TT-REFRESH-DUMMY",
+            "refresh_expires_in": 31536000,
+            "scope": "user.info.basic,video.publish",
+            "token_type": "Bearer"})
+        self.assertIsNone(err)
+        self.assertEqual(tokens["access_token"], "TT-ACCESS-DUMMY")
+        self.assertEqual(tokens["refresh_token"], "TT-REFRESH-DUMMY")
+        self.assertEqual(tokens["refresh_expires_in"], 31536000)
+        self.assertEqual(tokens["open_id"], "tt-open-1")
+
+    def test_token_exchange_error_surfaces_description(self):
+        tokens, err = self._exchange({
+            "error": "invalid_grant",
+            "error_description": "Authorization code is expired.",
+            "log_id": "LOGDUMMY"}, status=200)
+        self.assertIsNone(tokens)
+        self.assertEqual(
+            err, "invalid_grant: Authorization code is expired.")
+        self.assertNotIn("TT-SECRET-DUMMY", err)
+
+    def test_token_exchange_missing_token_honest_error(self):
+        tokens, err = self._exchange({"unexpected": True}, status=200)
+        self.assertIsNone(tokens)
+        self.assertIn("TikTok token exchange", err)
+        self.assertIn("HTTP 200", err)
+
 
 if __name__ == "__main__":
     unittest.main()
