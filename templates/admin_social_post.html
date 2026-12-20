@@ -150,7 +150,6 @@ details.section summary{display:flex;align-items:center;gap:10px}
 .select-all-row{display:flex;align-items:center;gap:10px;margin:8px 0 12px;cursor:pointer}.sp-thumbsrc{grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:760px){.sp-thumbsrc{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.sp-dest{grid-template-columns:repeat(2,minmax(0,1fr))}.sp-dest-row{min-height:118px;padding:14px 8px}.sp-dest-row .sp-avatar-wrap{width:44px;height:44px}}
 </style>
-{% if message %}<div class="card">{{ message }}</div>{% endif %}
 {% if results %}
 <div class="card"><h2>ফলাফল</h2>
 {{ result_rows(results) }}

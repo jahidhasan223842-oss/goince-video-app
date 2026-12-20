@@ -3884,3 +3884,44 @@ path (post-now, scheduled, bulk, history retry all identical):
   bottom of /admin/social, and confirm the marked sidebar and logout
   stay in place. On short windows the lower menu items are reached by
   scrolling inside the sidebar, by design, so logout never leaves.
+
+## 58. FULL_SWEEP_V1 — full-app issue sweep (2026-12-20)
+
+Donal asked "r kono issue ache ki?" Every admin page was run in
+scratch with dummy connected data at 1440 + 390 (dashboard, generate,
+batch, library, jobs, social, post, scheduled, history, live, BGM,
+logo, API settings, API test, voice, usage, backup, security, video
+settings, login), controls click-tested, empty states checked, server
+log inspected. All pages 200 and 0px overflow except the faults below.
+
+Faults found and fixed:
+- **Scheduled page 500 on old/partial records:** a stored post missing
+  `scheduled_at_text` (or `scheduled_at`) crashed the whole page
+  (Jinja UndefinedError / float(None)). `_schedule_load()` now
+  normalises every record (defaults + derived Dhaka text + numeric
+  epoch, non-dict rows dropped) so old data can never break the page.
+- **Duplicate message:** jobs, library, history, live and post
+  templates rendered `message` again on top of admin_base's notice.
+  Removed; base renders it once.
+- **Dashboard "পোস্ট হয়েছে" wrong:** counted only scheduled-sent
+  posts (post-now posts showed 0) and its link went to scheduled.
+  Now counts successful post-history entries; link goes to history.
+- **Huge checkboxes:** global input padding made every checkbox a big
+  grey box (library select-all worst, also flex-stretched). Checkbox/
+  radio now 18px, padding 0; library select-all flex-fixed, label
+  no-wrap.
+- **Library English leftovers:** kind labels Video/Audio/Image/Text/
+  Saved Script → Bangla; stats/size/date/count now Bangla digits.
+- **Live destination cards** unequal height with empty pits → grid
+  stretch + card height 100%.
+
+Checked OK: no dead controls (folds/tabs/chips/select-all/ticks work),
+no console pageerrors, empty states present, sidebar/topbar fixed on
+all pages, no stale TODO/developer text. Frame-thumbnail 404 console
+noise only when a video file is missing/invalid (placeholder shows).
+
+Tests: 5 new in `tests/test_full_sweep.py`. Full suite **403 PASS**
+(398 + 5), py_compile clean. Screenshots:
+`frame-samples/full-sweep/{scheduled,library,control,live}_desktop.png`.
+Honest limits: dummy data/headless only — real key/token flows, real
+render/post/live still need donal's PC (`git pull` + restart).

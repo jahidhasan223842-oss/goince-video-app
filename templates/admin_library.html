@@ -9,7 +9,8 @@
 .library-stat strong{display:block;font-size:23px;margin-top:5px}
 .library-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0}
 .library-tools input,.library-tools select{margin:0}
-.select-all{display:inline-flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-weight:600}
+.select-all{display:inline-flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-weight:600;white-space:nowrap} /* FULL_SWEEP_V1 */
+.library-tools input[type=checkbox]{flex:0 0 auto;width:18px;height:18px;min-width:0;padding:0}
 .select-all input{width:18px;height:18px;margin:0}
 .library-tools input,.library-tools select{background:var(--inner);color:var(--text);border:1px solid var(--line);padding:10px;border-radius:8px;min-height:40px}
 .library-tools input{flex:2 1 220px;min-width:190px}
@@ -23,13 +24,12 @@
 @media(max-width:700px){.library-table th:nth-child(3),.library-table td:nth-child(3){display:none}}
 </style>
 
-{% if message %}<div class="card">{{ message }}</div>{% endif %}
 
 <div class="library-stats">
-  <div class="library-stat"><span class="library-muted">মোট ফাইল</span><strong>{{ totals.files }}</strong></div>
-  <div class="library-stat"><span class="library-muted">ভিডিও</span><strong>{{ totals.videos }}</strong></div>
-  <div class="library-stat"><span class="library-muted">সংরক্ষিত স্ক্রিপ্ট</span><strong>{{ totals.scripts }}</strong></div>
-  <div class="library-stat"><span class="library-muted">মোট সাইজ</span><strong>{{ totals.size_mb }} MB</strong></div>
+  <div class="library-stat"><span class="library-muted">মোট ফাইল</span><strong>{{ totals.files|bn }}</strong></div>
+  <div class="library-stat"><span class="library-muted">ভিডিও</span><strong>{{ totals.videos|bn }}</strong></div>
+  <div class="library-stat"><span class="library-muted">সংরক্ষিত স্ক্রিপ্ট</span><strong>{{ totals.scripts|bn }}</strong></div>
+  <div class="library-stat"><span class="library-muted">মোট সাইজ</span><strong>{{ totals.size_mb|bn }} MB</strong></div>
 </div>
 
 {% if product_counts %}
@@ -41,7 +41,7 @@
     <tbody>
     {% for row in product_counts %}
       <tr><td>{% if row.title %}{{ row.title }}<br>{% endif %}<span class="library-muted">{{ row.url }}</span></td>
-      <td><strong>{{ row.count }}টা</strong></td></tr>
+      <td><strong>{{ row.count|bn }}টা</strong></td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -119,8 +119,8 @@
                 <span class="library-muted">লেখার ফাইল</span>
               {% endif %}
             </td>
-            <td>{{ f.size_mb }} MB</td>
-            <td>{{ f.updated }}</td>
+            <td>{{ f.size_mb|bn }} MB</td>
+            <td>{{ f.updated|bn }}</td>
           </tr>
         {% endfor %}
         </tbody>
@@ -160,7 +160,7 @@
   const bulkBtn=document.getElementById('bulkDeleteBtn');
   function updateCount(){
     const n=table.querySelectorAll('.file-check:checked').length;
-    count.textContent=n+'টি বাছা হয়েছে';
+    count.textContent=String(n).replace(/[0-9]/g,d=>'০১২৩৪৫৬৭৮৯'[d])+'টি বাছা হয়েছে';
     if(bulkBtn)bulkBtn.disabled=n===0;
   }
   [search,type,sort].forEach(el=>el.addEventListener('input',update));

@@ -7116,6 +7116,18 @@ def _admin_control_data():
                 _dash_counts["posted"] += 1
     except Exception:
         pass
+    # FULL_SWEEP_V1: post-now posts live in history, not scheduled;
+    # count successful history entries (scheduled sends are recorded
+    # there too, so history is the single source when it has data).
+    try:
+        _hist_posted = sum(
+            1 for _e in _post_history()
+            if any(isinstance(_r, dict) and _r.get("ok")
+                   for _r in (_e.get("results") or [])))
+        if _hist_posted:
+            _dash_counts["posted"] = _hist_posted
+    except Exception:
+        pass
     try:
         _bgm_folder = _ADMIN_ROOT / "assets" / "bgm"
         if _bgm_folder.is_dir():
@@ -10636,6 +10648,27 @@ def _schedule_load():
         data = {}
     if not isinstance(data.get("posts"), list):
         data["posts"] = []
+    # FULL_SWEEP_V1: old/partial records must never crash the page.
+    posts = []
+    for post in data["posts"]:
+        if not isinstance(post, dict):
+            continue
+        post.setdefault("id", "")
+        post.setdefault("status", "scheduled")
+        post.setdefault("video", "")
+        post.setdefault("caption", "")
+        post.setdefault("title", "")
+        post.setdefault("note", "")
+        post.setdefault("error", "")
+        try:
+            post["scheduled_at"] = float(post.get("scheduled_at") or 0)
+        except (TypeError, ValueError):
+            post["scheduled_at"] = 0
+        if not post.get("scheduled_at_text"):
+            post["scheduled_at_text"] = _schedule_dhaka_text(
+                post.get("scheduled_at"))
+        posts.append(post)
+    data["posts"] = posts
     return data
 
 
@@ -15225,9 +15258,9 @@ _LIBRARY_ALLOWED_EXTENSIONS = {
 def _admin_library_rows():
     rows = []
     totals = {"files": 0, "videos": 0, "bytes": 0, "scripts": 0}
-    labels = {
-        "video": "Video", "audio": "Audio", "image": "Image",
-        "text": "Text / Narration", "script": "Saved Script",
+    labels = {  # FULL_SWEEP_V1: Bangla labels like the rest of admin
+        "video": "ভিডিও", "audio": "অডিও", "image": "ছবি",
+        "text": "লেখা / ভয়েসের লেখা", "script": "সংরক্ষিত স্ক্রিপ্ট",
     }
 
     for kind, extensions in _LIBRARY_ALLOWED_EXTENSIONS.items():
