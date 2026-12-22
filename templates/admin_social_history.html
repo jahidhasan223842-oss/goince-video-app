@@ -56,6 +56,21 @@
 <button type="submit" class="secondary">অবস্থা যাচাই করুন ({{ r.label }})</button>
 <span class="muted">Facebook-এ ভিডিওটি আসলেই প্রকাশিত কিনা যাচাই হবে; unpublished থাকলে একই ভিডিও publish হবে — আবার আপলোড হবে না।</span></form>
 {% endif %}{% endfor %}
+{% for r in e.results_display or [] %}{% if r.platform_key == "facebook" and r.state == "sent" %}
+<details class="thumb-change"><summary>থাম্বনেইল বদলান ({{ r.label }})</summary>
+<form method="post" action="/admin/social/history" enctype="multipart/form-data">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="fb_thumbnail">
+<input type="hidden" name="entry_id" value="{{ e.id }}">
+<input type="hidden" name="account_id" value="{{ r.account_id }}">
+<label class="switch-row"><input type="radio" name="thumb_source" value="photo"{% if not e.product_photo_url %} disabled{% endif %}> প্রোডাক্টের ছবি{% if not e.product_photo_url %} (এই পোস্টে ছবির লিংক নেই){% endif %}</label>
+<label class="switch-row"><input type="radio" name="thumb_source" value="framepick"> ভিডিওর ফ্রেম — কত সেকেন্ডে: <input type="number" name="cover_seconds" value="1" min="0" step="0.5" style="width:80px"></label>
+<label class="switch-row"><input type="radio" name="thumb_source" value="upload" checked> নিজের ছবি আপলোড (JPG/PNG, সর্বোচ্চ ২ MB): <input type="file" name="thumb_file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
+<button type="submit" class="secondary">থাম্বনেইল বদলান</button>
+<span class="muted">পোস্ট করা ভিডিওতেই নতুন থাম্বনেইল বসবে, আবার পোস্ট হবে না।</span></form></details>
+{% endif %}{% if r.platform_key in ("tiktok", "instagram") and r.state == "sent" %}
+<p class="muted">{{ r.label }}: পোস্ট করা ভিডিওর থাম্বনেইল/cover API দিয়ে বদলানো যায় না — TikTok/Instagram অ্যাপে পোস্ট খুলে বদলাতে হবে, যদি অ্যাপে সেই অপশন থাকে।</p>
+{% endif %}{% endfor %}
 {% if e.note %}<p class="muted">{{ e.note }}</p>{% endif %}
 {% if e.processing_labels %}<p class="muted">⚠️ প্রসেস হচ্ছে কিনা নিশ্চিত নয়: {{ e.processing_labels|join(", ") }} — আগে প্ল্যাটফর্মে গিয়ে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার পাঠালে দুইবার পোস্ট হয়ে যেতে পারে।</p>{% endif %}
 {% if e.retry_count or e.processing_labels %}

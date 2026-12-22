@@ -4101,3 +4101,23 @@ source still sends nothing (platform first frame) by design.
 Tests: test_fb_publish_verify mock updated for fallback POST;
 fb_publish + tiktok_chunk + social_media 66 tests OK. Mocked only —
 NOT live-verified until donal posts with a picked thumbnail.
+
+## 65. THUMB_CHANGE_V1 — change posted video thumbnail (2026-12-23)
+
+Donal: "post kora video er thamnel change korar option daw".
+History page: each sent Facebook result gets a "থাম্বনেইল বদলান"
+fold — product photo (disabled when the entry has no photo URL) /
+video frame at chosen second (clamped before end) / own JPG-PNG
+upload (<=2MB). _post_history_fb_thumbnail sets it on the SAME
+posted video via POST /{video-id}/thumbnails (is_preferred=true),
+verifies via thumbnails list, honest sent-vs-verified wording,
+note + chosen source persisted on the history entry. Failures
+(photo download, missing video file, bad upload, no token/remote
+id) say thumbnail was NOT changed, no silent fallback. TikTok /
+Instagram sent results show a plain note: posted cover cannot be
+changed via API, use the phone app if it offers it. THUMB_FIX_V1
+(b4cc7ee) untouched.
+Tests: tests/test_thumb_change.py (4: upload set+verify+is_preferred,
+photo failure honest/no POST, framepick clamp+unverified wording,
+template option+TikTok note) + fb_publish + tiktok_chunk = 17 OK
+mocked. NOT live-verified until donal pulls, restarts, changes one.

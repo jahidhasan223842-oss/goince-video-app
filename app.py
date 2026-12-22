@@ -10098,6 +10098,122 @@ def _post_history_fb_verify(entry_id, account_id=""):
                    "Facebook এখনো প্রসেস করছে।"))
 
 
+# THUMB_CHANGE_V1 (2026-12-23, donal: "post kora video er thamnel
+# change korar option daw"): change the thumbnail of an ALREADY
+# POSTED Facebook video from History. Source choices mirror the post
+# page: product photo / picked frame / own upload. Sets it via
+# POST /{video-id}/thumbnails (is_preferred=true) and verifies via
+# the thumbnails list — honest wording either way. TikTok and
+# Instagram have no API to change a posted video's cover; the
+# History page says so instead of offering a dead button.
+def _post_history_fb_thumbnail(entry_id, account_id="", source="photo",
+                               cover_ms=0, upload=None):
+    """Change one posted Facebook video's thumbnail. Returns (ok, msg)."""
+    entry = next((e for e in _post_history()
+                  if str(e.get("id")) == str(entry_id)), None)
+    if not entry:
+        return False, "হিস্ট্রির পোস্টটি পাওয়া যায়নি।"
+    results = entry.get("results") if isinstance(entry.get("results"), list) else []
+    target = None
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        key = str(r.get("platform_key") or
+                  str(r.get("account_id") or "").split(":", 1)[0])
+        if key != "facebook":
+            continue
+        if account_id and str(r.get("account_id") or "") != str(account_id):
+            continue
+        if _result_state(r) != "sent":
+            continue
+        target = r
+        break
+    if target is None:
+        return False, ("এই পোস্টে থাম্বনেইল বদলানোর মতো প্রকাশিত Facebook "
+                       "ভিডিও নেই।")
+    acct = _social_account(str(target.get("account_id") or ""))
+    if not acct:
+        return False, ("Facebook অ্যাকাউন্টটি পাওয়া যায়নি — আবার Connect "
+                       "করে তারপর চেষ্টা করুন।")
+    remote_id = _social_result_remote_id(
+        "facebook", target.get("url"), target.get("remote_id"))
+    if not remote_id:
+        return False, "ভিডিওর ID সংরক্ষিত নেই, তাই থাম্বনেইল বদলানো যায়নি।"
+    source = str(source or "photo").strip()
+    if source not in ("photo", "framepick", "upload"):
+        return False, "থাম্বনেইলের ধরন বাছুন — প্রোডাক্টের ছবি, ভিডিওর ফ্রেম, বা নিজের ছবি।"
+    thumb_path, delete_after = None, False
+    try:
+        if source == "photo":
+            thumb_path, dl_err = _social_download_product_photo(
+                str(entry.get("product_photo_url") or ""))
+            if thumb_path is None:
+                return False, ("প্রোডাক্টের ছবি আনা যায়নি (" + str(dl_err or "")
+                               + ") — থাম্বনেইল বদলানো হয়নি। অন্য ধরন বেছে চেষ্টা করুন।")
+            delete_after = True
+        elif source == "framepick":
+            video = str(entry.get("video") or "")
+            video_path = OUT / video
+            if not video or Path(video).name != video or not video_path.is_file():
+                return False, ("ভিডিও ফাইল পাওয়া যায়নি (" + video
+                               + ") — ফ্রেম থেকে থাম্বনেইল বানানো যাবে না। "
+                               "প্রোডাক্টের ছবি বা নিজের ছবি বাছুন।")
+            cover_ms = max(0, _safe_int(cover_ms, 0))
+            dur = _social_video_info(video_path).get("duration")
+            if dur:
+                cover_ms = min(cover_ms, max(0, int(dur * 1000) - 100))
+            thumb_path = _social_frame_at(video_path, cover_ms)
+            if thumb_path is None:
+                return False, ("বাছা ফ্রেম আনা যায়নি — থাম্বনেইল বদলানো হয়নি। "
+                               "অন্য সেকেন্ড বেছে চেষ্টা করুন।")
+        else:  # upload
+            thumb_path, up_err = _social_save_thumbnail(upload)
+            if up_err:
+                return False, up_err + " থাম্বনেইল বদলানো হয়নি।"
+            if thumb_path is None:
+                return False, "নিজের ছবি বেছে ফাইলটি দিন — থাম্বনেইল বদলানো হয়নি।"
+            delete_after = True
+        data = _social_load()
+        token, err = _social_access_token(acct, data)
+        if err:
+            return False, "থাম্বনেইল বদলানো যায়নি: " + str(err)
+        ok, terr = _social_facebook_thumbnail(token, remote_id, thumb_path)
+        note = _social_facebook_thumbnail_note(token, remote_id, ok, terr)
+    finally:
+        if delete_after and thumb_path is not None:
+            try:
+                Path(thumb_path).unlink()
+            except OSError:
+                pass
+    label = str(target.get("label") or "Facebook Page")
+    # Persist the honest note + chosen source on the history entry.
+    with _SOCIAL_PRO_LOCK:
+        hist = _social_pro_load(_POST_HISTORY_FILE, "posts")
+        for e in hist["posts"]:
+            if not isinstance(e, dict) or str(e.get("id")) != str(entry_id):
+                continue
+            rows = e.get("results") if isinstance(e.get("results"), list) else []
+            for r in rows:
+                if isinstance(r, dict) and str(r.get("account_id") or "") == \
+                        str(target.get("account_id") or ""):
+                    r["note"] = note
+                    break
+            e["thumb_source"] = source
+            if source == "framepick":
+                e["cover_ms"] = cover_ms
+            break
+        _social_pro_save(_POST_HISTORY_FILE, hist)
+    if ok and "যাচাই করা" in note:
+        return True, ("✅ “" + label + "”-এর পোস্ট করা ভিডিওর থাম্বনেইল "
+                      "বদলানো হয়েছে (Facebook-এ যাচাই করা)। Page-এ "
+                      "দেখতে একটু সময় লাগতে পারে।")
+    if ok:
+        return True, ("থাম্বনেইল পাঠানো হয়েছে “" + label + "”-এর ভিডিওতে, "
+                      "কিন্তু Facebook যাচাইয়ে এখনো দেখা যাচ্ছে না — "
+                      "কিছুক্ষণ পর Page-এ দেখে নিন।")
+    return False, "✕ থাম্বনেইল বদলানো যায়নি: " + str(terr or note)
+
+
 # SOCIAL_ADVANCED_POST_V1 (2026-12-19): advanced post composer.
 # Drafts + insights cache are local user data (chmod 600, gitignored,
 # no tokens). Insights are only ever provider-returned numbers; when a
@@ -14853,6 +14969,18 @@ def _admin_social_history_page():
             _ok, message = _post_history_retry(
                 request.form.get("entry_id", ""),
                 confirm_processing=request.form.get("confirm_processing") == "1")
+        elif request.form.get("action") == "fb_thumbnail":
+            # THUMB_CHANGE_V1: change a posted FB video's thumbnail.
+            try:
+                _cover_ms = int(float(request.form.get("cover_seconds") or 0) * 1000)
+            except (TypeError, ValueError):
+                _cover_ms = 0
+            _ok, message = _post_history_fb_thumbnail(
+                request.form.get("entry_id", ""),
+                request.form.get("account_id", ""),
+                source=request.form.get("thumb_source", "photo"),
+                cover_ms=max(0, _cover_ms),
+                upload=request.files.get("thumb_file"))
         elif request.form.get("action") == "fb_verify":
             # FB_PUBLISH_VERIFY_V1: rescue/re-check a Facebook video
             # in place — same video, never a re-upload.
