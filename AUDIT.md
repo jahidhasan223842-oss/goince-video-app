@@ -3984,3 +3984,44 @@ Full suite **410 PASS** (407 + 3), py_compile clean.
 Honest limits: mocked only — NOT live-verified. Donal: `git pull` +
 restart, then TikTok Connect again. Sandbox/unaudited posts may still
 stay private until TikTok Production audit approval.
+
+## 61. TIKTOK_DRAFT_V1 — TikTok draft-to-inbox posting (2026-12-22)
+
+Donal approved draft mode: unaudited Direct Post is private-only /
+may error on public @goince4, so the video goes to the TikTok
+inbox as a draft and he taps publish on the phone for a real
+public post. Verified against TikTok docs (Content Posting API,
+"Upload Content as a Draft" / "Upload a Video as a Draft",
+updated 2026-12-16): POST /v2/post/publish/inbox/video/init/ with
+source_info only (FILE_UPLOAD, video_size, chunk_size,
+total_chunk_count; scope video.upload), PUT chunks to upload_url,
+poll /v2/post/publish/status/fetch/ until SEND_TO_USER_INBOX.
+No post_info — caption/cover do not ride along. Limit: max 5
+pending drafts per 24h (spam_risk_too_many_pending_share).
+
+- Post page TikTok section: mode radio, draft default
+  ("Draft পাঠান (ফোনে পোস্ট করবেন) — সুপারিশ") vs direct
+  ("সরাসরি পোস্ট (audit ছাড়া private থাকবে)"), remembered in
+  localStorage goince_tt_mode + composer draft autosave.
+  Caption copy button for pasting on the phone.
+- tt_mode rides in per-platform fields: scheduled + weekly bulk
+  store it (bulk has its own radio); old scheduled records with
+  no tt_mode default to DRAFT (documented choice — direct would
+  silently go private). Claim-before-send / duplicate-skip /
+  no-double-send unchanged.
+- Draft success note + result/history badge: "TikTok inbox-এ
+  draft গেছে — ফোনে পোস্ট করুন", never "পোস্ট হয়েছে". History
+  shows the TikTok title copy button. Errors carry provider text;
+  the 5-draft limit is explained in Bangla. Processing-unknown
+  wording is draft-specific (check inbox before resending).
+- Direct mode unchanged (creator-info, privacy choice, cover).
+
+Tests: 6 new in tests/test_tiktok_draft.py (inbox payload without
+post_info, chunk PUT, SEND_TO_USER_INBOX wording, FAILED + 5-draft
+limit error, direct unchanged, mode default/old-record/bulk
+stored, UI wording); older direct-post tests now select direct mode
+explicitly. Full suite 416 PASS (410 + 6). Screenshots: frame-samples/tiktok-draft/
+post_tiktok_desktop.png + post_tiktok_mobile.png (verified
+visually). Honest limits: mocked only — NOT live-verified.
+Donal: git pull + restart, Connect TikTok first if not connected,
+post with draft mode, then phone inbox tap to publish.

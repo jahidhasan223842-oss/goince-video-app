@@ -477,7 +477,7 @@ class ScheduleFaultsTests(unittest.TestCase):
                 mock.patch("time.sleep", return_value=None):
             ok, _url, err, note, state = self.app._social_publish_one(
                 self._tiktok_acct(), ROOT / "output" / VIDEO1, "ক্যাপশন",
-                self.app._social_load(), {"title": "ক্যাপশন"})
+                self.app._social_load(), {"title": "ক্যাপশন", "mode": "direct"})
         self.assertTrue(ok, err)
         self.assertEqual(state, "sent")
         self.assertEqual(seen["init"]["post_info"]["privacy_level"],
@@ -497,7 +497,7 @@ class ScheduleFaultsTests(unittest.TestCase):
                 mock.patch("time.sleep", return_value=None):
             ok, _url, err, note, _state = self.app._social_publish_one(
                 self._tiktok_acct(), ROOT / "output" / VIDEO1, "ক্যাপশন",
-                self.app._social_load(), {"title": "ক্যাপশন"})
+                self.app._social_load(), {"title": "ক্যাপশন", "mode": "direct"})
         self.assertTrue(ok, err)
         self.assertEqual(seen["init"]["post_info"]["privacy_level"],
                          "PUBLIC_TO_EVERYONE")
@@ -508,7 +508,7 @@ class ScheduleFaultsTests(unittest.TestCase):
         seen = {}
         fake_post, _put = self._tiktok_router(seen, ["SELF_ONLY"])
         with mock.patch.object(self.app.requests, "post", side_effect=fake_post):
-            warning = self.app._tiktok_schedule_warning(["tiktok:tt1"])
+            warning = self.app._tiktok_schedule_warning(["tiktok:tt1"], "direct")
         self.assertIn("অডিট/অনুমোদিত নয়", warning)
         self.assertIn("TikTok অ্যাপে গিয়ে যাচাই করুন", warning)
 
@@ -571,7 +571,7 @@ class ScheduleFaultsTests(unittest.TestCase):
                 mock.patch("time.sleep", return_value=None):
             ok, _url, err, _note, state = self.app._social_publish_one(
                 self._tiktok_acct(), ROOT / "output" / VIDEO1, "ক্যাপশন",
-                self.app._social_load(), {"title": "ক্যাপশন"})
+                self.app._social_load(), {"title": "ক্যাপশন", "mode": "direct"})
         self.assertFalse(ok)
         self.assertEqual(state, "processing_unknown")
         self.assertIn("নিশ্চিত নয়", err)

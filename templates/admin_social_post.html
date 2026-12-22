@@ -245,12 +245,26 @@ details.section summary{display:flex;align-items:center;gap:10px}
 <button type="button" class="secondary" data-resync="instagram">ক্যাপশন থেকে আবার নিন</button>
 </div></details>
 <details class="section" data-platform="tiktok">
-<summary>{{ brand_logo('tiktok', 'logo-md') }} TikTok — শিরোনাম<span class="platform-status" data-platform-status="tiktok">ঠিক আছে</span></summary>
+<summary>{{ brand_logo('tiktok', 'logo-md') }} TikTok — Draft / সরাসরি পোস্ট ও শিরোনাম<span class="platform-status" data-platform-status="tiktok">ঠিক আছে</span></summary>
 <div class="content">
+<label>কীভাবে যাবে?</label>
+<label class="switch-row"><input type="radio" name="tt_mode" value="draft" {% if fields.tt_mode != "direct" %}checked{% endif %}> <b>Draft পাঠান (ফোনে পোস্ট করবেন) — সুপারিশ</b></label>
+<p class="muted">ভিডিও TikTok inbox-এ draft যাবে; ফোনে একবার চেপে পোস্ট করলেই public। ২৪ ঘণ্টায় সর্বোচ্চ ৫টা অপেক্ষমাণ draft। Caption draft-এর সঙ্গে যায় না — ফোনে বসাতে হবে, তাই নিচের শিরোনাম কপি করে রাখুন।</p>
+<label class="switch-row"><input type="radio" name="tt_mode" value="direct" {% if fields.tt_mode == "direct" %}checked{% endif %}> <b>সরাসরি পোস্ট (audit ছাড়া private থাকবে)</b></label>
 <label>শিরোনাম (TikTok Title, hashtag সহ) <span class="counter" data-counter-for="tt_title"></span></label>
 <textarea name="tt_title" id="tt_title" rows="4" maxlength="2200" data-limit="2200" data-utf16="1" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inner);color:var(--text);font:inherit">{{ fields.tt_title }}</textarea>
 <p class="muted">সর্বোচ্চ ২২০০ অক্ষর। #hashtag লিখলেই ট্যাগ হবে। কভার ভিডিওর ফ্রেম থেকেই হবে — আলাদা ছবি দেওয়া যায় না; উপরে "ভিডিও থেকে ফ্রেম বাছুন" বাছলে সেই ফ্রেমটিই TikTok কভার হবে।</p>
 <button type="button" class="secondary" data-resync="tiktok">ক্যাপশন থেকে আবার নিন</button>
+<button type="button" class="secondary" id="ttCopyTitle">শিরোনাম কপি করুন (ফোনে বসানোর জন্য)</button> <span class="muted" id="ttCopyDone"></span>
+<script>(function(){var saved=null;try{saved=localStorage.getItem("goince_tt_mode");}catch(e){}
+var radios=document.querySelectorAll('input[name="tt_mode"]');
+if(saved==="draft"||saved==="direct"){radios.forEach(function(r){r.checked=(r.value===saved);});}
+radios.forEach(function(r){r.addEventListener("change",function(){try{localStorage.setItem("goince_tt_mode",r.value);}catch(e){}});});
+var btn=document.getElementById("ttCopyTitle");
+if(btn){btn.addEventListener("click",function(){var t=document.getElementById("tt_title");var done=document.getElementById("ttCopyDone");
+function ok(){if(done)done.textContent="কপি হয়েছে ✓";}
+if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t?t.value:"").then(ok).catch(function(){if(t){t.select();document.execCommand("copy");ok();}});}
+else if(t){t.select();document.execCommand("copy");ok();}});}})();</script>
 </div></details>
 <details class="section" data-platform="youtube">
 <summary>{{ brand_logo('youtube', 'logo-md') }} YouTube — শিরোনাম, বিবরণ, ট্যাগ<span class="platform-status" data-platform-status="youtube">ঠিক আছে</span></summary>
@@ -989,7 +1003,7 @@ details.section summary{display:flex;align-items:center;gap:10px}
   }
   var draftTimer=null;
   function draftPayload(){
-    var fields={}; ["yt_title","yt_description","yt_tags","tt_title","ig_caption","fb_description","tg_caption"].forEach(function(id){var el=document.getElementById(id);fields[id]=el?el.value:"";});
+    var fields={}; ["yt_title","yt_description","yt_tags","tt_title","ig_caption","fb_description","tg_caption"].forEach(function(id){var el=document.getElementById(id);fields[id]=el?el.value:"";}); var ttm=document.querySelector('input[name="tt_mode"]:checked'); fields.tt_mode=ttm?ttm.value:"draft";
     var mode=document.querySelector('input[name="post_mode"]:checked');
     var thumb=document.querySelector('input[name="thumb_source"]:checked');
     return {video:($("#videoSelect")||{}).value||"",caption:($("#sharedCaption")||{}).value||"",

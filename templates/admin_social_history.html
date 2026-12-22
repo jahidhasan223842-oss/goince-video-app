@@ -43,6 +43,7 @@
 {% if e.title %}<p class="hist-file">{{ e.video }}</p>{% endif %}
 <p class="hist-meta"><span class="nowrap">{{ e.created_display }}</span> · {% if e.source == "scheduled" %}শিডিউল থেকে{% else %}সরাসরি পোস্ট{% endif %}{% if e.results_display %} · {% for r in e.results_display %}{{ brand_logo(r.platform_key, 'logo-sm') }} {% endfor %}{% endif %}</p>
 {% if e.caption %}<p class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ e.caption }}</p>{% endif %}
+{% if e.fields and e.fields.tt_mode != "direct" and e.fields.tt_title %}<p><button type="button" class="secondary tt-copy" data-copy="{{ e.fields.tt_title }}">TikTok শিরোনাম কপি করুন (ফোনে বসানোর জন্য)</button> <span class="muted tt-copy-done"></span></p>{% endif %}
 {% if e.error %}<p><span class="badge bad">✕ হয়নি</span> <span class="result-error">{{ e.error_bn }}</span></p>
 <details class="raw-error"><summary>আসল error দেখুন</summary><code>{{ e.error }}</code></details>{% endif %}
 {% if e.results_display %}{{ result_rows(e.results_display) }}{% endif %}
@@ -70,4 +71,5 @@
 </div>
 {% endfor %}
 </div>
+<script>document.querySelectorAll(".tt-copy").forEach(function(b){b.addEventListener("click",function(){var done=b.parentElement.querySelector(".tt-copy-done");function ok(){if(done)done.textContent="কপি হয়েছে ✓";}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(b.getAttribute("data-copy")||"").then(ok).catch(ok);}else{ok();}});});</script>
 {% endblock %}

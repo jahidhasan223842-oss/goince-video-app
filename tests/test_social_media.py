@@ -447,7 +447,7 @@ class SocialMediaTests(unittest.TestCase):
         with mock.patch.object(self.app.requests, "post", side_effect=fake_post), \
              mock.patch.object(self.app.requests, "put", side_effect=fake_put), \
              mock.patch("time.sleep", return_value=None):
-            resp = self._post_video(["tiktok:tt-open-1"])
+            resp = self._post_video(["tiktok:tt-open-1"], extra={"tt_mode": "direct"})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(len(puts), 1)  # small dummy file = one chunk
         self.assertTrue(puts[0]["range"].startswith("bytes 0-"))
@@ -645,7 +645,7 @@ class SocialMediaTests(unittest.TestCase):
         extra = {
             "yt_title": "YT Title Here", "yt_description": "YT Desc Here",
             "yt_tags": "bag sealer, kitchen",
-            "tt_title": "TT Title #fyp", "ig_caption": "IG Cap #goince",
+            "tt_title": "TT Title #fyp", "tt_mode": "direct", "ig_caption": "IG Cap #goince",
             "fb_description": "FB Desc Here", "tg_caption": "TG Cap Here",
         }
         with mock.patch.object(self.app.requests, "post", side_effect=fake_post), \
@@ -1415,7 +1415,7 @@ class SocialMediaTests(unittest.TestCase):
                 ["tiktok:tt-open-1", "youtube:UC123"],
                 extra={"thumb_source": "framepick", "cover_ms": "1000",
                        "yt_title": "YT Title", "yt_description": "YT Desc",
-                       "yt_tags": "", "tt_title": "TT Title"})
+                       "yt_tags": "", "tt_title": "TT Title", "tt_mode": "direct"})
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         # TikTok got the exact picked timestamp as its cover.

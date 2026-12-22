@@ -8486,6 +8486,7 @@ def _social_prefill_fields(caption, product_title):
         "yt_description": caption or "",
         "yt_tags": "",
         "tt_title": caption or "",
+        "tt_mode": "draft",
         "ig_caption": caption or "",
         "fb_description": caption or "",
         "tg_caption": caption or "",
@@ -8521,6 +8522,9 @@ def _social_fields_from_form(form, caption, product_title):
             # SCHEDULE_FIXES_V1: an old stored post with an odd field
             # value falls back to the caption default, never crashes.
             fields[key] = default
+    # TIKTOK_DRAFT_V1: draft (inbox) is the default — unaudited
+    # Direct Post is private-only. Missing/old value -> draft.
+    fields["tt_mode"] = "direct" if str(fields.get("tt_mode") or "").strip() == "direct" else "draft"
     limits = _SOCIAL_FIELD_LIMITS
     yt_title = fields["yt_title"]
     if len(yt_title) > limits["youtube"]["title"]:
@@ -8762,10 +8766,16 @@ def _tiktok_privacy_choice(options):
         + ")। TikTok অ্যাপে গিয়ে যাচাই করুন; অডিট হলে public পোস্ট হবে।")
 
 
-def _tiktok_schedule_warning(account_ids):
+def _tiktok_schedule_warning(account_ids, tt_mode="draft"):
     """Bangla warning when a chosen TikTok account cannot post public
     yet — shown at schedule time (and the publish note repeats it).
     Read-only creator-info check; never blocks scheduling."""
+    if tt_mode != "direct":
+        # only note when a TikTok account is actually chosen
+        if not any(str((_social_account(a) or {}).get("platform") or "") == "tiktok" for a in account_ids or []):
+            return ""
+        return ("TikTok-এ draft যাবে — ফোনে TikTok inbox খুলে পোস্ট "
+                "করলেই public হবে (২৪ ঘণ্টায় সর্বোচ্চ ৫টা অপেক্ষমাণ draft)।")
     warnings = []
     data = None
     for aid in account_ids or []:
@@ -9185,12 +9195,84 @@ def _social_publish_instagram(acct, video_path, caption, data, meta=None):
         return False, None, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
 
 
+def _tiktok_draft_error(body, default):
+    """Provider error text + the 5-pending-drafts explanation."""
+    text = _social_error_text(body, default)
+    blob = str(body or "")
+    if "spam_risk_too_many_pending_share" in blob or "too_many_pending" in blob:
+        text += (" — TikTok-এ ২৪ ঘণ্টায় সর্বোচ্চ ৫টা অপেক্ষমাণ draft "
+                 "থাকতে পারে; ফোনে আগের draftগুলো পোস্ট করে তারপর আবার পাঠান।")
+    return text
+
+
+def _tiktok_inbox_upload(token, video_path, size, chunk_size, total_chunks, headers):
+    """TIKTOK_DRAFT_V1: POST /v2/post/publish/inbox/video/init/
+    (source_info only — no post_info, so no caption/cover rides
+    along; the user pastes caption on the phone), PUT chunks, poll
+    status until SEND_TO_USER_INBOX. Success is a DRAFT in the
+    inbox, never a published post."""
+    try:
+        init = requests.post(
+            "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/",
+            headers=headers,
+            json={"source_info": {"source": "FILE_UPLOAD", "video_size": size,
+                                  "chunk_size": chunk_size,
+                                  "total_chunk_count": total_chunks}},
+            timeout=60)
+        init_body = _social_http_ok(init)
+        if init.status_code != 200 or not isinstance(init_body.get("data"), dict) \
+                or not init_body["data"].get("upload_url"):
+            return False, None, _tiktok_draft_error(
+                init_body, f"TikTok draft upload শুরু ব্যর্থ (HTTP {init.status_code})"), None
+        publish_id = str(init_body["data"].get("publish_id") or "")
+        upload_url = str(init_body["data"]["upload_url"])
+        with open(video_path, "rb") as handle:
+            raw = handle.read()
+        for index in range(total_chunks):
+            start = index * chunk_size
+            end = min(size, start + chunk_size)
+            put = requests.put(
+                upload_url, data=raw[start:end],
+                headers={"Content-Type": "video/mp4",
+                         "Content-Range": f"bytes {start}-{end - 1}/{size}"}, timeout=600)
+            if put.status_code not in (200, 201):
+                return False, None, _tiktok_draft_error(
+                    _social_http_ok(put),
+                    f"TikTok-এ ভিডিও chunk পাঠানো ব্যর্থ (HTTP {put.status_code})"), None
+        status = ""
+        for _attempt in range(36):
+            time.sleep(5)
+            st = requests.post("https://open.tiktokapis.com/v2/post/publish/status/fetch/",
+                               headers=headers, json={"publish_id": publish_id}, timeout=30)
+            st_body = _social_http_ok(st)
+            st_data = st_body.get("data") if isinstance(st_body.get("data"), dict) else {}
+            status = str(st_data.get("status") or "")
+            if status in ("SEND_TO_USER_INBOX", "PUBLISH_COMPLETE"):
+                break
+            if status == "FAILED":
+                return False, None, "TikTok draft ব্যর্থ: " + _tiktok_draft_error(
+                    st_body, st_data.get("fail_reason") or "FAILED")[:400], None
+        if status not in ("SEND_TO_USER_INBOX", "PUBLISH_COMPLETE"):
+            return False, None, ("TikTok এখনো draft প্রসেস করছে (publish " + publish_id
+                                 + ") — inbox-এ গেছে কিনা নিশ্চিত নয়। ফোনে TikTok "
+                                 "inbox দেখুন; না দেখে আবার পাঠাবেন না।"), None, "processing_unknown"
+        return True, None, None, ("TikTok inbox-এ draft গেছে — ফোনে TikTok খুলে "
+                                  "inbox notification থেকে পোস্ট করুন, তাহলেই public হবে। "
+                                  "Caption ফোনে বসাতে হবে (নিচের শিরোনাম কপি করে নিন)।")
+    except Exception as exc:
+        return False, None, "TikTok-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
+
+
 def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
     token, err = _social_access_token(acct, data)
     if err:
         return False, None, err, None
     # SOCIAL_POST_FIELDS_V1: title comes from the per-platform field;
     # over-limit is an error, never a silent truncation.
+    # TIKTOK_DRAFT_V1: draft = inbox upload (video.upload scope);
+    # TikTok notifies the user, who posts from the phone — the only
+    # public path before audit. Direct = previous behaviour.
+    mode = "direct" if str((meta or {}).get("mode") or "draft") == "direct" else "draft"
     title = (meta or {}).get("title") if meta else None
     if title is None:
         title = caption or ""
@@ -9216,6 +9298,9 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
     total_chunks = max(1, -(-size // chunk_size))
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8"}
     try:
+        if mode == "draft":
+            return _tiktok_inbox_upload(token, video_path, size, chunk_size,
+                                        total_chunks, headers)
         # Creator info first — and READ it (SCHEDULE_FIXES_V1): the
         # allowed privacy levels and comment/duet/stitch switches come
         # from here. An unaudited app has no public option; we send an
@@ -9964,7 +10049,7 @@ def _post_history_fb_verify(entry_id, account_id=""):
 _POST_DRAFTS_FILE = _ADMIN_ROOT / ".post_drafts.json"
 _POST_INSIGHTS_FILE = _ADMIN_ROOT / ".post_insights_cache.json"
 _POST_DRAFT_MAX = 20
-_POST_DRAFT_FIELDS = ("yt_title", "yt_description", "yt_tags", "tt_title",
+_POST_DRAFT_FIELDS = ("yt_title", "yt_description", "yt_tags", "tt_title", "tt_mode",
                       "ig_caption", "fb_description", "tg_caption")
 
 
@@ -10885,6 +10970,7 @@ def _social_meta_for_post(fields, thumb_path, cover_ms, thumb_source,
                     "tags": _social_parse_tags(clean["yt_tags"]),
                     "thumbnail_path": thumb_path},
         "tiktok": {"title": clean["tt_title"],
+                   "mode": "direct" if clean.get("tt_mode") == "direct" else "draft",
                    # SOCIAL_FRAMEPICK_V1: the picked frame's timestamp is
                    # the TikTok cover; None for the other sources.
                    "cover_ms": _safe_int(cover_ms, 0)
@@ -11379,7 +11465,7 @@ def _schedule_bulk_create(videos, account_ids, caption, template_id,
                           start_date, time_text,
                           first_comment_enabled=False,
                           first_comment_text="", thumb_source="frame",
-                          confirm_duplicate=False):
+                          confirm_duplicate=False, tt_mode="draft"):
     """Weekly bulk schedule: up to 7 videos, one per day from
     start_date at time_text (Dhaka). A caption template, when chosen,
     applies to every post. SCHEDULE_FIXES_V1: first-comment wording
@@ -11451,6 +11537,7 @@ def _schedule_bulk_create(videos, account_ids, caption, template_id,
         row = info.get(video, {})
         fields = _social_prefill_fields(final_caption,
                                         str(row.get("title") or ""))
+        fields["tt_mode"] = "direct" if tt_mode == "direct" else "draft"
         created.append(_schedule_create(
             video, account_ids, final_caption, fields, thumb_source, 0,
             str(row.get("product_image_url") or ""), when.timestamp(),
@@ -14318,7 +14405,7 @@ def _admin_social_post_page():
                         message = ("✅ সময়সূচি করা হয়েছে — " + post["scheduled_at_text"] +
                                    " (ঢাকা সময়)-এ এই অ্যাপ নিজে পোস্ট করবে। ওই সময় অ্যাপটি "
                                    "চালু থাকতে হবে।")
-                        _tt_warn = _tiktok_schedule_warning(chosen)
+                        _tt_warn = _tiktok_schedule_warning(chosen, fields.get("tt_mode", "draft"))
                         if _tt_warn:
                             message += " " + _tt_warn
             else:
@@ -14487,7 +14574,7 @@ def _admin_social_scheduled_page():
     bulk_state = {"videos": [], "accounts": [], "caption": "",
                   "template": "", "start_date": "", "time": "21:00",
                   "first_comment_enabled": True, "first_comment_text": "",
-                  "thumb_source": "frame", "duplicate_warning": False}
+                  "thumb_source": "frame", "duplicate_warning": False, "tt_mode": "draft"}
     if request.method == "POST":
         if not _admin_csrf_ok():
             abort(400)
@@ -14518,6 +14605,7 @@ def _admin_social_scheduled_page():
                 "first_comment_text":
                     request.form.get("bulk_first_comment_text", ""),
                 "thumb_source": request.form.get("bulk_thumb_source", "frame"),
+                "tt_mode": "direct" if request.form.get("bulk_tt_mode") == "direct" else "draft",
                 "duplicate_warning": False,
             }
             created, bulk_error = _schedule_bulk_create(
@@ -14527,7 +14615,8 @@ def _admin_social_scheduled_page():
                 first_comment_enabled=bulk_state["first_comment_enabled"],
                 first_comment_text=bulk_state["first_comment_text"],
                 thumb_source=bulk_state["thumb_source"],
-                confirm_duplicate=request.form.get("confirm_bulk_duplicate") == "1")
+                confirm_duplicate=request.form.get("confirm_bulk_duplicate") == "1",
+                tt_mode=bulk_state["tt_mode"])
             if bulk_error:
                 message = bulk_error
                 bulk_state["duplicate_warning"] = \
@@ -14537,7 +14626,7 @@ def _admin_social_scheduled_page():
                            "একটা করে যাবে। ওই সময় অ্যাপ চালু থাকতে হবে।"
                            % (len(created), created[0]["scheduled_at_text"][:10],
                               created[0]["scheduled_at_text"][11:]))
-                _tt_warn = _tiktok_schedule_warning(bulk_state["accounts"])
+                _tt_warn = _tiktok_schedule_warning(bulk_state["accounts"], bulk_state["tt_mode"])
                 if _tt_warn:
                     message += " " + _tt_warn
                 bulk_state["videos"] = []
