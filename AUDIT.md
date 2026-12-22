@@ -4025,3 +4025,37 @@ post_tiktok_desktop.png + post_tiktok_mobile.png (verified
 visually). Honest limits: mocked only — NOT live-verified.
 Donal: git pull + restart, Connect TikTok first if not connected,
 post with draft mode, then phone inbox tap to publish.
+
+## 62. SOCIAL_TEST_FIX_V1 — TikTok/Facebook Test failures (2026-12-22)
+
+Live on donal's PC: TikTok Test "Test ব্যর্থ (HTTP 404)", Facebook
+Test "(#100) Tried accessing nonexisting field
+(profile_picture_url)". Both were app bugs:
+
+- TikTok Test called POST /v2/user/info/ — the endpoint is GET
+  (developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info);
+  POST 404s. Now GET with fields=open_id,display_name,avatar_url,
+  aligned with the connect callback that worked. error.code != ok
+  also fails the test; provider error code/message/log_id are
+  surfaced instead of a bare HTTP status.
+- Facebook Test asked the Page node for profile_picture_url, an
+  Instagram field. Facebook now requests id,name,username; Page
+  picture stays the separate best-effort picture fetch (failure
+  never fails Test). Instagram keeps
+  id,username,profile_picture_url (correct there; callback
+  instagram_business_account{...profile_picture_url} unchanged).
+  Swept other fields= calls: no same-class fault (YouTube
+  channels?part=snippet and Telegram getMe were already right).
+- Token refresh: _social_access_token now refreshes proactively
+  when expiry is within 1 hour (TikTok access token ~24h, card
+  showed "1 day left"), so Test/post auto-refresh via the stored
+  refresh_token (flat response parsing already fixed §60). If
+  refresh fails while the old token is still valid, the old token
+  is used; only an already-expired token surfaces the refresh
+  error.
+
+Tests: 7 new in tests/test_social_test_fix.py; the old TikTok
+picture test mocked POST (which hid the bug) and now mocks GET.
+Full suite 423 PASS (416 + 7).
+Honest limit: mocked only — NOT live-verified until donal pulls,
+restarts and presses Test on both cards again.

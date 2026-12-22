@@ -228,18 +228,18 @@ class SocialLogosTests(unittest.TestCase):
         self.assertEqual(pic, "https://example.com/ig.jpg")
 
     def test_tiktok_picture_on_test_and_failure_fallback(self):
-        def fake_post(url, **kw):
+        def fake_get(url, **kw):  # SOCIAL_TEST_FIX_V1: user/info is GET
             return FakeResponse(200, {"data": {"user": {
                 "display_name": "Goince",
                 "avatar_url": "https://example.com/tt.jpg"}}})
-        ok, pic = self._test_account(acct("tiktok"), post=fake_post)
+        ok, pic = self._test_account(acct("tiktok"), get=fake_get)
         self.assertTrue(ok)
         self.assertEqual(pic, "https://example.com/tt.jpg")
         # No avatar in the payload: Test still passes, no picture.
-        def fake_post2(url, **kw):
+        def fake_get2(url, **kw):
             return FakeResponse(200, {"data": {"user": {
                 "display_name": "Goince"}}})
-        ok, pic = self._test_account(acct("tiktok"), post=fake_post2)
+        ok, pic = self._test_account(acct("tiktok"), get=fake_get2)
         self.assertTrue(ok)
         self.assertEqual(pic, "")
 

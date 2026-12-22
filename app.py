@@ -7800,8 +7800,10 @@ def _social_error_text(payload, default="Provider error"):
         if isinstance(err, dict):
             msg = str(err.get("message") or err.get("error_description") or "")
             code = err.get("code")
+            log_id = str(err.get("log_id") or payload.get("log_id") or "")
             if msg:
-                return f"{msg} (code {code})" if code is not None else msg
+                out = f"{msg} (code {code})" if code is not None else msg
+                return (out + f" [log_id {log_id}]")[:500] if log_id else out
             if code is not None:
                 return f"Provider error (code {code})"
         elif isinstance(err, str) and err:
@@ -8205,8 +8207,20 @@ def _social_access_token(acct, data):
     token = str(acct.get("access_token") or "").strip()
     if not token:
         return None, "এই অ্যাকাউন্টে token নেই — আবার Connect করুন।"
-    if _social_is_expired(acct):
-        return _social_refresh_token(acct, data)
+    # SOCIAL_TEST_FIX_V1: refresh proactively when expiry is near
+    # (TikTok access tokens live ~24h; card showed "1 day left").
+    # A refresh failure while the old token is still valid must not
+    # break the call — fall back to the current token.
+    try:
+        expires_at = float(acct.get("expires_at") or 0)
+    except (TypeError, ValueError):
+        expires_at = 0
+    if expires_at and expires_at <= time.time() + 3600:
+        refreshed, refresh_err = _social_refresh_token(acct, data)
+        if refreshed:
+            return refreshed, None
+        if expires_at <= time.time():
+            return None, refresh_err
     return token, None
 
 
@@ -9494,8 +9508,14 @@ def _social_test_account_inner(acct, data):
             if err:
                 return False, err
             node = str(acct["remote_id"])
+            # SOCIAL_TEST_FIX_V1: profile_picture_url is an Instagram
+            # field — on a Facebook Page node Graph returns (#100)
+            # "Tried accessing nonexisting field". Page picture is
+            # fetched best-effort separately (_social_fb_page_picture).
+            fields = ("id,name,username" if platform == "facebook"
+                      else "id,username,profile_picture_url")
             resp = requests.get(_social_graph_base() + "/" + node,
-                                params={"fields": "id,name,username,profile_picture_url", "access_token": token}, timeout=30)
+                                params={"fields": fields, "access_token": token}, timeout=30)
             body = _social_http_ok(resp)
             if resp.status_code != 200 or not body.get("id"):
                 return False, _social_error_text(body, f"Test ব্যর্থ (HTTP {resp.status_code}) — token-এর মেয়াদ শেষ হতে পারে, আবার Connect করুন।")
@@ -9513,11 +9533,18 @@ def _social_test_account_inner(acct, data):
             token, err = _social_access_token(acct, data)
             if err:
                 return False, err
-            resp = requests.post(
-                "https://open.tiktokapis.com/v2/user/info/?fields=display_name,avatar_url",
+            # SOCIAL_TEST_FIX_V1: /v2/user/info/ is GET (docs:
+            # developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info);
+            # POST returned HTTP 404 live. Fields aligned with the
+            # connect callback, which worked.
+            resp = requests.get(
+                "https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url",
                 headers={"Authorization": "Bearer " + token}, timeout=30)
             body = _social_http_ok(resp)
-            if resp.status_code != 200 or not isinstance(body.get("data"), dict) \
+            tt_err = body.get("error") if isinstance(body, dict) else None
+            tt_err_code = str(tt_err.get("code") or "") if isinstance(tt_err, dict) else ""
+            if resp.status_code != 200 or (tt_err_code and tt_err_code != "ok") \
+                    or not isinstance(body.get("data"), dict) \
                     or not body["data"].get("user", {}).get("display_name"):
                 return False, _social_error_text(body, f"Test ব্যর্থ (HTTP {resp.status_code}) — আবার Connect করুন।")
             _social_store_picture(
