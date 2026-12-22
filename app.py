@@ -7770,6 +7770,13 @@ def _social_enrich_results(results):
         if acct and not row.get("label"):
             row["label"] = acct["label"]
         row["state"] = _result_state(row)
+        # THUMB_CHANGE_V2: History thumbnail option must show for every
+        # Facebook post that reached Facebook (sent OR processing),
+        # not only verified-sent — donal's posts were processing_unknown
+        # so the option never appeared. has_video_id drives the template;
+        # without an id the page states the reason instead of hiding it.
+        row["has_video_id"] = bool(_social_result_remote_id(
+            key, row.get("url"), row.get("remote_id")))
         if row["state"] == "processing_unknown":
             row["error_bn"] = str(row.get("error") or
                                   "প্ল্যাটফর্মে প্রসেস হচ্ছে — পোস্ট গেছে কিনা নিশ্চিত নয়।")
@@ -10124,7 +10131,7 @@ def _post_history_fb_thumbnail(entry_id, account_id="", source="photo",
             continue
         if account_id and str(r.get("account_id") or "") != str(account_id):
             continue
-        if _result_state(r) != "sent":
+        if _result_state(r) not in ("sent", "processing_unknown"):
             continue
         target = r
         break

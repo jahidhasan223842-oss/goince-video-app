@@ -118,6 +118,33 @@ class ThumbChangeTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("যাচাইয়ে এখনো দেখা যাচ্ছে না", msg)  # sent, unverified
 
+    def test_processing_unknown_also_works_and_shows(self):
+        # THUMB_CHANGE_V2: donal's posts were processing_unknown, so the
+        # sent-only gate hid the option entirely.
+        hist = self.app._post_history()
+        hist[0]["results"][0]["state"] = "processing_unknown"
+        hist[0]["results"][0]["ok"] = False
+        self.app._social_pro_save(self.app._POST_HISTORY_FILE,
+                                  {"posts": hist})
+        rows = self.app._social_enrich_results(hist[0]["results"])
+        self.assertTrue(rows[0]["has_video_id"])
+        with mock.patch.object(self.app, "_social_account", return_value=self._acct()), \
+             mock.patch.object(self.app, "_social_load", return_value={}), \
+             mock.patch.object(self.app, "_social_access_token", return_value=("tok", None)), \
+             mock.patch.object(self.app, "_social_download_product_photo",
+                               return_value=(ROOT / "output" / "frame.jpg", "")), \
+             mock.patch.object(self.app.requests, "post",
+                               return_value=FakeResponse(200, {"id": "1"})), \
+             mock.patch.object(self.app.requests, "get",
+                               return_value=FakeResponse(200, {"data": [{"is_preferred": True}]})):
+            (ROOT / "output" / "frame.jpg").write_bytes(b"\xff\xd8\xff")
+            ok, msg = self.app._post_history_fb_thumbnail(
+                "e1", "facebook:1", source="photo")
+        self.assertTrue(ok, msg)
+        tpl = (ROOT / "templates" / "admin_social_history.html").read_text()
+        self.assertIn('r.state in ("sent", "processing_unknown") and r.has_video_id', tpl)
+        self.assertIn("ভিডিওর ID সংরক্ষিত নেই", tpl)
+
     def test_history_page_shows_option_and_tiktok_note(self):
         tpl = (ROOT / "templates" / "admin_social_history.html").read_text()
         self.assertIn("থাম্বনেইল বদলান", tpl)

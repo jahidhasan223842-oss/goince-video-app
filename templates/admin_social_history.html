@@ -56,7 +56,7 @@
 <button type="submit" class="secondary">অবস্থা যাচাই করুন ({{ r.label }})</button>
 <span class="muted">Facebook-এ ভিডিওটি আসলেই প্রকাশিত কিনা যাচাই হবে; unpublished থাকলে একই ভিডিও publish হবে — আবার আপলোড হবে না।</span></form>
 {% endif %}{% endfor %}
-{% for r in e.results_display or [] %}{% if r.platform_key == "facebook" and r.state == "sent" %}
+{% for r in e.results_display or [] %}{% if r.platform_key == "facebook" and r.state in ("sent", "processing_unknown") and r.has_video_id %}
 <details class="thumb-change"><summary>থাম্বনেইল বদলান ({{ r.label }})</summary>
 <form method="post" action="/admin/social/history" enctype="multipart/form-data">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
@@ -68,7 +68,9 @@
 <label class="switch-row"><input type="radio" name="thumb_source" value="upload" checked> নিজের ছবি আপলোড (JPG/PNG, সর্বোচ্চ ২ MB): <input type="file" name="thumb_file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
 <button type="submit" class="secondary">থাম্বনেইল বদলান</button>
 <span class="muted">পোস্ট করা ভিডিওতেই নতুন থাম্বনেইল বসবে, আবার পোস্ট হবে না।</span></form></details>
-{% endif %}{% if r.platform_key in ("tiktok", "instagram") and r.state == "sent" %}
+{% elif r.platform_key == "facebook" and r.state in ("sent", "processing_unknown") %}
+<p class="muted">{{ r.label }}: এই পোস্টের ভিডিওর ID সংরক্ষিত নেই, তাই এখান থেকে থাম্বনেইল বদলানো যাবে না — আগে উপরের "অবস্থা যাচাই করুন" চাপুন, অথবা Facebook অ্যাপে পোস্ট খুলে বদলান।</p>
+{% endif %}{% if r.platform_key in ("tiktok", "instagram") and r.state in ("sent", "processing_unknown") %}
 <p class="muted">{{ r.label }}: পোস্ট করা ভিডিওর থাম্বনেইল/cover API দিয়ে বদলানো যায় না — TikTok/Instagram অ্যাপে পোস্ট খুলে বদলাতে হবে, যদি অ্যাপে সেই অপশন থাকে।</p>
 {% endif %}{% endfor %}
 {% if e.note %}<p class="muted">{{ e.note }}</p>{% endif %}

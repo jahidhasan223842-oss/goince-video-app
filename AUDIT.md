@@ -4121,3 +4121,17 @@ Tests: tests/test_thumb_change.py (4: upload set+verify+is_preferred,
 photo failure honest/no POST, framepick clamp+unverified wording,
 template option+TikTok note) + fb_publish + tiktok_chunk = 17 OK
 mocked. NOT live-verified until donal pulls, restarts, changes one.
+
+## 66. THUMB_CHANGE_V2 — option hidden on processing posts (2026-12-23)
+
+Donal pulled + restarted and still saw no "থাম্বনেইল বদলান" in
+History. Cause: template + _post_history_fb_thumbnail gated on
+state == "sent" only; his Facebook posts sit in processing_unknown,
+so the fold never rendered. Fix: _social_enrich_results adds
+has_video_id (remote_id or parsed from URL); template shows the
+fold for sent OR processing_unknown Facebook rows with a video id,
+and a plain reason line when the id is missing (verify first / use
+the Facebook app); backend accepts both states. TikTok/Instagram
+note likewise covers processing rows.
+Tests: test_thumb_change 5 OK (new: processing_unknown enrich +
+backend + template gate). Mocked only; live check after donal pulls.
