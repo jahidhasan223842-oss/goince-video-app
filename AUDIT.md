@@ -4135,3 +4135,16 @@ the Facebook app); backend accepts both states. TikTok/Instagram
 note likewise covers processing rows.
 Tests: test_thumb_change 5 OK (new: processing_unknown enrich +
 backend + template gate). Mocked only; live check after donal pulls.
+
+## 67. THUMB_CHANGE_V3 — all platforms (2026-12-23)
+
+Donal: thumbnail change must work everywhere he posted.
+Facebook + YouTube have real APIs: History fold now covers both
+(YouTube via thumbnails.set on the same video id, route whitelists
+facebook/youtube by account prefix, other platforms get an honest
+refusal). TikTok: no post-publish cover API and the app cannot
+change it either — page says choose cover at post time (phone draft
+/ Direct frame). Instagram: no API; page points to app Reel
+Edit > Cover. Telegram: no API; page says delete + resend with new
+thumbnail. No fake success anywhere.
+Tests: test_thumb_change 6 OK mocked (new YouTube set + notes).

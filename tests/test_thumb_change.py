@@ -79,7 +79,7 @@ class ThumbChangeTests(unittest.TestCase):
             ok, msg = self.app._post_history_fb_thumbnail(
                 "e1", "facebook:1", source="upload", upload=upload)
         self.assertTrue(ok, msg)
-        self.assertIn("যাচাই করা", msg)
+        self.assertIn("বদলানো হয়েছে", msg)
         self.assertEqual(len(posts), 1)
         self.assertIn("/123456789/thumbnails", posts[0][0])
         self.assertEqual(posts[0][1]["data"]["is_preferred"], "true")
@@ -145,11 +145,38 @@ class ThumbChangeTests(unittest.TestCase):
         self.assertIn('r.state in ("sent", "processing_unknown") and r.has_video_id', tpl)
         self.assertIn("ভিডিওর ID সংরক্ষিত নেই", tpl)
 
+    def test_youtube_thumbnail_and_honest_notes(self):
+        hist = self.app._post_history()
+        hist[0]["results"].append(
+            {"account_id": "youtube:1", "platform_key": "youtube",
+             "label": "Goince YT", "ok": True, "state": "sent",
+             "url": "https://www.youtube.com/watch?v=abc123XYZ09",
+             "remote_id": "abc123XYZ09"})
+        self.app._social_pro_save(self.app._POST_HISTORY_FILE, {"posts": hist})
+        (ROOT / "output" / "frame.jpg").write_bytes(b"\xff\xd8\xff")
+        with mock.patch.object(self.app, "_social_account",
+                               return_value={"id": "youtube:1"}), \
+             mock.patch.object(self.app, "_social_load", return_value={}), \
+             mock.patch.object(self.app, "_social_access_token", return_value=("tok", None)), \
+             mock.patch.object(self.app, "_social_download_product_photo",
+                               return_value=(ROOT / "output" / "frame.jpg", "")), \
+             mock.patch.object(self.app.requests, "post",
+                               return_value=FakeResponse(200, {})) as post:
+            ok, msg = self.app._post_history_fb_thumbnail(
+                "e1", "youtube:1", source="photo", platform="youtube")
+        self.assertTrue(ok, msg)
+        self.assertIn("thumbnails/set", post.call_args[0][0])
+        self.assertIn("videoId=abc123XYZ09", post.call_args[0][0])
+        tpl = (ROOT / "templates" / "admin_social_history.html").read_text()
+        for needle in ("TikTok): পোস্টের পর cover", "Instagram): পোস্টের পর cover",
+                       "Telegram): পাঠানো ভিডিওর thumbnail"):
+            self.assertIn(needle, tpl)
+
     def test_history_page_shows_option_and_tiktok_note(self):
         tpl = (ROOT / "templates" / "admin_social_history.html").read_text()
         self.assertIn("থাম্বনেইল বদলান", tpl)
         self.assertIn("fb_thumbnail", tpl)
-        self.assertIn("API দিয়ে বদলানো যায় না", tpl)
+        self.assertIn("cover বদলানোর কোনো API TikTok দেয় না", tpl)
 
 
 if __name__ == "__main__":
