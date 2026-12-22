@@ -4059,3 +4059,25 @@ picture test mocked POST (which hid the bug) and now mocks GET.
 Full suite 423 PASS (416 + 7).
 Honest limit: mocked only — NOT live-verified until donal pulls,
 restarts and presses Test on both cards again.
+
+## 63. TikTok chunk size invalid_params fix (2026-12-22, TIKTOK_CHUNK_FIX_V1)
+
+Live draft send failed: "The chunk size is invalid
+(code invalid_params)". Root cause: chunk_size fixed 10MB with
+total=ceil(size/chunk) — for a ~6.7MB video chunk_size exceeded
+video_size, and ceil violates TikTok's floor rule
+(developers.tiktok.com content-posting-api-reference-send-video-file:
+total_chunk_count = floor(video_size/chunk_size); each chunk
+5-64MB, final chunk absorbs trailing bytes; <=64MB may send whole
+with chunk_size=video_size, count 1).
+
+Fix _tiktok_chunk_plan(size) shared by draft inbox init and direct
+post init: size <= 64MB -> (size, 1); larger -> 10MB chunks,
+count=floor. _tiktok_chunk_ranges: final PUT range ends at size
+(absorbs remainder), Content-Range exact; PUT 206 accepted as
+intermediate success in both paths.
+
+Tests: tests/test_tiktok_chunk.py (3 tests: 1MB/6.7MB/64MB/100MB/
+105MB/200MB plans, ranges cover exactly, floor rule). All test
+files pass in scratch venv run. Mocked only — NOT live-verified
+until donal pulls, restarts and retries the draft send.

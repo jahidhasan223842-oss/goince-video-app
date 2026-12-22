@@ -9219,6 +9219,23 @@ def _tiktok_draft_error(body, default):
     return text
 
 
+def _tiktok_chunk_plan(size):
+    """TikTok chunk rules: <=64MB whole file one chunk (chunk_size=size);
+    larger: 10MB chunks, total=floor(size/chunk), final chunk absorbs
+    trailing bytes. Ceil / chunk>size => invalid_params (live 2026-12-22)."""
+    if size <= 64 * 1024 * 1024:
+        return size, 1
+    chunk_size = 10 * 1024 * 1024
+    return chunk_size, max(1, size // chunk_size)
+
+
+def _tiktok_chunk_ranges(size, chunk_size, total_chunks):
+    for index in range(total_chunks):
+        start = index * chunk_size
+        end = size if index == total_chunks - 1 else start + chunk_size
+        yield start, end
+
+
 def _tiktok_inbox_upload(token, video_path, size, chunk_size, total_chunks, headers):
     """TIKTOK_DRAFT_V1: POST /v2/post/publish/inbox/video/init/
     (source_info only — no post_info, so no caption/cover rides
@@ -9242,14 +9259,12 @@ def _tiktok_inbox_upload(token, video_path, size, chunk_size, total_chunks, head
         upload_url = str(init_body["data"]["upload_url"])
         with open(video_path, "rb") as handle:
             raw = handle.read()
-        for index in range(total_chunks):
-            start = index * chunk_size
-            end = min(size, start + chunk_size)
+        for start, end in _tiktok_chunk_ranges(size, chunk_size, total_chunks):
             put = requests.put(
                 upload_url, data=raw[start:end],
                 headers={"Content-Type": "video/mp4",
                          "Content-Range": f"bytes {start}-{end - 1}/{size}"}, timeout=600)
-            if put.status_code not in (200, 201):
+            if put.status_code not in (200, 201, 206):
                 return False, None, _tiktok_draft_error(
                     _social_http_ok(put),
                     f"TikTok-এ ভিডিও chunk পাঠানো ব্যর্থ (HTTP {put.status_code})"), None
@@ -9308,8 +9323,7 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
     if cover_ms is not None and cover_ms >= 0:
         post_info["video_cover_timestamp_ms"] = cover_ms
     size = video_path.stat().st_size
-    chunk_size = 10 * 1024 * 1024
-    total_chunks = max(1, -(-size // chunk_size))
+    chunk_size, total_chunks = _tiktok_chunk_plan(size)
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8"}
     try:
         if mode == "draft":
@@ -9346,14 +9360,12 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
         upload_url = str(init_body["data"]["upload_url"])
         with open(video_path, "rb") as handle:
             raw = handle.read()
-        for index in range(total_chunks):
-            start = index * chunk_size
-            end = min(size, start + chunk_size)
+        for start, end in _tiktok_chunk_ranges(size, chunk_size, total_chunks):
             put = requests.put(
                 upload_url, data=raw[start:end],
                 headers={"Content-Type": "video/mp4",
                          "Content-Range": f"bytes {start}-{end - 1}/{size}"}, timeout=600)
-            if put.status_code not in (200, 201):
+            if put.status_code not in (200, 201, 206):
                 return False, None, _social_error_text(
                     _social_http_ok(put), f"TikTok-এ ভিডিও chunk পাঠানো ব্যর্থ (HTTP {put.status_code})"), None
         status = ""
