@@ -4081,3 +4081,23 @@ Tests: tests/test_tiktok_chunk.py (3 tests: 1MB/6.7MB/64MB/100MB/
 105MB/200MB plans, ranges cover exactly, floor rule). All test
 files pass in scratch venv run. Mocked only — NOT live-verified
 until donal pulls, restarts and retries the draft send.
+
+## 64. THUMB_FIX_V1 — thumbnail not sticking (2026-12-22)
+
+Donal: post korle thumbnail bose na. Audit of all paths (post-now,
+scheduled, bulk, history retry share _social_publish_facebook /
+_social_meta_for_post): thumbnail reaches FB as `thumb` part and
+TikTok direct as video_cover_timestamp_ms (framepick only).
+Root bug: FB fallback POST /{video-id}/thumbnails ran ONLY when the
+upload itself errored with "thumb" in the message. Meta accepting
+the upload but silently ignoring the thumb part (reels) never
+triggered the fallback, so the picked thumbnail never stuck.
+Fix: after publish verified, if thumbnails list shows no preferred
+thumbnail, set it via POST /{video-id}/thumbnails (is_preferred)
+and verify again; honest note either way. TikTok draft inbox API
+takes no cover — success note now says picked frame does not ride
+the draft, choose cover on phone when posting. Default "frame"
+source still sends nothing (platform first frame) by design.
+Tests: test_fb_publish_verify mock updated for fallback POST;
+fb_publish + tiktok_chunk + social_media 66 tests OK. Mocked only —
+NOT live-verified until donal posts with a picked thumbnail.

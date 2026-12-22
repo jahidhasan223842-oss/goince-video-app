@@ -9117,8 +9117,18 @@ def _social_publish_facebook(acct, video_path, caption, data, meta=None):
     notes = []
     if thumb_path is not None:
         if state == "sent":
-            notes.append(_social_facebook_thumbnail_note(
-                token, video_id, thumb_sent, thumb_error))
+            # THUMB_FIX_V1: Meta can accept the upload yet silently
+            # ignore the `thumb` part (seen live: thumbnail "বসে না").
+            # If no preferred thumbnail exists after publish, set it
+            # via POST /{video-id}/thumbnails, then verify again.
+            note = _social_facebook_thumbnail_note(
+                token, video_id, thumb_sent, thumb_error)
+            if "যাচাই করা" not in note:
+                tok, terr = _social_facebook_thumbnail(
+                    token, video_id, thumb_path)
+                note = _social_facebook_thumbnail_note(
+                    token, video_id, tok, terr)
+            notes.append(note)
         elif thumb_sent:
             notes.append("থাম্বনেইল পাঠানো হয়েছে।")
         else:
@@ -9327,8 +9337,15 @@ def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8"}
     try:
         if mode == "draft":
-            return _tiktok_inbox_upload(token, video_path, size, chunk_size,
-                                        total_chunks, headers)
+            _res = _tiktok_inbox_upload(
+                token, video_path, size, chunk_size, total_chunks, headers)
+            ok, url, err, note = _res[0], _res[1], _res[2], _res[3]
+            if ok and cover_ms is not None:
+                # THUMB_FIX_V1: inbox draft API takes no cover; say so
+                # instead of silently dropping the picked frame.
+                note = (note or "") + (" বাছা থাম্বনেইল ফ্রেম draft-এ যায় না — "
+                                       "ফোনে পোস্ট করার সময় cover বেছে নিন।")
+            return (ok, url, err, note) + tuple(_res[4:])
         # Creator info first — and READ it (SCHEDULE_FIXES_V1): the
         # allowed privacy levels and comment/duet/stitch switches come
         # from here. An unaudited app has no public option; we send an

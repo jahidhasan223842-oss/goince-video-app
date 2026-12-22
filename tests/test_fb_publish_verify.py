@@ -148,6 +148,9 @@ class FbPublishVerifyTests(unittest.TestCase):
                           "files": list((files or {}).keys())})
             if "graph-video.facebook.com" in url:
                 return FakeResponse(200, {"id": video_id})
+            if str(url).endswith("/thumbnails"):
+                # THUMB_FIX_V1 fallback set-thumbnail call
+                return FakeResponse(200, {"id": "thumb1"})
             raise AssertionError("unexpected POST " + url)
         return fake_post
 
