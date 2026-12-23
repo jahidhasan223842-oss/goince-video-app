@@ -7574,7 +7574,7 @@ _SOCIAL_MANUAL_NAMES = {"whatsapp": "WhatsApp", "likee": "Likee",
 # re-adding needs just the token step (Facebook) or Connect again.
 _SOCIAL_READD_HINT = {
     "facebook": "আবার যুক্ত করতে নিচের 'Token দিয়ে যুক্ত করুন'-এ নতুন token বসাতে হবে।",
-    "instagram": "আবার যুক্ত করতে আবার Connect করতে হবে।",
+    "instagram": "আবার যুক্ত করতে নিচের 'Token দিয়ে যুক্ত করুন'-এ নতুন token বসাতে হবে।",
     "tiktok": "আবার যুক্ত করতে আবার Connect করতে হবে।",
     "youtube": "আবার যুক্ত করতে আবার Connect করতে হবে।",
     "telegram": "আবার যুক্ত করতে bot token ও channel আবার বসাতে হবে।",
@@ -7584,7 +7584,7 @@ _SOCIAL_READD_HINT = {
 def _social_readd_anchor(platform):
     """Anchor of the form that re-adds this platform (token paste for
     Facebook, the platform's own card — client form + Connect — else)."""
-    return "fb-token-paste" if platform == "facebook" else "platform-" + str(platform)
+    return {"facebook": "fb-token-paste", "instagram": "ig-token-paste"}.get(platform, "platform-" + str(platform))
 
 
 _BN_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
@@ -8480,6 +8480,139 @@ def _social_fb_paste(token):
         "extra": extra}])
     return ("saved", count,
             f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}{app_mismatch_note}{insights_note}")
+
+
+# INSTAGRAM_TOKEN_PASTE_V1 — same working path as Facebook: OAuth
+# Connect cannot register the local http callback with Meta, so the
+# Instagram card gets a token paste field too. A pasted Meta user (or
+# Page) token is validated (/me, /me/permissions), exchanged
+# long-lived with the saved Meta client, then each Page's
+# instagram_business_account is resolved and saved in the exact OAuth
+# account format (Page token stored, remote_id = IG id), so publish,
+# Test, Remove and History work unchanged. Dead Page tokens are
+# verified before saving, never stored.
+_SOCIAL_IG_TOKEN_PERMISSIONS = ("instagram_basic", "instagram_content_publish",
+                                "pages_show_list", "pages_read_engagement")
+
+
+def _social_ig_paste(token):
+    """Validate a pasted Meta token and save its linked Instagram
+    Business/Creator account(s). Returns (kind, count, message):
+    kind "error" (nothing saved) or "saved"."""
+    client = _social_meta_client("instagram")
+    try:
+        resp = requests.get(_social_graph_base() + "/me",
+                            params={"fields": "id,name", "access_token": token}, timeout=30)
+        me = _social_http_ok(resp)
+    except Exception as exc:
+        return "error", 0, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    if resp.status_code != 200 or not me.get("id"):
+        return "error", 0, "Token সঠিক নয়: " + _social_fb_wrap_error(
+            _social_error_text(me, "Instagram token যাচাই ব্যর্থ"))[:600]
+    granted, _unused = _social_fb_token_permissions(token, client)
+    if granted is not None:
+        missing = [x for x in _SOCIAL_IG_TOKEN_PERMISSIONS if x not in granted]
+        if "instagram_content_publish" in missing or "instagram_basic" in missing:
+            return ("error", 0,
+                    "এই token দিয়ে Instagram-এ পোস্ট করা যাবে না — permission নেই: "
+                    + ", ".join(missing)
+                    + "। Graph API Explorer-এ token বানানোর সময় এই permission-গুলো "
+                      "টিক দিন, তারপর আবার বসান।")
+    long_token, _expires, long_ok, long_err = _social_facebook_long_lived(client, token)
+    if long_ok:
+        note = " (long-lived token যাচাই হয়েছে।)"
+    elif long_err == "Client ID/Secret বসানো নেই":
+        note = (" (Client ID/Secret বসানো নেই বলে এই token short-lived"
+                " — মেয়াদ শেষ হলে আবার বসাতে হবে।)")
+    else:
+        note = (" (সতর্কতা: token long-lived করা যায়নি — " + long_err
+                + "। মেয়াদ শেষ হলে আবার বসাতে হবে।)")
+    # Pages + their linked Instagram account in one call.
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/me/accounts",
+            params={"fields": "id,name,access_token,"
+                              "instagram_business_account{id,username,profile_picture_url}",
+                    "access_token": long_token}, timeout=30)
+        body = _social_http_ok(resp)
+    except Exception as exc:
+        return "error", 0, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    pages = []
+    if resp.status_code == 200 and isinstance(body.get("data"), list):
+        pages = [x for x in body["data"] if isinstance(x, dict) and x.get("id")]
+    if not pages:
+        # A Page token: /me is the Page itself.
+        try:
+            resp = requests.get(
+                _social_graph_base() + "/" + str(me["id"]),
+                params={"fields": "id,name,"
+                                  "instagram_business_account{id,username,profile_picture_url}",
+                        "access_token": long_token}, timeout=30)
+            body = _social_http_ok(resp)
+        except Exception as exc:
+            return "error", 0, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+        if resp.status_code == 200 and isinstance(body, dict) and body.get("id"):
+            page = dict(body)
+            page["access_token"] = long_token
+            pages = [page]
+    if not pages:
+        return ("error", 0,
+                "এই অ্যাকাউন্টের কোনো Facebook Page পাওয়া যায়নি — যে Facebook "
+                "অ্যাকাউন্ট Page-এর Admin, সেই অ্যাকাউন্টের token দিন।")
+    new_accounts = []
+    dead = 0
+    for page in pages:
+        ig = page.get("instagram_business_account")
+        if not (isinstance(ig, dict) and ig.get("id")):
+            continue
+        page_token = str(page.get("access_token") or "")
+        if not page_token:
+            continue
+        # Verify the Page token really works before saving (a
+        # session-invalidated user token can still list Pages).
+        try:
+            chk = requests.get(
+                _social_graph_base() + "/" + str(ig["id"]),
+                params={"fields": "id,username", "access_token": page_token},
+                timeout=30)
+            chk_body = _social_http_ok(chk)
+            if chk.status_code != 200 or str(chk_body.get("id") or "") != str(ig["id"]):
+                dead += 1
+                continue
+            username = str(chk_body.get("username") or ig.get("username") or ig["id"])
+        except Exception:
+            dead += 1
+            continue
+        extra = {"page_id": str(page["id"]),
+                 "page_name": str(page.get("name") or ""),
+                 "auth_method": "token",
+                 "token_kind": "long_lived" if long_ok else "short_lived"}
+        pic = str(ig.get("profile_picture_url") or "")
+        if pic.startswith("https://"):
+            extra["picture_url"] = pic
+        new_accounts.append({
+            "id": "instagram:" + str(ig["id"]), "platform": "instagram",
+            "label": "@" + username, "remote_id": str(ig["id"]),
+            "access_token": page_token, "expires_at": None, "extra": extra})
+    if not new_accounts:
+        if dead:
+            return ("error", 0,
+                    "Instagram token কাজ করছে না — Facebook session বাতিল করেছে "
+                    "(code 190)। facebook.com-এ login শেষ করে Graph API Explorer-এ "
+                    "একদম নতুন token বানিয়ে সাথে সাথে এখানে বসান।")
+        return ("error", 0,
+                "কোনো Page-এর সঙ্গে Instagram Business/Creator অ্যাকাউন্ট যুক্ত নেই। "
+                "Page Settings → Linked accounts থেকে Instagram যুক্ত করুন, "
+                "তারপর আবার token বসান।")
+    count = _social_save_accounts(_social_load(), new_accounts)
+    labels = ", ".join(a["label"] for a in new_accounts)
+    test_note = ""
+    saved = _social_account(new_accounts[0]["id"])
+    if saved:
+        ok, tmsg = _social_test_account(saved, _social_load())
+        test_note = " Test: " + ("✅ সংযোগ ঠিক আছে।" if ok else "❌ " + tmsg)
+    return ("saved", count,
+            f"Instagram যুক্ত হয়েছে: {labels}।{note}{test_note}")
 
 
 def _social_refresh_token(acct, data):
@@ -11464,6 +11597,139 @@ def _social_fb_paste(token):
         "extra": extra}])
     return ("saved", count,
             f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}{app_mismatch_note}{insights_note}")
+
+
+# INSTAGRAM_TOKEN_PASTE_V1 — same working path as Facebook: OAuth
+# Connect cannot register the local http callback with Meta, so the
+# Instagram card gets a token paste field too. A pasted Meta user (or
+# Page) token is validated (/me, /me/permissions), exchanged
+# long-lived with the saved Meta client, then each Page's
+# instagram_business_account is resolved and saved in the exact OAuth
+# account format (Page token stored, remote_id = IG id), so publish,
+# Test, Remove and History work unchanged. Dead Page tokens are
+# verified before saving, never stored.
+_SOCIAL_IG_TOKEN_PERMISSIONS = ("instagram_basic", "instagram_content_publish",
+                                "pages_show_list", "pages_read_engagement")
+
+
+def _social_ig_paste(token):
+    """Validate a pasted Meta token and save its linked Instagram
+    Business/Creator account(s). Returns (kind, count, message):
+    kind "error" (nothing saved) or "saved"."""
+    client = _social_meta_client("instagram")
+    try:
+        resp = requests.get(_social_graph_base() + "/me",
+                            params={"fields": "id,name", "access_token": token}, timeout=30)
+        me = _social_http_ok(resp)
+    except Exception as exc:
+        return "error", 0, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    if resp.status_code != 200 or not me.get("id"):
+        return "error", 0, "Token সঠিক নয়: " + _social_fb_wrap_error(
+            _social_error_text(me, "Instagram token যাচাই ব্যর্থ"))[:600]
+    granted, _unused = _social_fb_token_permissions(token, client)
+    if granted is not None:
+        missing = [x for x in _SOCIAL_IG_TOKEN_PERMISSIONS if x not in granted]
+        if "instagram_content_publish" in missing or "instagram_basic" in missing:
+            return ("error", 0,
+                    "এই token দিয়ে Instagram-এ পোস্ট করা যাবে না — permission নেই: "
+                    + ", ".join(missing)
+                    + "। Graph API Explorer-এ token বানানোর সময় এই permission-গুলো "
+                      "টিক দিন, তারপর আবার বসান।")
+    long_token, _expires, long_ok, long_err = _social_facebook_long_lived(client, token)
+    if long_ok:
+        note = " (long-lived token যাচাই হয়েছে।)"
+    elif long_err == "Client ID/Secret বসানো নেই":
+        note = (" (Client ID/Secret বসানো নেই বলে এই token short-lived"
+                " — মেয়াদ শেষ হলে আবার বসাতে হবে।)")
+    else:
+        note = (" (সতর্কতা: token long-lived করা যায়নি — " + long_err
+                + "। মেয়াদ শেষ হলে আবার বসাতে হবে।)")
+    # Pages + their linked Instagram account in one call.
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/me/accounts",
+            params={"fields": "id,name,access_token,"
+                              "instagram_business_account{id,username,profile_picture_url}",
+                    "access_token": long_token}, timeout=30)
+        body = _social_http_ok(resp)
+    except Exception as exc:
+        return "error", 0, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    pages = []
+    if resp.status_code == 200 and isinstance(body.get("data"), list):
+        pages = [x for x in body["data"] if isinstance(x, dict) and x.get("id")]
+    if not pages:
+        # A Page token: /me is the Page itself.
+        try:
+            resp = requests.get(
+                _social_graph_base() + "/" + str(me["id"]),
+                params={"fields": "id,name,"
+                                  "instagram_business_account{id,username,profile_picture_url}",
+                        "access_token": long_token}, timeout=30)
+            body = _social_http_ok(resp)
+        except Exception as exc:
+            return "error", 0, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+        if resp.status_code == 200 and isinstance(body, dict) and body.get("id"):
+            page = dict(body)
+            page["access_token"] = long_token
+            pages = [page]
+    if not pages:
+        return ("error", 0,
+                "এই অ্যাকাউন্টের কোনো Facebook Page পাওয়া যায়নি — যে Facebook "
+                "অ্যাকাউন্ট Page-এর Admin, সেই অ্যাকাউন্টের token দিন।")
+    new_accounts = []
+    dead = 0
+    for page in pages:
+        ig = page.get("instagram_business_account")
+        if not (isinstance(ig, dict) and ig.get("id")):
+            continue
+        page_token = str(page.get("access_token") or "")
+        if not page_token:
+            continue
+        # Verify the Page token really works before saving (a
+        # session-invalidated user token can still list Pages).
+        try:
+            chk = requests.get(
+                _social_graph_base() + "/" + str(ig["id"]),
+                params={"fields": "id,username", "access_token": page_token},
+                timeout=30)
+            chk_body = _social_http_ok(chk)
+            if chk.status_code != 200 or str(chk_body.get("id") or "") != str(ig["id"]):
+                dead += 1
+                continue
+            username = str(chk_body.get("username") or ig.get("username") or ig["id"])
+        except Exception:
+            dead += 1
+            continue
+        extra = {"page_id": str(page["id"]),
+                 "page_name": str(page.get("name") or ""),
+                 "auth_method": "token",
+                 "token_kind": "long_lived" if long_ok else "short_lived"}
+        pic = str(ig.get("profile_picture_url") or "")
+        if pic.startswith("https://"):
+            extra["picture_url"] = pic
+        new_accounts.append({
+            "id": "instagram:" + str(ig["id"]), "platform": "instagram",
+            "label": "@" + username, "remote_id": str(ig["id"]),
+            "access_token": page_token, "expires_at": None, "extra": extra})
+    if not new_accounts:
+        if dead:
+            return ("error", 0,
+                    "Instagram token কাজ করছে না — Facebook session বাতিল করেছে "
+                    "(code 190)। facebook.com-এ login শেষ করে Graph API Explorer-এ "
+                    "একদম নতুন token বানিয়ে সাথে সাথে এখানে বসান।")
+        return ("error", 0,
+                "কোনো Page-এর সঙ্গে Instagram Business/Creator অ্যাকাউন্ট যুক্ত নেই। "
+                "Page Settings → Linked accounts থেকে Instagram যুক্ত করুন, "
+                "তারপর আবার token বসান।")
+    count = _social_save_accounts(_social_load(), new_accounts)
+    labels = ", ".join(a["label"] for a in new_accounts)
+    test_note = ""
+    saved = _social_account(new_accounts[0]["id"])
+    if saved:
+        ok, tmsg = _social_test_account(saved, _social_load())
+        test_note = " Test: " + ("✅ সংযোগ ঠিক আছে।" if ok else "❌ " + tmsg)
+    return ("saved", count,
+            f"Instagram যুক্ত হয়েছে: {labels}।{note}{test_note}")
 
 
 def _social_refresh_token(acct, data):
@@ -17619,7 +17885,10 @@ def _admin_social_page():
                     else:
                         message = (f"“{label}” মুছে ফেলা হয়েছে। "
                                    "আবার যুক্ত করতে নিচে 'Token দিয়ে যুক্ত করুন'-এ নতুন token বসান।")
-                elif platform in ("instagram", "tiktok", "youtube"):
+                elif platform == "instagram":
+                    message = (f"“{label}” মুছে ফেলা হয়েছে। "
+                               "আবার যুক্ত করতে নিচে 'Token দিয়ে যুক্ত করুন'-এ নতুন token বসান।")
+                elif platform in ("tiktok", "youtube"):
                     if client_saved:
                         message = (f"“{label}” মুছে ফেলা হয়েছে। Client ID/Secret বসানোই আছে — "
                                    "Connect চাপলেই আবার যুক্ত হবে।")
@@ -17659,6 +17928,16 @@ def _admin_social_page():
                     fb_paste_pages = payload["pages"]
                 elif kind == "saved":
                     session.pop("_social_fb_paste", None)
+        elif action == "paste_instagram_token":
+            # INSTAGRAM_TOKEN_PASTE_V1: validate a pasted Meta token,
+            # resolve instagram_business_account, save + auto-Test.
+            token = "".join(request.form.get("ig_token", "").split())
+            if not token:
+                message = "Instagram token দিন — Graph API Explorer থেকে নেওয়া token এখানে বসান।"
+            elif len(token) > 4096:
+                message = "Token অস্বাভাবিক দীর্ঘ।"
+            else:
+                _kind, _count, message = _social_ig_paste(token)
         elif action == "save_pasted_pages":
             # FACEBOOK_TOKEN_PASTE_V1: save the picked Pages from the
             # staged token (server-side temp file, deleted after use).

@@ -99,7 +99,7 @@ button.sp3-ghost:hover,.btn.sp3-ghost:hover{background:rgba(225,29,72,.14);color
 <p>১. Facebook Page-এর সঙ্গে আপনার <b>Instagram Business/Creator অ্যাকাউন্ট</b> যুক্ত করুন (Page Settings → Linked accounts → Instagram)। ব্যক্তিগত (Personal) অ্যাকাউন্টে API দিয়ে পোস্ট হয় না।<br>
 ২. Facebook-এর মতোই একই <b>Meta app</b> ব্যবহার করুন — আলাদা app লাগে না। Meta app-এ Permissions: <code>instagram_basic, instagram_content_publish</code>।<br>
 ৩. নিচে Client ID/Secret না থাকলে Facebook-এর ঘরে বসানো মানই ব্যবহার হবে। Redirect URI:<br><code>{{ p.redirect_uri }}</code><br>
-৪. “যুক্ত করুন” চাপুন → Page বাছুন → সেই Page-এর সঙ্গে যুক্ত Instagram অ্যাকাউন্ট যুক্ত হবে। Reels চায়: খাড়া 9:16, ৩ সেকেন্ড–১৫ মিনিট, ৩০০ MB পর্যন্ত। ভিডিও ফাইল সরাসরি আপলোড হয় — public URL লাগে না।</p>
+৪. নিচে <b>Token দিয়ে যুক্ত করুন</b>-এ Graph API Explorer-এর token বসান — OAuth “যুক্ত করুন” local http-তে কাজ করে না (Meta HTTPS চায়)। Reels চায়: খাড়া 9:16, ৩ সেকেন্ড–১৫ মিনিট, ৩০০ MB পর্যন্ত। ভিডিও ফাইল সরাসরি আপলোড হয় — public URL লাগে না।</p>
 {% elif p.key == 'tiktok' %}
 <p>১. <b>TikTok for Developers</b> (developers.tiktok.com) → Manage apps → Create app।<br>
 ২. App-এ <b>Content Posting API</b> যোগ করুন এবং <b>Direct Post</b> চালু করুন; Scopes: <code>user.info.basic, video.upload, video.publish</code>।<br>
@@ -176,6 +176,37 @@ button.sp3-ghost:hover,.btn.sp3-ghost:hover{background:rgba(225,29,72,.14);color
 <details class="sp3-fold"><summary>{{ help_icon() }} সেটআপ গাইড — সংক্ষেপে</summary><div class="sp3-fold-body">{{ guide_body(p) }}</div></details>
 {{ client_form(p, csrf) }}
 </div></details>
+{% elif p.key == 'instagram' %}
+{# INSTAGRAM_TOKEN_PASTE_V1: token paste is the working path, same
+   as Facebook — Meta enforces HTTPS for OAuth redirect URIs, so the
+   local http callback cannot be registered. Token first. #}
+<ol class="sp3-steps">
+<li><b>১</b><span>Graph API Explorer থেকে token নিন</span></li>
+<li><b>২</b><span>নিচে token বসিয়ে যাচাই করুন</span></li>
+<li><b>৩</b><span>Page-এর সঙ্গে যুক্ত Instagram অ্যাকাউন্ট যুক্ত হবে</span></li>
+</ol>
+<p class="sp3-note">Business/Creator অ্যাকাউন্ট লাগবে, Facebook Page-এর সঙ্গে যুক্ত থাকতে হবে। Reels হিসেবে পোস্ট যাবে।</p>
+<div class="sp3-token" id="ig-token-paste">
+<h3>Token দিয়ে যুক্ত করুন{% if not p.accounts %} — এটাই কাজের পথ{% endif %}</h3>
+<details class="sp3-fold"><summary>{{ help_icon() }} কীভাবে Token নেবেন — গাইড</summary><div class="sp3-fold-body">
+<p>OAuth-এর <b>“যুক্ত করুন”</b> বোতাম রাখা আছে, কিন্তু Meta redirect URL-তে HTTPS বাধ্যতামূলক বলে এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/admin/social/callback/instagram</code> URL-টি Meta-তে বসানো যায় না — তাই ওই বোতাম চাপলে “Can't load URL” আসবে। Token দিয়ে যুক্ত করাই কাজের পথ।</p>
+<p>১. <b>Graph API Explorer</b> (developers.facebook.com/tools/explorer) খুলুন → উপরে <b>Meta App: “Goince Video Post”</b> বাছুন → <b>User Token</b> → <b>Add a Permission</b> → <code>instagram_basic, instagram_content_publish, pages_show_list, pages_read_engagement</code> — এই <b>৪টাই</b> টিক দিন → <b>Generate Access Token</b> → Facebook-এ অনুমতি দিন → token-টি কপি করুন।<br>
+২. Token-টি নিচে বসিয়ে <b>Token যাচাই করুন</b> চাপুন → Page-এর সঙ্গে যুক্ত Instagram অ্যাকাউন্ট নিজে নিজে যুক্ত হয়ে Test-ও হয়ে যাবে।</p>
+<p class="muted">{{ warn_icon() }} এই token শুধু আপনার নিজের অ্যাকাউন্টের জন্য — কাউকে দেবেন না। Client ID/Secret বসানো থাকলে token দীর্ঘমেয়াদী (~৬০ দিনের) করে নেওয়া হবে।</p>
+</div></details>
+<form method="post" action="/admin/social">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="paste_instagram_token">
+<label for="ig-token">Instagram access token</label>
+<input type="password" id="ig-token" name="ig_token" placeholder="EAA..." autocomplete="off">
+<div class="actions"><button type="submit" class="primary">Token যাচাই করুন</button></div>
+</form>
+</div>
+<details class="sp3-fold"><summary>{{ help_icon() }} উন্নত অপশন — Client ID/Secret ও OAuth (সাধারণত লাগে না)</summary><div class="sp3-fold-body">
+<p class="muted">Meta-তে redirect URL-তে HTTPS বাধ্যতামূলক বলে OAuth পথটা এই লোকাল অ্যাপে কাজ করে না — উপরের Token পথটাই ব্যবহার করুন। Client ID/Secret শুধু token দীর্ঘমেয়াদী করতে কাজে লাগে।</p>
+<details class="sp3-fold"><summary>{{ help_icon() }} সেটআপ গাইড — সংক্ষেপে</summary><div class="sp3-fold-body">{{ guide_body(p) }}</div></details>
+{{ client_form(p, csrf) }}
+</div></details>
 {% elif p.kind == 'oauth' %}
 <ol class="sp3-steps">
 {% if p.client_configured %}
@@ -235,7 +266,7 @@ button.sp3-ghost:hover,.btn.sp3-ghost:hover{background:rgba(225,29,72,.14);color
 {% if a.expiry_warning %}<p class="sp3-warnline">{{ warn_icon() }}<span>{{ a.expiry_warning }}</span></p>{% endif %}
 <div class="sp3-acts">
 <form method="post" action="/admin/social"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="test_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="primary">টেস্ট করুন</button></form>
-{% if a.expired or a.expiry_warning %}<a class="btn sp3-soft" href="#{% if p.key == 'facebook' %}fb-token-paste{% else %}platform-{{ p.key }}{% endif %}">আবার যুক্ত করুন</a>{% endif %}
+{% if a.expired or a.expiry_warning %}<a class="btn sp3-soft" href="#{% if p.key == 'facebook' %}fb-token-paste{% elif p.key == 'instagram' %}ig-token-paste{% else %}platform-{{ p.key }}{% endif %}">আবার যুক্ত করুন</a>{% endif %}
 <span class="sp"></span>
 <form method="post" action="/admin/social" data-confirm="{{ '"' + a.label + '" মুছে ফেলবেন? সংযোগ ছিন্ন হবে — এই অ্যাকাউন্টে আর ভিডিও পোস্ট হবে না। ' + p.readd_hint }}" onsubmit="return confirm(this.dataset.confirm);"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="remove_account"><input type="hidden" name="account_id" value="{{ a.id }}"><button type="submit" class="sp3-ghost">মুছুন</button></form>
 </div>

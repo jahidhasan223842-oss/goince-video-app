@@ -4407,3 +4407,25 @@ shows every attempt's real error labelled by metric. Applied to
 both duplicate copies. Tests: test_insights_fix +2 (code1 then reel
 metric succeeds; all-fail lists each error), 9 OK mocked. Real
 views still need donal's pull/restart + refresh to confirm.
+
+## 83. INSTAGRAM_TOKEN_PASTE_V1 (2026-12-23)
+Instagram card had only OAuth Connect, which Meta rejects for the
+local http callback ("Can't load URL" — app domains/HTTPS enforced),
+so @goince0 could not be connected at all. Fix, mirroring Facebook
+token paste: Instagram card now leads with "Token দিয়ে যুক্ত করুন"
+(ig-token-paste) + Bangla Graph API Explorer guide (tick
+instagram_basic, instagram_content_publish, pages_show_list,
+pages_read_engagement); OAuth/Client ID-Secret folded as advanced.
+New _social_ig_paste (both duplicate copies): validates /me,
+refuses naming missing instagram permissions, exchanges long-lived
+with the saved Meta client (short-lived warned plainly), resolves
+each Page's instagram_business_account via /me/accounts (Page-token
+paste also works via /{page}), verifies the Page token against the
+IG node before saving (dead/code-190 tokens never stored), saves in
+the exact OAuth account format (instagram:<id>, @username, Page
+token, extra page_id/page_name/auth_method token) and auto-Tests.
+No linked IG account is named plainly with the Linked accounts fix.
+Re-add hint/anchor and remove message point at the token field.
+Tests: test_instagram_token_paste 5 new + fb_token_guard +
+social_saas_ui 19 OK; social_media/social_pro/social_logos 84 OK,
+mocked. Real connect still needs donal's pull/restart + token paste.
