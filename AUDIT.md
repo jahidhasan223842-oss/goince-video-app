@@ -4264,3 +4264,18 @@ wrap on mobile, warn icon, play overlay on thumb, retry primary.
 All forms/actions unchanged (retry failed-only, fb_verify,
 fb_thumbnail, tt-copy). Tests: new test_history_pro 3 + social_pro/
 logos/thumb_change/fb_publish_verify/social_media = 101 OK mocked.
+
+## §75 HISTORY_PRO_V2 (2026-12-23)
+Donal again: history theme "kichu kaj kore na", very unprofessional.
+Real Playwright click-test (25 seeded entries): filter chips,
+show-more, caption fold, thumbnail fold, retry buttons all worked;
+BROKEN: search by platform name returned 0 (placeholder promised
+platform search, data-search lacked platform/label), TikTok title
+copy button showed on entries with no TikTok result. Visual faults:
+sparse tall cards, filename line, redundant "সফল · ১ সফল" chip,
+big stat boxes, result rows too tall. Fix: data-search includes
+platform/platform_key/label; tt-copy only with a TikTok result;
+filename line removed; chip counts only when mixed; compact cards/
+thumbs/result rows/actions, inline stat pills, sticky filter bar,
+day heading rule. Click-test re-run: all pass, search facebook=10,
+tiktok=6. Screenshot frame-samples/history-fix2/after_desktop.png.

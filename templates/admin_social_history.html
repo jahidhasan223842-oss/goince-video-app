@@ -58,6 +58,28 @@ details.hist-more[open]>summary:after{content:" ▴"}
 .result-row{padding:9px 10px}
 .hist-actions .btn,.hist-actions button{flex:1 1 auto}
 }
+
+/* HISTORY_PRO_V2: compact professional pass */
+.hist-stats{gap:8px}.hist-stats .stat{padding:9px 14px;display:flex;align-items:baseline;gap:9px}
+.hist-stats .stat-num{font-size:20px}.hist-stats .stat-label{font-size:12px}
+.hist-row{padding:12px 14px;margin:8px 0;gap:13px;border-radius:12px}
+.hist-thumb{width:64px}.hist-thumb-wrap .thumb-placeholder{width:64px}
+.hist-title{font-size:15px}
+.hist-caption{-webkit-line-clamp:1;font-size:13px;margin:2px 0 4px}
+.hist-caption.open{-webkit-line-clamp:unset}
+.result-rows{display:grid;gap:5px;margin-top:7px}
+.result-row{padding:6px 10px!important;margin:0!important;border-radius:9px}
+.result-avatar{width:30px!important;height:30px!important}
+.hist-actions{margin-top:8px}.hist-actions .btn,.hist-actions button{padding:7px 14px;min-height:36px;font-size:13px}
+.hist-day{display:flex;align-items:center;gap:10px;margin:16px 2px 2px}
+.hist-day:after{content:"";flex:1;height:1px;background:var(--line)}
+.hist-tools{position:sticky;top:8px;z-index:5;background:rgba(10,14,38,.92);padding:8px;border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(6px)}
+.hist-chip{min-height:34px;padding:5px 13px;font-size:13px}
+.hist-tools input[type=search]{min-height:36px}
+.switch-row{display:flex;align-items:center;gap:8px}
+.warnbox{padding:8px 11px;font-size:13px}
+details.hist-more{margin-top:8px;padding-top:7px}
+@media(max-width:760px){.hist-thumb,.hist-thumb-wrap .thumb-placeholder{width:48px}.hist-stats .stat{padding:8px 11px}}
 </style>
 <div class="card">
 <p class="actions"><a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a>
@@ -89,7 +111,7 @@ details.hist-more[open]>summary:after{content:" ▴"}
 {% set ns = namespace(day="") %}
 {% for e in history %}
 {% if e.day_label != ns.day %}{% set ns.day = e.day_label %}<h3 class="hist-day" data-hist-day>{{ e.day_label }}</h3>{% endif %}
-<div class="hist-row" data-hist-entry data-status="{{ e.status_key }}" data-search="{{ (e.display_title ~ ' ' ~ e.caption ~ ' ' ~ e.video)|lower }}">
+<div class="hist-row" data-hist-entry data-status="{{ e.status_key }}" data-search="{{ (e.display_title ~ ' ' ~ e.caption ~ ' ' ~ e.video ~ ' ' ~ (e.results_display|map(attribute='platform')|join(' ')) ~ ' ' ~ (e.results_display|map(attribute='platform_key')|join(' ')) ~ ' ' ~ (e.results_display|map(attribute='label')|join(' ')))|lower }}">
 <div class="hist-thumb-wrap">
 <img class="hist-thumb" src="/admin/social/frame/{{ e.video }}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';this.parentElement.querySelector('.hist-play').style.display='none'">
 <span class="thumb-placeholder" style="display:none" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg></span>
@@ -98,12 +120,11 @@ details.hist-more[open]>summary:after{content:" ▴"}
 <div class="hist-main">
 <div class="hist-head">
 <p class="hist-title">{{ e.display_title }}</p>
-<span class="badge hist-status {% if e.status_key == 'sent' %}on{% elif e.status_key in ('failed','partial') %}bad{% else %}off{% endif %}">{% if e.status_key == 'sent' %}✓{% elif e.status_key == 'unknown' %}?{% else %}✕{% endif %} {{ e.status_label }}{% if e.ok_n or e.fail_n %} · {{ e.ok_n|bn }} সফল{% if e.fail_n %}, {{ e.fail_n|bn }} ব্যর্থ{% endif %}{% endif %}</span>
+<span class="badge hist-status {% if e.status_key == 'sent' %}on{% elif e.status_key in ('failed','partial') %}bad{% else %}off{% endif %}">{% if e.status_key == 'sent' %}✓{% elif e.status_key == 'unknown' %}?{% else %}✕{% endif %} {{ e.status_label }}{% if e.ok_n and e.fail_n %} · {{ e.ok_n|bn }} সফল, {{ e.fail_n|bn }} ব্যর্থ{% endif %}</span>
 </div>
-<p class="hist-file">{{ e.video }}</p>
 <p class="hist-meta"><span class="nowrap">{{ e.created_display }}</span><span>·</span><span>{% if e.source == "scheduled" %}শিডিউল থেকে{% else %}সরাসরি পোস্ট{% endif %}</span>{% if e.results_display %}<span>{% for r in e.results_display %}{{ brand_logo(r.platform_key, 'logo-sm') }} {% endfor %}</span>{% endif %}</p>
 {% if e.caption %}<p class="hist-caption">{{ e.caption }}</p>{% if e.caption|length > 160 %}<button type="button" class="hist-cap-btn">পুরো ক্যাপশন দেখুন</button>{% endif %}{% endif %}
-{% if e.fields and e.fields.tt_mode != "direct" and e.fields.tt_title %}<p><button type="button" class="secondary tt-copy" data-copy="{{ e.fields.tt_title }}">TikTok শিরোনাম কপি করুন (ফোনে বসানোর জন্য)</button> <span class="muted tt-copy-done"></span></p>{% endif %}
+{% if e.fields and e.fields.tt_mode != "direct" and e.fields.tt_title and e.results_display and (e.results_display|selectattr("platform_key","equalto","tiktok")|list) %}<p><button type="button" class="secondary tt-copy" data-copy="{{ e.fields.tt_title }}">TikTok শিরোনাম কপি করুন (ফোনে বসানোর জন্য)</button> <span class="muted tt-copy-done"></span></p>{% endif %}
 {% if e.error %}<p><span class="badge bad">✕ হয়নি</span> <span class="result-error">{{ e.error_bn }}</span></p>
 <details class="raw-error"><summary>আসল error দেখুন</summary><code>{{ e.error }}</code></details>{% endif %}
 {% if e.results_display %}{{ result_rows(e.results_display) }}{% endif %}
