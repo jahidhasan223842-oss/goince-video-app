@@ -10286,6 +10286,44 @@ def _schedule_duplicate_skip(video, account_id, since_epoch):
     return None
 
 
+def _post_history_delete(entry_ids):
+    """HISTORY_ALL_V1: delete history entries by id (record only —
+    the posted video on the platform is untouched). Returns count."""
+    wanted = {str(x) for x in (entry_ids or []) if str(x)}
+    if not wanted:
+        return 0
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_POST_HISTORY_FILE, "posts")
+        before = len(data["posts"])
+        data["posts"] = [e for e in data["posts"]
+                         if not (isinstance(e, dict)
+                                 and str(e.get("id")) in wanted)]
+        removed = before - len(data["posts"])
+        if removed:
+            _social_pro_save(_POST_HISTORY_FILE, data)
+    return removed
+
+
+def _history_result_stats(entry, result, cache_entries):
+    """Cached views/likes/comments for one result, or (None, reason).
+    Never invents a number: TikTok/Telegram have no such API here."""
+    platform = str(result.get("platform_key") or "")
+    if result.get("state") != "sent":
+        return None, ""
+    if platform == "tiktok":
+        return None, "TikTok draft-এর views API-তে পাওয়া যায় না"
+    if platform not in ("facebook", "youtube", "instagram"):
+        return None, "এই প্ল্যাটফর্মের API থেকে views আনা যায় না"
+    key = str(result.get("account_id") or "") + "|" + str(result.get("url") or "")
+    cached = cache_entries.get(key) or {}
+    stats = cached.get("stats") if isinstance(cached.get("stats"), dict) else None
+    if stats and any(v is not None for v in stats.values()):
+        return {k: _insights_number(stats.get(k))
+                for k in ("views", "likes", "comments")}, ""
+    if cached.get("error"):
+        return None, str(cached["error"])
+    return None, "এখনো ফলাফল আনা হয়নি — উপরে ‘ফলাফল আপডেট করুন’ চাপুন"
+
 def _post_history_retry(entry_id, confirm_processing=False):
     """Explicit retry of a history entry's FAILED accounts only, via
     the scheduled-send path (claim-before-send, background thread).
@@ -15379,6 +15417,39 @@ def _admin_social_scheduled_page():
     )
 
 
+def _history_csv_response():
+    """HISTORY_ALL_V1: CSV export of post history with cached stats."""
+    import csv as _csv
+    import io as _io
+    cache_entries = _insights_cache().get("entries", {})
+    buf = _io.StringIO()
+    writer = _csv.writer(buf)
+    writer.writerow(["date", "title", "video", "caption", "platform",
+                     "account", "status", "url", "views", "likes",
+                     "comments", "error"])
+    titles = {v["name"]: str(v.get("title") or "")
+              for v in _social_finished_videos()}
+    for entry in _post_history():
+        for result in _social_enrich_results(entry.get("results")):
+            stats, _reason = _history_result_stats(entry, result,
+                                                   cache_entries)
+            writer.writerow([
+                entry.get("created_text") or "",
+                titles.get(str(entry.get("video") or ""), ""),
+                entry.get("video") or "", entry.get("caption") or "",
+                result.get("platform") or "", result.get("label") or "",
+                result.get("state") or "", result.get("url") or "",
+                "" if not stats or stats["views"] is None else stats["views"],
+                "" if not stats or stats["likes"] is None else stats["likes"],
+                "" if not stats or stats["comments"] is None
+                else stats["comments"],
+                result.get("error") or entry.get("error") or ""])
+    return Response(
+        "\ufeff" + buf.getvalue(), mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition":
+                 "attachment; filename=goince-post-history.csv"})
+
+
 @app.route("/admin/social/history", methods=["GET", "POST"])
 def _admin_social_history_page():
     """SOCIAL_PRO_V1: past post attempts — links, failures, retry."""
@@ -15386,10 +15457,38 @@ def _admin_social_history_page():
     if denied:
         return denied
     message = ""
+    if request.method == "GET" and request.args.get("export") == "csv":
+        return _history_csv_response()
     if request.method == "POST":
         if not _admin_csrf_ok():
             abort(400)
-        if request.form.get("action") == "retry":
+        if request.form.get("action") == "delete":
+            _n = _post_history_delete([request.form.get("entry_id", "")])
+            message = ("হিস্ট্রি থেকে মুছে ফেলা হয়েছে। প্ল্যাটফর্মে পোস্ট করা "
+                       "ভিডিওটি মুছেনি।" if _n else "ওই পোস্টটি পাওয়া যায়নি।")
+        elif request.form.get("action") == "bulk_delete":
+            _n = _post_history_delete(request.form.getlist("entry_ids"))
+            message = ("%sটি হিস্ট্রি মুছে ফেলা হয়েছে। প্ল্যাটফর্মের ভিডিও "
+                       "মুছেনি।" % _bn_digits(_n) if _n
+                       else "আগে পোস্ট বেছে নিন।")
+        elif request.form.get("action") == "bulk_retry":
+            _ids = request.form.getlist("entry_ids")
+            _done = _skipped = 0
+            for _eid in _ids:
+                _ok, _msg = _post_history_retry(_eid)
+                if _ok:
+                    _done += 1
+                else:
+                    _skipped += 1
+            message = ("বাছা পোস্টগুলোর ব্যর্থ platform-এ আবার পাঠানো "
+                       "হয়েছে: %sটি।" % _bn_digits(_done)
+                       if _done else
+                       "বাছা পোস্টগুলোতে আবার পাঠানোর মতো ব্যর্থ platform নেই।")
+            if _done and _skipped:
+                message += " %sটিতে ব্যর্থ কিছু ছিল না।" % _bn_digits(_skipped)
+        elif request.form.get("action") == "refresh_insights":
+            _u, _un, message = _insights_refresh()
+        elif request.form.get("action") == "retry":
             _ok, message = _post_history_retry(
                 request.form.get("entry_id", ""),
                 confirm_processing=request.form.get("confirm_processing") == "1")
@@ -15473,9 +15572,66 @@ def _admin_social_history_page():
         entry["retry_count"] = len(entry["retry_labels"])
         entry["processing_labels"] = [_label_by_id.get(a, a)
                                       for a in _processing_account_ids(_results)]
+    # HISTORY_ALL_V1: cached views/likes/comments per result, entry
+    # totals, best post, platform totals, attention summary. Numbers
+    # only from the insights cache — missing stays None ("—").
+    _cache_entries = _insights_cache().get("entries", {})
+    _plat_totals = {}
+    _attention = {"failed": 0, "tt_draft": 0, "unknown": 0}
+    for entry in history:
+        entry["created_epoch"] = _safe_float(entry.get("created_at"), 0.0)
+        entry["platforms_csv"] = ",".join(sorted({
+            str(r.get("platform_key") or "")
+            for r in entry["results_display"] if r.get("platform_key")}))
+        _tot = {"views": None, "likes": None, "comments": None}
+        for r in entry["results_display"]:
+            _st, _reason = _history_result_stats(entry, r, _cache_entries)
+            r["stats"] = _st
+            r["stats_reason"] = _reason
+            if _st:
+                for _k in _tot:
+                    if _st[_k] is not None:
+                        _tot[_k] = (_tot[_k] or 0) + _st[_k]
+            _pk = str(r.get("platform_key") or "")
+            if _pk:
+                _pt = _plat_totals.setdefault(_pk, {
+                    "key": _pk, "label": r.get("platform") or _pk,
+                    "posts": 0, "views": None})
+                if r.get("state") == "sent":
+                    _pt["posts"] += 1
+                if _st and _st["views"] is not None:
+                    _pt["views"] = (_pt["views"] or 0) + _st["views"]
+        entry["views_total"] = _tot["views"]
+        entry["likes_total"] = _tot["likes"]
+        entry["comments_total"] = _tot["comments"]
+        entry["is_best"] = False
+        if entry["status_key"] in ("failed", "partial"):
+            _attention["failed"] += 1
+        if entry["unknown_n"]:
+            _attention["unknown"] += 1
+        _fields = entry.get("fields") if isinstance(entry.get("fields"), dict) else {}
+        if any(r.get("platform_key") == "tiktok"
+               and r.get("state") == "sent" for r in entry["results_display"]) \
+                and str(_fields.get("tt_mode") or "draft") != "direct":
+            _attention["tt_draft"] += 1
+    _best_views = max([e["views_total"] or 0 for e in history] or [0])
+    if _best_views:
+        for entry in history:
+            if entry["views_total"] == _best_views:
+                entry["is_best"] = True
+                break
+    _attempts = stats["sent"] + stats["failed"] + stats["unknown"]
+    stats["success_rate"] = (round(stats["sent"] * 100 / _attempts)
+                             if _attempts else None)
+    _summary = _insights_summary()
+    _best3 = sorted([e for e in history if e["views_total"] is not None],
+                    key=lambda e: e["views_total"], reverse=True)[:3]
     return render_template(
         "admin_social_history.html", csrf=_admin_csrf(), message=message,
-        history=history, stats=stats)
+        history=history, stats=stats, summary=_summary,
+        platform_totals=sorted(_plat_totals.values(),
+                               key=lambda x: x["posts"], reverse=True),
+        attention=_attention, best3=_best3)
 
 
 @app.route("/admin/social/templates", methods=["POST"])

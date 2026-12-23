@@ -85,3 +85,65 @@ class HistoryProTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HistoryAllTests(HistoryProTests):
+    """HISTORY_ALL_V1: insights stats, filters, bulk, delete, CSV."""
+
+    def _seed(self):
+        import json as _json
+        fb = self.app._post_history_record(
+            VIDEO, "সিলার ক্যাপশন", [
+                {"account_id": "facebook:1", "platform": "facebook",
+                 "platform_key": "facebook", "label": "Goince", "ok": True,
+                 "url": "https://facebook.com/reel/9", "remote_id": "9"}])
+        tt = self.app._post_history_record(
+            VIDEO, "চপার ক্যাপশন", [
+                {"account_id": "tiktok:2", "platform": "tiktok",
+                 "platform_key": "tiktok", "label": "@goince4", "ok": True,
+                 "url": "", "note": "TikTok inbox-এ draft গেছে"}],
+            fields={"tt_mode": "draft", "tt_title": "চপার"})
+        cache = {"entries": {
+            "facebook:1|https://facebook.com/reel/9": {
+                "stats": {"views": 3214, "likes": 218, "comments": 34},
+                "error": "", "created_at": fb["created_at"]}},
+            "updated_at": fb["created_at"]}
+        (ROOT / ".post_insights_cache.json").write_text(
+            _json.dumps(cache), encoding="utf-8")
+        self.addCleanup(lambda: (ROOT / ".post_insights_cache.json")
+                        .unlink(missing_ok=True))
+        return fb, tt
+
+    def test_stats_best_attention_and_controls(self):
+        self._seed()
+        page = self._page()
+        self.assertIn("মনোযোগ দরকার", page)
+        self.assertIn("TikTok draft ফোনে পোস্ট বাকি", page)
+        self.assertIn("সেরা পোস্ট", page)
+        self.assertIn("৩২১৪", page)  # real cached views, Bangla digits
+        self.assertIn("TikTok draft-এর views API-তে পাওয়া যায় না", page)
+        for hook in ('id="histPlatform"', 'id="histDate"', 'id="histSort"',
+                     'id="histViewCard"', 'export=csv', 'id="histBulkForm"',
+                     "ক্যাপশন কপি", "আবার পোস্ট করুন", "হিস্ট্রি মুছুন",
+                     "৭ দিনের views", "Platform অনুযায়ী মোট",
+                     "সেরা ৩ পোস্ট", "সফল হার"):
+            self.assertIn(hook, page)
+
+    def test_delete_bulk_delete_and_csv(self):
+        fb, tt = self._seed()
+        csv_body = self.client.get(
+            "/admin/social/history?export=csv").get_data(as_text=True)
+        self.assertIn("3214", csv_body)
+        self.assertIn("facebook", csv_body.lower())
+        page = self._page()
+        csrf = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
+        self.client.post("/admin/social/history", data={
+            "csrf_token": csrf, "action": "delete", "entry_id": tt["id"]})
+        self.assertEqual([e["id"] for e in self.app._post_history()],
+                         [fb["id"]])
+        page = self._page()
+        csrf = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
+        self.client.post("/admin/social/history", data={
+            "csrf_token": csrf, "action": "bulk_delete",
+            "entry_ids": [fb["id"]]})
+        self.assertEqual(self.app._post_history(), [])

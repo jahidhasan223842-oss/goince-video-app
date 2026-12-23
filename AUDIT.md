@@ -4279,3 +4279,24 @@ filename line removed; chip counts only when mixed; compact cards/
 thumbs/result rows/actions, inline stat pills, sticky filter bar,
 day heading rule. Click-test re-run: all pass, search facebook=10,
 tiktok=6. Screenshot frame-samples/history-fix2/after_desktop.png.
+
+## §76 HISTORY_ALL_V1 (2026-12-23)
+Donal picked "all features from the 3 demos together" after demo
+screenshot (frame-samples/history-combined/demo_combined.png).
+Built with real data, no invented numbers: per-result + per-entry
+views/likes/comments from the existing insights cache (refresh button
+calls _insights_refresh; TikTok/Telegram show "—" with the reason,
+missing cache shows the reason), KPI strip (attempts, success rate,
+total views/likes/comments), attention banner (failed entries,
+TikTok drafts waiting on phone, unknown), platform + date
+(today/7/30/custom) filters, sort (new/views/failed/old), table/card
+view toggle (localStorage), bulk select + bulk retry (failed only) +
+bulk delete, single delete (history record only, platform video
+untouched, confirm), CSV export (?export=csv, UTF-8 BOM, stats
+columns), best post star + best-3 panel, 7-day views chart and
+platform totals rail (from _insights_summary), caption copy, repost
+link (?video= preselect). Click-test (Playwright, seeded): platform
+filter 4→2, views sort best first, today filter, card view, select-all
+count, 0 JS errors; screenshots history-combined/real_desktop.png +
+real_mobile.png. Tests: history_pro 8 (2 new) + social_pro/advanced/
+thumb_change/fb_publish_verify = 51 OK mocked.
