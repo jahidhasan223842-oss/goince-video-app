@@ -776,11 +776,24 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
 
   function showProgress(){ overlay.style.display='flex'; }
   function hideProgress(){ overlay.style.display='none'; }
+  // REALTIME_PROGRESS_V1: ease the bar toward the server-reported
+  // percent frame by frame — smooth, but never above what the
+  // server actually reported (no fake progress, no fake 100%).
+  let animating = false;
   function setProgress(n){
-    displayed = Math.max(displayed, Math.min(100, Math.round(n)));
-    fill.style.width = displayed + '%';
-    percentEl.textContent = displayed + '%';
-    track.setAttribute('aria-valuenow', String(displayed));
+    reported = Math.max(reported, Math.min(100, Number(n) || 1));
+    if(animating) return;
+    animating = true;
+    (function frame(){
+      const diff = reported - displayed;
+      if(Math.abs(diff) < 0.05){ displayed = reported; }
+      else { displayed += diff * 0.18; }
+      fill.style.width = displayed + '%';
+      percentEl.textContent = Math.floor(displayed) + '%';
+      track.setAttribute('aria-valuenow', String(Math.floor(displayed)));
+      if(displayed < reported){ requestAnimationFrame(frame); }
+      else { animating = false; }
+    })();
   }
   function renderError(message, failedStep){
     result.replaceChildren(); result.style.display='block';
@@ -932,7 +945,7 @@ box-shadow:0 18px 42px rgba(0,0,0,.55);backdrop-filter:blur(12px);margin-top:18p
         hideProgress(); restoreButtons();
         renderError(d.error||'অজানা সমস্যা হয়েছে।', d.current_step); return;
       }
-      setTimeout(()=>poll(jobId),650);
+      setTimeout(()=>poll(jobId),400);
     }catch(err){
       ended=true; if(timer) clearInterval(timer); hideProgress(); restoreButtons(); renderError(err.message||String(err));
     }

@@ -4148,3 +4148,19 @@ change it either — page says choose cover at post time (phone draft
 Edit > Cover. Telegram: no API; page says delete + resend with new
 thumbnail. No fake success anywhere.
 Tests: test_thumb_change 6 OK mocked (new YouTube set + notes).
+
+## 68. REALTIME_PROGRESS_V1 — smooth real progress (2026-12-23)
+
+Donal: percent must climb gradually in real time, not jump.
+_ffmpeg_progress_run streams FFmpeg stderr and parses time=, mapping
+encoded seconds / total into each stage's percent window: per-visual
+clips 60-88 (each visual its slice, supplier clip included), join
+88-91, subtitles 91-94, final mux 94-99. Percent is now float
+(one decimal), monotonic (never backwards), capped 99 in the
+progress helper — 100 only when the job truly finishes. Voice end
+anchors 44. Generate overlay eases the bar toward the reported
+percent every animation frame, never above reported; poll 400ms.
+Batch poll 700ms, integer display, fill transition already smooth.
+Tests: test_realtime_progress 3 OK (time parse, float/monotonic/cap,
+real 3s encode climbs monotonically inside its window) +
+test_progress_duration 12 OK. Live check after donal pulls.

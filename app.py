@@ -2767,8 +2767,9 @@ def _apply_subtitle_overlay(video_path, scenes, durations, target_w,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
         "-pix_fmt", "yuv420p", "-r", str(fps), str(out_path),
     ]
-    result = _subprocess.run(args, capture_output=True, text=True,
-                             timeout=300)
+    result = _ffmpeg_progress_run(
+        args, timeout=300, base=91, span=3,
+        stage="সাবটাইটেল বসানো হচ্ছে…", total_seconds=total)
     if result.returncode or not out_path.is_file() \
             or out_path.stat().st_size == 0:
         print("[SUBTITLE-OVERLAY-FAILED] keeping unsubtitled video: "
@@ -4084,7 +4085,8 @@ def _render_supplier_clip_visual(clip_path, clip_info, out_path, work,
                                  visual_index, canvas, target_w, target_h,
                                  duration, fps, fill_variant="blur",
                                  grade=None, fill_style=None,
-                                 logo_style=None):
+                                 logo_style=None, progress_base=None,
+                                 progress_span=0.0, progress_stage=None):
     """Render one supplier-clip visual to out_path (muted, framed)."""
     W, H = int(canvas[0]), int(canvas[1])
     layout = _frame_layout_reel(W, H, fill_variant=fill_variant)
@@ -4134,7 +4136,9 @@ def _render_supplier_clip_visual(clip_path, clip_info, out_path, work,
     args = _supplier_clip_ffmpeg_args(
         clip_path, overlay_path, out_path, duration, target_w, target_h,
         zone_y, zone_h, fps, start, grade=grade, fill_style=fill_style)
-    result = subprocess.run(args, capture_output=True, text=True, timeout=300)
+    result = _ffmpeg_progress_run(
+        args, timeout=300, base=progress_base, span=progress_span,
+        stage=progress_stage, total_seconds=duration)
     if result.returncode:
         raise RuntimeError(
             "সাপ্লায়ার ক্লিপের দৃশ্য তৈরি করা যায়নি: " + result.stderr[-900:])
@@ -5283,6 +5287,10 @@ def _make_video_render(p, scenes, voice_provider="auto", visual_prompt="", motio
             f"{type(exc).__name__}: {str(exc)[:300]}"
         ) from exc
 
+    try:
+        _ad_video_progress_current(44, "ভয়েস তৈরি হয়ে গেছে…")
+    except Exception:
+        pass
     total_duration = _probe_seconds(master_voice)
     if total_duration < 2.0:
         total_duration = max(6.0, len(scenes) * 3.5)
@@ -5557,7 +5565,7 @@ def _make_video_render(p, scenes, voice_provider="auto", visual_prompt="", motio
 
         try:
             _ad_video_progress_current(
-                60 + int(28 * visual_index / max(1, total_visuals)),
+                60 + 28 * visual_index / max(1, total_visuals),
                 f"ছবি ও দৃশ্য {visual_index + 1}/{total_visuals} তৈরি হচ্ছে…",
             )
         except Exception:
@@ -5574,7 +5582,10 @@ def _make_video_render(p, scenes, voice_provider="auto", visual_prompt="", motio
                 fill_variant=_variation_plan.get("frame_fill", "blur"),
                 grade=_variation_plan.get("grade"),
                 fill_style=_variation_plan.get("fill_style"),
-                logo_style=_variation_plan.get("logo_style"))
+                logo_style=_variation_plan.get("logo_style"),
+                progress_base=60 + 28 * visual_index / max(1, total_visuals),
+                progress_span=28 / max(1, total_visuals),
+                progress_stage=f"ছবি ও দৃশ্য {visual_index + 1}/{total_visuals} তৈরি হচ্ছে…")
             clips.append(clip)
             continue
 
@@ -5699,7 +5710,12 @@ def _make_video_render(p, scenes, voice_provider="auto", visual_prompt="", motio
                 "-pix_fmt", "yuv420p", "-r", str(fps), str(clip),
             ]
 
-        result = subprocess.run(args, capture_output=True, text=True, timeout=180)
+        result = _ffmpeg_progress_run(
+            args, timeout=180,
+            base=60 + 28 * visual_index / max(1, total_visuals),
+            span=28 / max(1, total_visuals),
+            stage=f"ছবি ও দৃশ্য {visual_index + 1}/{total_visuals} তৈরি হচ্ছে…",
+            total_seconds=duration)
         if result.returncode:
             raise RuntimeError(
                 "FFmpeg দৃশ্য তৈরি করতে পারেনি: " + result.stderr[-900:]
@@ -5737,9 +5753,10 @@ def _make_video_render(p, scenes, voice_provider="auto", visual_prompt="", motio
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
                 "-pix_fmt", "yuv420p", "-r", str(fps), str(silent),
             ]
-            _xf_result = subprocess.run(
-                _xf_inputs, capture_output=True, text=True, timeout=300
-            )
+            _xf_result = _ffmpeg_progress_run(
+                _xf_inputs, timeout=300, base=88, span=3,
+                stage="দৃশ্যগুলো জোড়া দেওয়া হচ্ছে…",
+                total_seconds=_acc)
             if _xf_result.returncode == 0 and silent.is_file() and silent.stat().st_size > 0:
                 _joined = True
             else:
@@ -5758,10 +5775,13 @@ def _make_video_render(p, scenes, voice_provider="auto", visual_prompt="", motio
         def ffconcat_quote(path):
             return str(path.resolve()).replace("'", "'\\''")
         concat_file.write_text("".join("file '" + ffconcat_quote(path) + "'\n" for path in clips), encoding="utf-8")
-        result = subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file),
-                                 "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-                                 "-pix_fmt", "yuv420p", "-r", str(fps), str(silent)],
-                                capture_output=True, text=True, timeout=300)
+        result = _ffmpeg_progress_run(
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file),
+             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+             "-pix_fmt", "yuv420p", "-r", str(fps), str(silent)],
+            timeout=300, base=88, span=3,
+            stage="দৃশ্যগুলো জোড়া দেওয়া হচ্ছে…",
+            total_seconds=sum(_render_durations))
         if result.returncode:
             raise RuntimeError("দৃশ্যগুলো একত্র করা যায়নি: " + result.stderr[-900:])
 
@@ -5849,7 +5869,9 @@ def _make_video_render(p, scenes, voice_provider="auto", visual_prompt="", motio
     inputs.extend(["-filter_complex", ";".join(filter_parts), "-map", "0:v:0", "-map", "[aout]",
                    "-vf", profile_filter, "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-t", f"{total_duration:.3f}",
                    "-movflags", "+faststart", str(outfile)])
-    result = subprocess.run(inputs, capture_output=True, text=True, timeout=300)
+    result = _ffmpeg_progress_run(
+        inputs, timeout=300, base=94, span=5,
+        stage="ভয়েস ও মিউজিক যোগ হচ্ছে…", total_seconds=total_duration)
     if result.returncode:
         raise RuntimeError("ভয়েস/অডিও যুক্ত করতে সমস্যা হয়েছে: " + result.stderr[-1100:])
 
@@ -6227,9 +6249,93 @@ def _ad_video_job_update(job_id, **changes):
 _restore_job_history()
 
 def _ad_video_progress_current(progress, stage):
+    # REALTIME_PROGRESS_V1: float percent (one decimal), monotonic —
+    # the bar only ever moves forward, and never reaches 100 here;
+    # 100 is set only when the job truly finishes.
     job_id = getattr(_AD_VIDEO_PROGRESS_LOCAL, "job_id", None)
     if job_id:
-        _ad_video_job_update(job_id, progress=max(1, min(96, int(progress))), stage=str(stage)[:180])
+        value = round(max(1.0, min(99.0, float(progress))), 1)
+        with _AD_VIDEO_JOBS_LOCK:
+            current = (_AD_VIDEO_JOBS.get(job_id) or {}).get("progress") or 0
+        value = max(value, float(current))
+        _ad_video_job_update(job_id, progress=value, stage=str(stage)[:180])
+
+
+class _FFmpegResult:
+    def __init__(self, returncode, stderr):
+        self.returncode = returncode
+        self.stderr = stderr
+
+
+def _ffmpeg_time_seconds(text):
+    """Parse FFmpeg's time=HH:MM:SS.xx status field, else None."""
+    match = re.search(r"time=(\d+):(\d\d):(\d\d(?:\.\d+)?)", text or "")
+    if not match:
+        return None
+    return (int(match.group(1)) * 3600 + int(match.group(2)) * 60
+            + float(match.group(3)))
+
+
+def _ffmpeg_progress_run(args, timeout=300, base=None, span=0.0,
+                         stage=None, total_seconds=None):
+    """REALTIME_PROGRESS_V1: run FFmpeg, streaming its stderr so the
+    job percent climbs smoothly with the real encoded time
+    (time= / total_seconds mapped into [base, base+span]).
+    Without base/total it behaves like subprocess.run capture.
+    The percent never exceeds base+span and never hits 100 here."""
+    proc = subprocess.Popen(
+        args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        text=True, errors="replace")
+    tail = []
+    buffer = ""
+    last_update = 0.0
+    deadline = time.time() + timeout
+    try:
+        while True:
+            if time.time() > deadline:
+                proc.kill()
+                raise subprocess.TimeoutExpired(args, timeout)
+            import select as _select
+            ready, _, _ = _select.select([proc.stderr], [], [], 0.5)
+            if not ready:
+                if proc.poll() is not None:
+                    break
+                continue
+            chunk = proc.stderr.read(256)
+            if not chunk:
+                break
+            buffer += chunk
+            parts = re.split(r"[\r\n]", buffer)
+            buffer = parts.pop()
+            for line in parts:
+                if line.strip():
+                    tail.append(line)
+                    del tail[:-40]
+                if base is None or not total_seconds:
+                    continue
+                seconds = _ffmpeg_time_seconds(line)
+                if seconds is None:
+                    continue
+                now = time.time()
+                if now - last_update < 0.25:
+                    continue
+                last_update = now
+                frac = max(0.0, min(1.0, seconds / float(total_seconds)))
+                try:
+                    _ad_video_progress_current(
+                        base + span * frac, stage or "ভিডিও বানানো হচ্ছে…")
+                except Exception:
+                    pass
+        proc.wait(timeout=max(1, deadline - time.time()))
+    except BaseException:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise
+    if buffer.strip():
+        tail.append(buffer)
+    return _FFmpegResult(proc.returncode, "\n".join(tail))
 
 def _ad_video_worker(job_id, url, voice_provider='auto', edited_scenes=None, selected_image_index=0, visual_prompt='', motion_scenes=None, visual_directions=None, video_size=None, edge_voice=None, variation=None, supplier_clip=None, supplier_clip_placement='details', ai_extra_photos=None):
     _AD_VIDEO_PROGRESS_LOCAL.job_id = job_id

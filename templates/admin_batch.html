@@ -502,7 +502,7 @@ document.addEventListener("DOMContentLoaded", function(){
           if(!d || d.error) return;
           if(d.status) statusCell.textContent = d.status;
           var pct = row.querySelector('.j-pct');
-          if(pct && d.progress != null) pct.textContent = d.progress;
+          if(pct && d.progress != null) pct.textContent = Math.floor(Number(d.progress) || 0);
           var fill = row.querySelector('.j-fill');
           if(fill && d.progress != null) fill.style.width = Math.max(0, Math.min(100, Number(d.progress) || 0)) + '%';
           var stage = row.querySelector('.j-stage');
@@ -524,7 +524,7 @@ document.addEventListener("DOMContentLoaded", function(){
         })
         .catch(function(){});
     });
-    if(active > 0) setTimeout(poll, 2000);
+    if(active > 0) setTimeout(poll, 700);
   }
   if(document.querySelector('tr[data-job-id]')) poll();
 })();
