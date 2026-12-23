@@ -7944,8 +7944,12 @@ def _social_enrich_results(results):
             aid = str(row.get("account_id") or "")
             key = aid.split(":", 1)[0] if ":" in aid else ""
         row["platform_key"] = key
-        if not row.get("platform"):
-            row["platform"] = _SOCIAL_PLATFORMS.get(key, {}).get("label", key)
+        # HISTORY_PRO_V1: stored rows carry the raw key ("facebook") in
+        # platform — always show the proper short name instead.
+        row["platform"] = {"facebook": "Facebook", "instagram": "Instagram",
+                           "tiktok": "TikTok", "youtube": "YouTube",
+                           "telegram": "Telegram"}.get(
+                               key, str(row.get("platform") or key))
         acct = by_id.get(str(row.get("account_id") or ""))
         row["picture_url"] = acct["picture_url"] if acct else ""
         if acct and not row.get("label"):
@@ -7959,8 +7963,11 @@ def _social_enrich_results(results):
         row["has_video_id"] = bool(_social_result_remote_id(
             key, row.get("url"), row.get("remote_id")))
         if row["state"] == "processing_unknown":
-            row["error_bn"] = str(row.get("error") or
-                                  "প্ল্যাটফর্মে প্রসেস হচ্ছে — পোস্ট গেছে কিনা নিশ্চিত নয়।")
+            _perr = str(row.get("error") or "").strip()
+            # HISTORY_PRO_V1: raw "processing" is not a sentence donal
+            # can act on — show the Bangla meaning, keep real detail.
+            row["error_bn"] = (_perr if len(_perr) > 20 else
+                               "প্ল্যাটফর্মে প্রসেস হচ্ছে — পোস্ট গেছে কিনা নিশ্চিত নয়।")
         elif row["state"] == "skipped_duplicate":
             row["error_bn"] = ""
         else:
@@ -15419,13 +15426,46 @@ def _admin_social_history_page():
     titles = {v["name"]: str(v.get("title") or "")
               for v in _social_finished_videos()}
     history = _post_history()
+    # HISTORY_PRO_V1: friendly title (never the raw product_ad_<hash>
+    # filename as the headline), one-glance status, day grouping and
+    # honest totals for the stat strip. Display only.
+    _today = time.strftime("%Y-%m-%d")
+    _yday = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+    stats = {"total": len(history), "sent": 0, "failed": 0, "unknown": 0}
     for entry in history:
         entry["title"] = titles.get(str(entry.get("video") or ""), "")
+        _cap_first = str(entry.get("caption") or "").strip().splitlines()
+        entry["display_title"] = (
+            entry["title"]
+            or (_cap_first[0][:70] + ("…" if len(_cap_first[0]) > 70 else "")
+                if _cap_first and _cap_first[0].strip() else "")
+            or "ভিডিও পোস্ট")
         entry["created_display"] = _bn_datetime_display(
             entry.get("created_text") or "")
+        _day = str(entry.get("created_text") or "")[:10]
+        entry["day_label"] = ("আজ" if _day == _today else
+                              "গতকাল" if _day == _yday else
+                              _bn_datetime_display(_day))
         entry["results_display"] = _social_enrich_results(entry.get("results"))
         entry["error_bn"] = _social_friendly_error(entry.get("error"))
         _results = entry.get("results") if isinstance(entry.get("results"), list) else []
+        _states = [_result_state(r) for r in _results if isinstance(r, dict)]
+        entry["ok_n"] = _states.count("sent")
+        entry["fail_n"] = _states.count("failed")
+        entry["unknown_n"] = _states.count("processing_unknown")
+        stats["sent"] += entry["ok_n"]
+        stats["failed"] += entry["fail_n"]
+        stats["unknown"] += entry["unknown_n"]
+        if entry["fail_n"] and entry["ok_n"]:
+            entry["status_key"], entry["status_label"] = "partial", "আংশিক ব্যর্থ"
+        elif entry["fail_n"] or (entry.get("error") and not _states):
+            entry["status_key"], entry["status_label"] = "failed", "ব্যর্থ"
+        elif entry["unknown_n"]:
+            entry["status_key"], entry["status_label"] = "unknown", "নিশ্চিত নয়"
+        elif entry["ok_n"]:
+            entry["status_key"], entry["status_label"] = "sent", "সফল"
+        else:
+            entry["status_key"], entry["status_label"] = "failed", "ব্যর্থ"
         _label_by_id = {str(r.get("account_id") or ""): str(r.get("label") or r.get("account_id") or "")
                         for r in _results if isinstance(r, dict)}
         entry["retry_labels"] = [_label_by_id.get(a, a)
@@ -15435,7 +15475,7 @@ def _admin_social_history_page():
                                       for a in _processing_account_ids(_results)]
     return render_template(
         "admin_social_history.html", csrf=_admin_csrf(), message=message,
-        history=history)
+        history=history, stats=stats)
 
 
 @app.route("/admin/social/templates", methods=["POST"])

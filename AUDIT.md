@@ -4245,3 +4245,22 @@ the same results + outcome message. Tests: new
 test_result_card_retry_failed_only (FB ok + Telegram fail -> button
 names only Telegram; retry resends only telegram:999) + social_pro
 suite OK mocked.
+
+## §74 HISTORY_PRO_V1 (2026-12-23)
+Donal: /admin/social/history unprofessional, many issues. Audit
+(filled+empty, desktop+mobile screenshots) faults: raw
+product_ad_<hash>.mp4 filename as headline; no totals/filter/search
+(300 entries one long wall); full caption walls; per-entry repeated
+long cover-no-API + FB-verify paragraphs; lowercase platform names
+("facebook"); raw "processing" error; TikTok draft badge duplicated
+as note; mobile badges clipped (nowrap); ⚠️ emoji; duplicate empty-
+state button; retry not primary. Fix: friendly title (product name
+or caption first line), stat strip (total/sent/failed/unknown),
+filter chips + search + show-more (10), day grouping (আজ/গতকাল),
+status chip per entry, caption clamped 2 lines + expand, cover
+notes + verify explanation folded under "থাম্বনেইল বদলানো ও আরও
+তথ্য", proper platform names, Bangla processing sentence, badge
+wrap on mobile, warn icon, play overlay on thumb, retry primary.
+All forms/actions unchanged (retry failed-only, fb_verify,
+fb_thumbnail, tt-copy). Tests: new test_history_pro 3 + social_pro/
+logos/thumb_change/fb_publish_verify/social_media = 101 OK mocked.

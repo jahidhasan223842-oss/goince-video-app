@@ -3,59 +3,139 @@
 {% block heading %}পোস্ট হিস্ট্রি{% endblock %}
 {% block subtitle %}আগের সব পোস্টের হিসাব — লিংক, ব্যর্থ হলে কারণ, আবার পাঠানোর বাটন{% endblock %}
 {% block content %}
-{% from "_social_brand.html" import brand_logo, avatar, result_rows %}
-{# SOCIAL_PRO_V1 + SOCIAL_LOGOS_V1: post history — product name as the
-   title, platform logos + account avatars, green/red result badges,
-   Bangla failure reason with the raw error in an expandable detail. #}
+{% from "_social_brand.html" import brand_logo, avatar, result_rows, warn_icon %}
+{# HISTORY_PRO_V1: stat strip + filter/search, friendly titles (never
+   the raw filename as headline), day grouping, status chip per entry,
+   clamped caption, long explanations folded, mobile badge wrap. #}
 <style>
-.hist-card{box-shadow:0 8px 24px rgba(0,0,0,.35)}
-.hist-row{display:flex;gap:16px;border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0;background:var(--inner)}
-.hist-thumb{width:84px;aspect-ratio:9/16;object-fit:cover;border-radius:10px;background:#000;border:1px solid var(--line);flex-shrink:0}
-.hist-thumb-wrap{position:relative;flex-shrink:0}
+.hist-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin:4px 0 14px}
+.hist-stats .stat{padding:13px 16px}
+.hist-stats .stat-num{font-size:25px}
+.hist-stats .st-sent{color:var(--green)}.hist-stats .st-failed{color:var(--red)}.hist-stats .st-unknown{color:var(--amber)}
+.hist-tools{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:0 0 6px}
+.hist-tools input[type=search]{flex:1;min-width:180px}
+.hist-chip{border:1px solid var(--line);background:var(--inner);color:var(--muted);border-radius:99px;padding:7px 15px;font-weight:700;cursor:pointer;min-height:38px}
+.hist-chip.active{background:linear-gradient(90deg,#06b6d4,#8b5cf6);color:#fff;border-color:transparent}
+.hist-day{margin:20px 2px 4px;font-size:14px;color:#c4b5fd;font-weight:800;letter-spacing:.02em}
+.hist-row{display:flex;gap:16px;border:1px solid var(--line);border-radius:14px;padding:15px;margin:11px 0;background:var(--inner)}
+.hist-thumb{width:84px;aspect-ratio:9/16;object-fit:cover;border-radius:10px;background:#000;border:1px solid var(--line);flex-shrink:0;display:block}
+.hist-thumb-wrap{position:relative;flex-shrink:0;align-self:flex-start}
 .hist-thumb-wrap .thumb-placeholder{width:84px;aspect-ratio:9/16}
+.hist-play{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.hist-play span{width:32px;height:32px;border-radius:50%;background:rgba(5,8,25,.62);display:grid;place-items:center;color:#fff}
+.hist-play svg{width:15px;height:15px;margin-left:2px}
 .hist-main{flex:1;min-width:0}
-.hist-title{font-size:16.5px;font-weight:750;margin:0 0 2px;overflow-wrap:anywhere}
-.hist-file{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
-.hist-meta{color:var(--muted);font-size:13px;margin:2px 0 6px}
+.hist-head{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.hist-title{font-size:16.5px;font-weight:750;margin:0;overflow-wrap:anywhere;line-height:1.4}
+.hist-status{flex-shrink:0}
+.hist-file{color:var(--muted);font-size:11.5px;overflow-wrap:anywhere;margin:1px 0 0;opacity:.75}
+.hist-meta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;color:var(--muted);font-size:13px;margin:5px 0 7px}
+.hist-meta .plat-logo{vertical-align:-5px}
+.hist-caption{color:#c6cfef;font-size:13.5px;line-height:1.6;margin:4px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+details.hist-cap summary{cursor:pointer;color:var(--blue);font-size:12.5px;font-weight:700;list-style:none}
+details.hist-cap[open] .hist-caption{-webkit-line-clamp:unset}
+.hist-actions{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-top:11px}
+.hist-actions form{margin:0}
+details.hist-more{margin-top:11px;border-top:1px solid var(--line);padding-top:9px}
+details.hist-more>summary{cursor:pointer;color:var(--muted);font-weight:700;font-size:13.5px;list-style:none}
+details.hist-more>summary::-webkit-details-marker{display:none}
+details.hist-more>summary:after{content:" ▾";color:var(--blue)}
+details.hist-more[open]>summary:after{content:" ▴"}
+.hist-more-body{margin-top:8px;display:grid;gap:8px}
+.hist-more-body p{margin:0}
+.hist-row .badge{white-space:normal;text-align:left;line-height:1.45}
+.hist-none{display:none;text-align:center;color:var(--muted);padding:26px 10px}
+.hist-more-btn{display:block;margin:14px auto 4px}
+.hist-more-btn[hidden]{display:none!important}
+.hist-cap-btn{background:none;border:0;color:var(--blue);font-size:12.5px;font-weight:700;cursor:pointer;padding:0;min-height:0;box-shadow:none}
+.hist-caption.open{-webkit-line-clamp:unset}
 @media(max-width:760px){
-.hist-row{flex-direction:row;gap:12px;padding:12px}
-.hist-thumb,.hist-thumb-wrap .thumb-placeholder{width:58px}
+.hist-stats{grid-template-columns:repeat(2,1fr)}
+.hist-row{gap:12px;padding:12px}
+.hist-thumb,.hist-thumb-wrap .thumb-placeholder{width:56px}
 .hist-title{font-size:15px}
+.hist-head{flex-direction:column;gap:5px}
 .result-row{padding:9px 10px}
+.hist-actions .btn,.hist-actions button{flex:1 1 auto}
 }
 </style>
-<div class="card hist-card">
+<div class="card">
 <p class="actions"><a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a>
 <a class="btn secondary" href="/admin/social/scheduled">শিডিউল করা পোস্ট</a>
 <a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a></p>
 {% if not history %}
-<div class="empty-state"><p>এখনো কোনো পোস্টের হিস্ট্রি নেই — প্রথম পোস্ট করলেই এখানে দেখাবে।</p>
-<a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a></div>
-{% endif %}
+<div class="empty-state">
+<div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.2"/><path d="M12 7v5l3.2 2"/></svg></div>
+<p><b>এখনো কোনো পোস্টের হিস্ট্রি নেই</b></p>
+<p>প্রথম ভিডিও পোস্ট করলেই তার হিসাব এখানে দেখাবে — কোন প্ল্যাটফর্মে গেছে, কোথায় ব্যর্থ হয়েছে, সব।</p>
+</div>
+{% else %}
+<div class="hist-stats">
+<div class="stat"><span class="stat-label">মোট পোস্ট চেষ্টা</span><span class="stat-num">{{ stats.total|bn }}</span></div>
+<div class="stat"><span class="stat-label">সফল পোস্ট</span><span class="stat-num st-sent">{{ stats.sent|bn }}</span></div>
+<div class="stat"><span class="stat-label">ব্যর্থ</span><span class="stat-num st-failed">{{ stats.failed|bn }}</span></div>
+<div class="stat"><span class="stat-label">নিশ্চিত নয়</span><span class="stat-num st-unknown">{{ stats.unknown|bn }}</span></div>
+</div>
+<div class="hist-tools" role="group" aria-label="হিস্ট্রি ছাঁকনি">
+<button type="button" class="hist-chip active" data-hist-filter="all">সব</button>
+<button type="button" class="hist-chip" data-hist-filter="sent">সফল</button>
+<button type="button" class="hist-chip" data-hist-filter="partial">আংশিক ব্যর্থ</button>
+<button type="button" class="hist-chip" data-hist-filter="failed">ব্যর্থ</button>
+<button type="button" class="hist-chip" data-hist-filter="unknown">নিশ্চিত নয়</button>
+<input type="search" id="histSearch" placeholder="খুঁজুন — পণ্যের নাম, ক্যাপশন বা প্ল্যাটফর্ম" aria-label="হিস্ট্রি খুঁজুন">
+</div>
+<p class="hist-none" id="histNone">এই ছাঁকনিতে কোনো পোস্ট নেই।</p>
+<div id="histList">
+{% set ns = namespace(day="") %}
 {% for e in history %}
-<div class="hist-row">
+{% if e.day_label != ns.day %}{% set ns.day = e.day_label %}<h3 class="hist-day" data-hist-day>{{ e.day_label }}</h3>{% endif %}
+<div class="hist-row" data-hist-entry data-status="{{ e.status_key }}" data-search="{{ (e.display_title ~ ' ' ~ e.caption ~ ' ' ~ e.video)|lower }}">
 <div class="hist-thumb-wrap">
-<img class="hist-thumb" src="/admin/social/frame/{{ e.video }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+<img class="hist-thumb" src="/admin/social/frame/{{ e.video }}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';this.parentElement.querySelector('.hist-play').style.display='none'">
 <span class="thumb-placeholder" style="display:none" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg></span>
+<span class="hist-play" aria-hidden="true"><span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span></span>
 </div>
 <div class="hist-main">
-<p class="hist-title">{{ e.title or e.video }}</p>
-{% if e.title %}<p class="hist-file">{{ e.video }}</p>{% endif %}
-<p class="hist-meta"><span class="nowrap">{{ e.created_display }}</span> · {% if e.source == "scheduled" %}শিডিউল থেকে{% else %}সরাসরি পোস্ট{% endif %}{% if e.results_display %} · {% for r in e.results_display %}{{ brand_logo(r.platform_key, 'logo-sm') }} {% endfor %}{% endif %}</p>
-{% if e.caption %}<p class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ e.caption }}</p>{% endif %}
+<div class="hist-head">
+<p class="hist-title">{{ e.display_title }}</p>
+<span class="badge hist-status {% if e.status_key == 'sent' %}on{% elif e.status_key in ('failed','partial') %}bad{% else %}off{% endif %}">{% if e.status_key == 'sent' %}✓{% elif e.status_key == 'unknown' %}?{% else %}✕{% endif %} {{ e.status_label }}{% if e.ok_n or e.fail_n %} · {{ e.ok_n|bn }} সফল{% if e.fail_n %}, {{ e.fail_n|bn }} ব্যর্থ{% endif %}{% endif %}</span>
+</div>
+<p class="hist-file">{{ e.video }}</p>
+<p class="hist-meta"><span class="nowrap">{{ e.created_display }}</span><span>·</span><span>{% if e.source == "scheduled" %}শিডিউল থেকে{% else %}সরাসরি পোস্ট{% endif %}</span>{% if e.results_display %}<span>{% for r in e.results_display %}{{ brand_logo(r.platform_key, 'logo-sm') }} {% endfor %}</span>{% endif %}</p>
+{% if e.caption %}<p class="hist-caption">{{ e.caption }}</p>{% if e.caption|length > 160 %}<button type="button" class="hist-cap-btn">পুরো ক্যাপশন দেখুন</button>{% endif %}{% endif %}
 {% if e.fields and e.fields.tt_mode != "direct" and e.fields.tt_title %}<p><button type="button" class="secondary tt-copy" data-copy="{{ e.fields.tt_title }}">TikTok শিরোনাম কপি করুন (ফোনে বসানোর জন্য)</button> <span class="muted tt-copy-done"></span></p>{% endif %}
 {% if e.error %}<p><span class="badge bad">✕ হয়নি</span> <span class="result-error">{{ e.error_bn }}</span></p>
 <details class="raw-error"><summary>আসল error দেখুন</summary><code>{{ e.error }}</code></details>{% endif %}
 {% if e.results_display %}{{ result_rows(e.results_display) }}{% endif %}
+{% if e.note %}<p class="muted">{{ e.note }}</p>{% endif %}
+{% if e.processing_labels %}<p class="warnbox">{{ warn_icon() }} প্রসেস হচ্ছে কিনা নিশ্চিত নয়: {{ e.processing_labels|join(", ") }} — আগে প্ল্যাটফর্মে গিয়ে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার পাঠালে দুইবার পোস্ট হয়ে যেতে পারে।</p>{% endif %}
+<div class="hist-actions">
+{% if e.retry_count or e.processing_labels %}
+<form method="post" action="/admin/social/history">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="retry">
+<input type="hidden" name="entry_id" value="{{ e.id }}">
+{% if e.processing_labels %}<label class="switch-row"><input type="checkbox" name="confirm_processing" value="1"> প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি — তবুও আবার পাঠান</label>{% endif %}
+<button type="submit" class="btn primary">{% if e.retry_count %}আবার পাঠান (শুধু ব্যর্থ {{ e.retry_count|bn }}টি: {{ e.retry_labels|join(", ") }}){% else %}আবার পাঠান{% endif %}</button></form>
+{% endif %}
 {% for r in e.results_display or [] %}{% if r.platform_key == "facebook" and r.state in ("sent", "processing_unknown") %}
 <form method="post" action="/admin/social/history" class="fb-verify-form">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <input type="hidden" name="action" value="fb_verify">
 <input type="hidden" name="entry_id" value="{{ e.id }}">
 <input type="hidden" name="account_id" value="{{ r.account_id }}">
-<button type="submit" class="secondary">অবস্থা যাচাই করুন ({{ r.label }})</button>
-<span class="muted">Facebook-এ ভিডিওটি আসলেই প্রকাশিত কিনা যাচাই হবে; unpublished থাকলে একই ভিডিও publish হবে — আবার আপলোড হবে না।</span></form>
+<button type="submit" class="secondary">অবস্থা যাচাই করুন ({{ r.label }})</button></form>
 {% endif %}{% endfor %}
+</div>
+{% if e.retry_count %}<p class="muted">যেগুলো আগেই পোস্ট হয়েছে সেগুলোতে আবার যাবে না।</p>{% endif %}
+{% set cover_notes = [] %}
+{% for r in e.results_display or [] %}
+{% if r.platform_key in ("facebook", "youtube") and r.state in ("sent", "processing_unknown") and r.has_video_id %}{% set _ = cover_notes.append("thumb:" ~ r.account_id) %}
+{% elif r.platform_key in ("facebook", "youtube", "tiktok", "instagram", "telegram") and r.state in ("sent", "processing_unknown") %}{% set _ = cover_notes.append("note:" ~ r.account_id) %}{% endif %}
+{% endfor %}
+{% if cover_notes %}
+<details class="hist-more"><summary>থাম্বনেইল বদলানো ও আরও তথ্য</summary>
+<div class="hist-more-body">
 {% for r in e.results_display or [] %}{% if r.platform_key in ("facebook", "youtube") and r.state in ("sent", "processing_unknown") and r.has_video_id %}
 <details class="thumb-change"><summary>থাম্বনেইল বদলান ({{ r.label }})</summary>
 <form method="post" action="/admin/social/history" enctype="multipart/form-data">
@@ -77,20 +157,49 @@
 {% endif %}{% if r.platform_key == "telegram" and r.state in ("sent", "processing_unknown") %}
 <p class="muted">{{ r.label }} (Telegram): পাঠানো ভিডিওর thumbnail বদলানোর API নেই। বিকল্প: channel-এ ভিডিওটি মুছে নতুন thumbnail-সহ আবার পাঠান।</p>
 {% endif %}{% endfor %}
-{% if e.note %}<p class="muted">{{ e.note }}</p>{% endif %}
-{% if e.processing_labels %}<p class="muted">⚠️ প্রসেস হচ্ছে কিনা নিশ্চিত নয়: {{ e.processing_labels|join(", ") }} — আগে প্ল্যাটফর্মে গিয়ে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার পাঠালে দুইবার পোস্ট হয়ে যেতে পারে।</p>{% endif %}
-{% if e.retry_count or e.processing_labels %}
-<form method="post" action="/admin/social/history">
-<input type="hidden" name="csrf_token" value="{{ csrf }}">
-<input type="hidden" name="action" value="retry">
-<input type="hidden" name="entry_id" value="{{ e.id }}">
-{% if e.processing_labels %}<label class="switch-row"><input type="checkbox" name="confirm_processing" value="1"> প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি — তবুও আবার পাঠান</label>{% endif %}
-<button type="submit" class="secondary">{% if e.retry_count %}আবার পাঠান (শুধু ব্যর্থ {{ e.retry_count|bn }}টি: {{ e.retry_labels|join(", ") }}){% else %}আবার পাঠান{% endif %}</button></form>
-{% if e.retry_count %}<p class="muted">যেগুলো আগেই পোস্ট হয়েছে সেগুলোতে আবার যাবে না।</p>{% endif %}
+{% for r in e.results_display or [] %}{% if r.platform_key == "facebook" and r.state in ("sent", "processing_unknown") %}
+<p class="muted">অবস্থা যাচাই: Facebook-এ ভিডিওটি আসলেই প্রকাশিত কিনা যাচাই হবে; unpublished থাকলে একই ভিডিও publish হবে — আবার আপলোড হবে না।</p>
+{% endif %}{% endfor %}
+</div></details>
 {% endif %}
 </div>
 </div>
 {% endfor %}
 </div>
-<script>document.querySelectorAll(".tt-copy").forEach(function(b){b.addEventListener("click",function(){var done=b.parentElement.querySelector(".tt-copy-done");function ok(){if(done)done.textContent="কপি হয়েছে ✓";}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(b.getAttribute("data-copy")||"").then(ok).catch(ok);}else{ok();}});});</script>
+<button type="button" class="btn secondary hist-more-btn" id="histMore" hidden>আরও দেখান</button>
+{% endif %}
+</div>
+<script>
+document.querySelectorAll(".hist-cap-btn").forEach(function(b){b.addEventListener("click",function(){var c=b.previousElementSibling;c.classList.toggle("open");b.textContent=c.classList.contains("open")?"ক্যাপশন ছোট করুন":"পুরো ক্যাপশন দেখুন";});});
+document.querySelectorAll(".tt-copy").forEach(function(b){b.addEventListener("click",function(){var done=b.parentElement.querySelector(".tt-copy-done");function ok(){if(done)done.textContent="কপি হয়েছে ✓";}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(b.getAttribute("data-copy")||"").then(ok).catch(ok);}else{ok();}});});
+(function(){
+var entries=[].slice.call(document.querySelectorAll("[data-hist-entry]"));
+if(!entries.length)return;
+var chips=[].slice.call(document.querySelectorAll("[data-hist-filter]"));
+var search=document.getElementById("histSearch"),none=document.getElementById("histNone"),more=document.getElementById("histMore");
+var filter="all",limit=10;
+function apply(){
+var q=(search.value||"").trim().toLowerCase(),shown=0,visible=0;
+entries.forEach(function(e){
+var match=(filter==="all"||e.getAttribute("data-status")===filter)&&(!q||(e.getAttribute("data-search")||"").indexOf(q)>-1);
+if(match){visible++;e.style.display=shown<limit?"":"none";if(shown<limit)shown++;}
+else e.style.display="none";
+});
+document.querySelectorAll("[data-hist-day]").forEach(function(h){
+var n=h.nextElementSibling,any=false;
+while(n&&!n.hasAttribute("data-hist-day")){if(n.hasAttribute("data-hist-entry")&&n.style.display!=="none")any=true;n=n.nextElementSibling;}
+h.style.display=any?"":"none";
+});
+none.style.display=visible?"none":"block";
+more.hidden=visible<=limit;
+}
+chips.forEach(function(c){c.addEventListener("click",function(){
+chips.forEach(function(x){x.classList.remove("active");});c.classList.add("active");
+filter=c.getAttribute("data-hist-filter");limit=10;apply();
+});});
+search.addEventListener("input",function(){limit=10;apply();});
+more.addEventListener("click",function(){limit+=10;apply();});
+apply();
+})();
+</script>
 {% endblock %}
