@@ -163,12 +163,21 @@ details.help .help-body{padding:2px 16px 15px;border-top:1px solid var(--line);l
 .sp-avatar-wrap>img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
 .avatar-badge{position:absolute;right:-4px;bottom:-4px;width:19px;height:19px;border-radius:50%;background:var(--bg);padding:1.5px;display:grid;place-items:center;box-shadow:0 2px 6px rgba(0,0,0,.5)}
 .avatar-badge .plat-logo{width:100%;height:100%;border-radius:50%}
-.acct-chip{display:inline-flex;align-items:center;gap:8px;padding:5px 12px 5px 6px;border-radius:99px;border:1px solid rgba(74,222,128,.45);background:rgba(74,222,128,.08);margin:3px 4px 3px 0;font-weight:650;max-width:100%}
-.acct-chip-avatar{width:28px;height:28px}.acct-chip-avatar .sp-avatar-fallback{font-size:13px}
-.acct-chip-avatar .avatar-badge{width:15px;height:15px;right:-3px;bottom:-3px}
-.acct-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.acct-chip-plat{color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
+.acct-chip{display:inline-flex;align-items:center;gap:6px;margin:3px 4px 3px 0;max-width:100%}
 .acct-chip-ok{color:var(--green);font-weight:800}
+/* PLATFORM_IDENTITY_V1: big logo + full name + account, brand colour. */
+.plat-chip{display:inline-flex;align-items:center;gap:9px;padding:5px 14px 5px 6px;border-radius:12px;border:1.5px solid var(--brand,#8b5cf6);background:color-mix(in srgb,var(--brand,#8b5cf6) 14%,transparent);max-width:100%;vertical-align:middle}
+.plat-chip .plat-logo{width:30px;height:30px;border-radius:9px}
+.plat-chip-text{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.plat-chip-name{font-size:15px;font-weight:850;color:#fff;white-space:nowrap}
+.plat-chip-acct{font-size:12.5px;color:#c6cfef;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plat-chips{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:7px 0}
+.plat-chips-label{font-size:13px;color:var(--muted);font-weight:700}
+.result-row{border-left:4px solid var(--line)}
+.result-row.plat-row-facebook{border-left-color:#1877F2}.result-row.plat-row-instagram{border-left-color:#E1306C}
+.result-row.plat-row-tiktok{border-left-color:#FE2C55}.result-row.plat-row-youtube{border-left-color:#FF0000}
+.result-row.plat-row-telegram{border-left-color:#229ED9}
+.result-row .plat-chip{flex-shrink:0}
 .result-rows{display:grid;gap:8px;margin:10px 0}
 .result-row{display:flex;gap:12px;align-items:flex-start;background:rgba(9,13,34,.55);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
 .result-avatar{width:38px;height:38px}.result-main{flex:1;min-width:0;overflow-wrap:anywhere}

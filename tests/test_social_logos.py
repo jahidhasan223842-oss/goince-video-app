@@ -188,10 +188,39 @@ class SocialLogosTests(unittest.TestCase):
         html = self.client.get("/admin/social").get_data(as_text=True)
         self.assertIn('data-account-chip="facebook"', html)
         self.assertIn('data-account-chip="instagram"', html)
-        self.assertIn("acct-chip-plat\">Facebook<", html)
-        self.assertIn("acct-chip-plat\">Instagram<", html)
+        self.assertIn('plat-chip-name">Facebook<', html)
+        self.assertIn('plat-chip-name">Instagram<', html)
         # Avatar carries the platform-logo badge.
         self.assertIn("avatar-badge", html)
+
+    def test_platform_identity_chip_history_and_results(self):
+        """PLATFORM_IDENTITY_V1: where a post went is unmistakable —
+        big logo + full platform name + account in a brand-colour
+        chip on History (meta row + result rows) and Scheduled."""
+        self._login()
+        self._seed(self._all())
+        self.app._post_history_record(
+            VIDEO_NAME, "ক্যাপশন",
+            [{"account_id": "facebook:1", "platform": "Facebook Page",
+              "platform_key": "facebook", "label": "Goince", "ok": True,
+              "url": "https://example.com/p", "note": None, "error": None},
+             {"account_id": "tiktok:1", "platform": "TikTok",
+              "platform_key": "tiktok", "label": "Goince", "ok": False,
+              "url": None, "note": None, "error": "boom"}])
+        hist = self.client.get("/admin/social/history").get_data(as_text=True)
+        self.assertIn("কোথায় পোস্ট হয়েছে:", hist)
+        for key, name in (("facebook", "Facebook"), ("tiktok", "TikTok")):
+            self.assertIn('data-platform-chip="%s"' % key, hist)
+            self.assertIn('plat-chip-name">%s<' % name, hist)
+            self.assertIn("plat-row-%s" % key, hist)
+        self.assertIn('plat-chip-acct">Goince<', hist)
+        # Brand colour carried on the chip.
+        self.assertIn("--brand:#1877F2", hist)
+        self.assertIn("--brand:#FE2C55", hist)
+        sched = self.client.get(
+            "/admin/social/scheduled").get_data(as_text=True)
+        self.assertIn('data-platform-chip="facebook"', sched)
+        self.assertIn('plat-chip-name">Facebook<', sched)
 
     def test_connected_form_folded_quiet_reconnect(self):
         self._login()

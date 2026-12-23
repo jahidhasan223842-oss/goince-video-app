@@ -3,7 +3,7 @@
 {% block heading %}ভিডিও পোস্ট করুন{% endblock %}
 {% block subtitle %}তৈরি ভিডিও বাছুন, প্রতিটি প্ল্যাটফর্মের লেখা ঠিক করুন, প্রিভিউ দেখে পোস্ট করুন{% endblock %}
 {% block content %}
-{% from "_social_brand.html" import brand_logo, avatar, warn_icon, bulb_icon, result_rows %}
+{% from "_social_brand.html" import brand_logo, avatar, warn_icon, bulb_icon, result_rows, platform_chip %}
 {# SOCIAL_DESIGN_V1: two-column composer — edit left, sticky phone-frame
    preview right; every field, id, limit, counter and script behaviour
    is unchanged, only the layout and styling are new. #}
@@ -365,7 +365,7 @@ else if(t){t.select();document.execCommand("copy");ok();}});}})();</script>
 <p class="muted">শিডিউল করা পোস্ট দেখুন, সময় বদলান বা বাতিল করুন: <a href="/admin/social/scheduled">শিডিউল করা পোস্ট</a>{% if scheduled_count %} ({{ scheduled_count|bn }}টি অপেক্ষায়){% endif %}</p>
 
 </section>
-{% if duplicate_warning %}<div class="dup-warn"><b>{{ warn_icon() }} ডুপ্লিকেট পোস্টের সতর্কতা</b> — এই ভিডিও আগেই পোস্ট করা হয়েছে ({% for d in duplicate_warning %}{{ brand_logo(d.platform_key, 'logo-sm') }} {{ d.platform }} — {{ d.label }}{% if d.created_text %} (<span class="nowrap">{{ d.created_text }}</span>){% endif %}{% if not loop.last %}; {% endif %}{% endfor %})।
+{% if duplicate_warning %}<div class="dup-warn"><b>{{ warn_icon() }} ডুপ্লিকেট পোস্টের সতর্কতা</b> — এই ভিডিও আগেই পোস্ট করা হয়েছে ({% for d in duplicate_warning %}{{ platform_chip(d.platform_key, d.label) }}{% if d.created_text %} (<span class="nowrap">{{ d.created_text }}</span>){% endif %}{% if not loop.last %}; {% endif %}{% endfor %})।
 <label class="switch-row"><input type="checkbox" name="confirm_duplicate" value="1"> তবুও পোস্ট করুন</label></div>{% endif %}
 <div class="actions sp-sticky-actions"><span class="adv-summary" id="postSummary">অ্যাকাউন্ট বাছুন</span><button type="submit" class="primary" id="postSubmitBtn">{% if post_mode == "schedule" %}শিডিউল করুন{% else %}পোস্ট করুন{% endif %}</button>
 <a class="btn secondary" href="/admin/social">সোশ্যাল মিডিয়া যোগ করুন</a>
@@ -419,7 +419,7 @@ else if(t){t.select();document.execCommand("copy");ok();}});}})();</script>
 </form>
 </div>
 <section class="card" id="drafts"><h2>আমার ড্রাফট ({{ post_drafts|length|bn }})</h2>
-{% if post_drafts %}{% for d in post_drafts %}<div class="draft-row" data-draft-row="{{ d.id }}"><div><b>{{ d.title }}</b><p class="muted">{{ d.updated_text }}{% if d.accounts_display %} · {% for a in d.accounts_display %}{{ brand_logo(a.platform, 'logo-sm') }} {{ a.label }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p></div><div><a class="btn secondary" href="/admin/social/post?draft={{ d.id }}">খুলুন</a> <button type="button" class="secondary" data-draft-delete="{{ d.id }}">মুছুন</button></div></div>{% endfor %}
+{% if post_drafts %}{% for d in post_drafts %}<div class="draft-row" data-draft-row="{{ d.id }}"><div><b>{{ d.title }}</b><p class="muted">{{ d.updated_text }}{% if d.accounts_display %} · {% for a in d.accounts_display %}{{ platform_chip(a.platform, a.label) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p></div><div><a class="btn secondary" href="/admin/social/post?draft={{ d.id }}">খুলুন</a> <button type="button" class="secondary" data-draft-delete="{{ d.id }}">মুছুন</button></div></div>{% endfor %}
 {% else %}<p class="muted">এখনো কোনো ড্রাফট নেই। উপরে লেখা শুরু করলেই নিজে থেকে সেভ হবে।</p>{% endif %}</section>
 
 <section class="card" id="results"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><h2>পোস্টের ফলাফল</h2><p class="muted">{% if insights.updated_text %}শেষ আপডেট: {{ insights.updated_text }}{% else %}এখনো ফলাফল আনা হয়নি।{% endif %}</p></div>
@@ -428,12 +428,12 @@ else if(t){t.select();document.execCommand("copy");ok();}});}})();</script>
 <h3>গত ৭ দিনের ভিউ</h3><div class="insight-chart">{% for day in insights.daily %}<div class="insight-day"><i style="height:{{ day.percent }}%"></i>{{ day.label }}<br>{{ day.views|bn }}</div>{% endfor %}</div>
 {% if insights.best %}<p><b>সেরা ভিডিও:</b> {{ brand_logo(insights.best.platform, 'logo-sm') }} {{ insights.best.title }} — {{ insights.best.views|bn }} ভিউ</p>{% endif %}
 {% else %}<p class="muted">তথ্য পাওয়া যায়নি। পোস্ট করার পর “ফলাফল রিফ্রেশ করুন” চাপুন। Facebook/Instagram-এর token-এ insights অনুমতি না থাকলে প্ল্যাটফর্ম তথ্য দেবে না—তখন এখানে কোনো অনুমান করা সংখ্যা দেখানো হবে না।</p>{% endif %}
-{% if insights.recent %}<h3>সাম্প্রতিক পোস্ট</h3>{% for r in insights.recent %}<div class="adv-list-row">{% if r.thumb %}<img src="{{ r.thumb }}" alt="">{% endif %}<div style="flex:1"><b>{{ brand_logo(r.platform, 'logo-sm') }} {{ r.title }}</b><p class="muted">{{ r.label }} · {{ r.created_text }}{% if r.url %} · <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্ট দেখুন</a>{% endif %}</p></div><div>{% if r.stats %}ভিউ {{ r.stats.views|bn if r.stats.views is not none else "—" }} · লাইক {{ r.stats.likes|bn if r.stats.likes is not none else "—" }} · কমেন্ট {{ r.stats.comments|bn if r.stats.comments is not none else "—" }}{% else %}<span class="muted">{{ r.error or "তথ্য পাওয়া যায়নি" }}</span>{% endif %}</div></div>{% endfor %}{% endif %}
+{% if insights.recent %}<h3>সাম্প্রতিক পোস্ট</h3>{% for r in insights.recent %}<div class="adv-list-row">{% if r.thumb %}<img src="{{ r.thumb }}" alt="">{% endif %}<div style="flex:1">{{ platform_chip(r.platform, r.label) }}<b>{{ r.title }}</b><p class="muted"> {{ r.created_text }}{% if r.url %} · <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্ট দেখুন</a>{% endif %}</p></div><div>{% if r.stats %}ভিউ {{ r.stats.views|bn if r.stats.views is not none else "—" }} · লাইক {{ r.stats.likes|bn if r.stats.likes is not none else "—" }} · কমেন্ট {{ r.stats.comments|bn if r.stats.comments is not none else "—" }}{% else %}<span class="muted">{{ r.error or "তথ্য পাওয়া যায়নি" }}</span>{% endif %}</div></div>{% endfor %}{% endif %}
 </section>
 
 <section class="card" id="calendar"><h2>এই সপ্তাহের ক্যালেন্ডার</h2><div class="calendar-grid">
 {% for day in post_calendar %}<div class="calendar-day{% if day.today %} today{% endif %}"><b>{{ day.weekday }}</b><p class="muted">{{ day.date_text }}{% if day.today %} · আজ{% endif %}</p>
-{% for post in day.posts %}<div class="calendar-post">{% if post.thumb %}<img src="{{ post.thumb }}" alt="">{% endif %}<div><b>{{ post.time_text }}</b><br>{{ post.title }}<br>{% for a in post.accounts %}{{ brand_logo(a.platform, 'logo-sm') }} {{ a.label }} {% endfor %}</div></div>{% endfor %}
+{% for post in day.posts %}<div class="calendar-post">{% if post.thumb %}<img src="{{ post.thumb }}" alt="">{% endif %}<div><b>{{ post.time_text }}</b><br>{{ post.title }}<br>{% for a in post.accounts %}{{ platform_chip(a.platform, a.label) }} {% endfor %}</div></div>{% endfor %}
 {% if not day.posts %}<p class="muted">কোনো পোস্ট নেই</p>{% endif %}<a class="btn secondary" href="{{ day.add_url }}">+ পোস্ট যোগ করুন</a></div>{% endfor %}
 </div></section>
 

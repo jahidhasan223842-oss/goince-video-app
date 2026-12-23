@@ -4325,3 +4325,20 @@ social_pro 20 (history retry + result-card retry now assert ONE
 entry updated in place; new scheduled retry fail-again-then-succeed
 stays one entry) + schedule_faults/social_schedule/
 fb_publish_verify/history_pro 57 — all OK mocked.
+
+## 78. PLATFORM_IDENTITY_V1 (2026-12-23)
+Donal: which social media a post went to was not clear. Fault:
+History meta line showed only small 22px logos with no names, result
+rows showed a small avatar badge + account label with the platform
+name in muted text, per-result stats were plain text. Fix: one
+platform_chip macro (templates/_social_brand.html) — 30px real logo,
+full platform name bold, account name under it, brand-colour border
++ tint (--brand per platform). Used in result_rows (History, post
+result, Scheduled done — rows also get a brand-colour left border),
+History "কোথায় পোস্ট হয়েছে:" chip row per entry, per-result stats
+rows, Platform totals panel, account_chip (Scheduled rows), post
+page duplicate warning / drafts / calendar / recent insights, and
+Scheduled bulk account picker. Tests: social_logos +1 (chip, names,
+brand colours on History/Scheduled), same-name chip assertions
+updated; social_logos+history_pro+social_pro 39 OK mocked.
+Screenshot verified desktop+mobile (frame-samples/platform-identity).

@@ -54,8 +54,16 @@
 <span class="sp-avatar-wrap {{ cls }}" style="--brand:{{ {'facebook':'#1877F2','instagram':'#E1306C','tiktok':'#FE2C55','youtube':'#FF0000','telegram':'#229ED9'}.get(platform, '#8b5cf6') }}"><span class="sp-avatar-fallback">{{ (label or '?')[:1] }}</span>{% if picture_url %}<img src="{{ picture_url }}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'">{% endif %}<span class="avatar-badge">{{ brand_logo(platform) }}</span></span>
 {%- endmacro %}
 
+{# PLATFORM_IDENTITY_V1: one unmistakable platform chip — big logo,
+   full platform name in its brand colour, account name beside it.
+   Used wherever a post/result names where it went, so the platform
+   is readable at a glance even when accounts share a name. #}
+{% macro platform_chip(key, label='', cls='') -%}
+<span class="plat-chip plat-{{ key }} {{ cls }}" data-platform-chip="{{ key }}" style="--brand:{{ {'facebook':'#1877F2','instagram':'#E1306C','tiktok':'#FE2C55','youtube':'#FF0000','telegram':'#229ED9','whatsapp':'#25D366','likee':'#FF2E63','snackvideo':'#FF7A1F','imo':'#1B9CE4'}.get(key, '#8b5cf6') }}">{{ brand_logo(key, 'logo-md') }}<span class="plat-chip-text"><b class="plat-chip-name">{{ {'facebook':'Facebook','instagram':'Instagram','tiktok':'TikTok','youtube':'YouTube','telegram':'Telegram','whatsapp':'WhatsApp','likee':'Likee','snackvideo':'SnackVideo','imo':'IMO','custom':'RTMP'}.get(key, key) }}</b>{% if label %}<span class="plat-chip-acct">{{ label }}</span>{% endif %}</span></span>
+{%- endmacro %}
+
 {% macro account_chip(a) -%}
-<span class="acct-chip" data-account-chip="{{ a.platform }}">{{ avatar(a.platform, a.label, a.picture_url, 'acct-chip-avatar') }}<span class="acct-chip-name">{{ a.label }}</span><span class="acct-chip-plat">{{ {'facebook':'Facebook','instagram':'Instagram','tiktok':'TikTok','youtube':'YouTube','telegram':'Telegram'}.get(a.platform, a.platform) }}</span><span class="acct-chip-ok" aria-hidden="true">✓</span></span>
+<span class="acct-chip" data-account-chip="{{ a.platform }}">{{ platform_chip(a.platform, a.label) }}<span class="acct-chip-ok" aria-hidden="true">✓</span></span>
 {%- endmacro %}
 
 {% macro warn_icon(cls='') -%}
@@ -73,9 +81,9 @@
 {% macro result_rows(results) -%}
 <div class="result-rows">
 {% for r in results %}
-<div class="result-row">
-{{ avatar(r.platform_key, r.label, r.picture_url, 'result-avatar') }}
-<div class="result-main"><b>{{ r.label }}</b> <span class="muted">{{ r.platform }}</span>
+<div class="result-row plat-row-{{ r.platform_key }}">
+{{ platform_chip(r.platform_key, r.label) }}
+<div class="result-main">
 {% if r.ok and r.platform_key == "tiktok" and r.note and "draft গেছে" in r.note %}<span class="badge on">✓ TikTok inbox-এ draft গেছে — ফোনে পোস্ট করুন</span>{% elif r.ok %}<span class="badge on">✓ পোস্ট হয়েছে</span>{% if r.url %} <a href="{{ r.url }}" target="_blank" rel="noopener">পোস্টটি দেখুন</a>{% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}
 {% elif r.state == "skipped_duplicate" %}<span class="badge">পাঠানো হয়নি — আগেই পোস্ট করা</span>{% if r.url %} <a href="{{ r.url }}" target="_blank" rel="noopener">আগের পোস্টটি দেখুন</a>{% endif %}{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}
 {% elif r.state == "processing_unknown" %}<span class="badge">প্রসেস হচ্ছে — নিশ্চিত নয়</span>{% if r.url %} <a href="{{ r.url }}" target="_blank" rel="noopener">ভিডিওটি দেখুন (যাচাই হয়নি)</a>{% endif %}<br><span class="result-error">{{ r.error_bn or r.error or 'প্ল্যাটফর্মে প্রসেস হচ্ছে — পোস্ট গেছে কিনা নিশ্চিত নয়।' }}</span>{% if r.note %}<br><span class="muted">{{ r.note }}</span>{% endif %}

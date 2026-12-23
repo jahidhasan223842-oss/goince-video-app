@@ -3,7 +3,7 @@
 {% block heading %}শিডিউল করা পোস্ট{% endblock %}
 {% block subtitle %}সময় হলে অ্যাপ নিজে পোস্ট করবে — ওই সময় অ্যাপ চালু রাখুন।{% endblock %}
 {% block content %}
-{% from "_social_brand.html" import brand_logo, avatar, account_chip, bulb_icon, help_icon, result_rows %}
+{% from "_social_brand.html" import brand_logo, avatar, account_chip, bulb_icon, help_icon, result_rows, platform_chip %}
 {# SOCIAL_SCHEDULE_V1: the in-app schedule list — upcoming first, then
    sent / partial / failed / cancelled. Cancel + Edit-time work only
    while a post is still scheduled; Send-now / Retry runs the same
@@ -182,7 +182,7 @@ button.demo1-tab.on{background:linear-gradient(90deg,#06b6d4,#8b5cf6);border-col
 {% endfor %}{% else %}<p class="muted">এখনো কোনো তৈরি ভিডিও নেই — আগে <a href="/admin/generate">ভিডিও বানান</a>।</p>{% endif %}
 <label>কোথায় পোস্ট করবেন</label>
 {% if public_accounts %}{% for a in public_accounts %}
-<label class="bulk-row"><input type="checkbox" name="bulk_accounts" value="{{ a.id }}" {% if a.id in bulk_state.accounts %}checked{% endif %}>{{ avatar(a.platform, a.label, a.picture_url) }}<span class="bulk-main"><span class="bulk-title">{{ a.label }}</span><br><span class="muted">{{ {'facebook':'Facebook','instagram':'Instagram','tiktok':'TikTok','youtube':'YouTube','telegram':'Telegram'}.get(a.platform, a.platform) }}</span></span>{{ brand_logo(a.platform, 'logo-sm') }}</label>
+<label class="bulk-row"><input type="checkbox" name="bulk_accounts" value="{{ a.id }}" {% if a.id in bulk_state.accounts %}checked{% endif %}>{{ platform_chip(a.platform, a.label) }}</label>
 {% endfor %}{% else %}<p class="muted">এখনো কোনো অ্যাকাউন্ট যুক্ত হয়নি — <a href="/admin/social">আগে কানেক্ট করুন</a>।</p>{% endif %}
 <label>শুরুর তারিখ</label>
 <input type="date" name="bulk_start_date" value="{{ bulk_state.start_date or bulk_default_date }}" min="{{ bulk_min_date }}" required>

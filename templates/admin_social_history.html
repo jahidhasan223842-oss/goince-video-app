@@ -3,7 +3,7 @@
 {% block heading %}পোস্ট হিস্ট্রি{% endblock %}
 {% block subtitle %}আগের সব পোস্টের হিসাব — লিংক, ব্যর্থ হলে কারণ, আবার পাঠানোর বাটন{% endblock %}
 {% block content %}
-{% from "_social_brand.html" import brand_logo, avatar, result_rows, warn_icon %}
+{% from "_social_brand.html" import brand_logo, avatar, result_rows, warn_icon, platform_chip %}
 {# HISTORY_PRO_V1: stat strip + filter/search, friendly titles (never
    the raw filename as headline), day grouping, status chip per entry,
    clamped caption, long explanations folded, mobile badge wrap. #}
@@ -69,7 +69,7 @@ details.hist-more[open]>summary:after{content:" ▴"}
 .hist-caption.open{-webkit-line-clamp:unset}
 .result-rows{display:grid;gap:5px;margin-top:7px}
 .result-row{padding:6px 10px!important;margin:0!important;border-radius:9px}
-.result-avatar{width:30px!important;height:30px!important}
+
 .hist-actions{margin-top:8px}.hist-actions .btn,.hist-actions button{padding:7px 14px;min-height:36px;font-size:13px}
 .hist-day{display:flex;align-items:center;gap:10px;margin:16px 2px 2px}
 .hist-day:after{content:"";flex:1;height:1px;background:var(--line)}
@@ -186,7 +186,8 @@ details.hist-more{margin-top:8px;padding-top:7px}
 <p class="hist-title">{{ e.display_title }}{% if e.is_best %} <span class="hist-best">★ সেরা পোস্ট</span>{% endif %}</p>
 <span class="badge hist-status {% if e.status_key == 'sent' %}on{% elif e.status_key in ('failed','partial') %}bad{% else %}off{% endif %}">{% if e.status_key == 'sent' %}✓{% elif e.status_key == 'unknown' %}?{% else %}✕{% endif %} {{ e.status_label }}{% if e.ok_n and e.fail_n %} · {{ e.ok_n|bn }} সফল, {{ e.fail_n|bn }} ব্যর্থ{% endif %}</span>
 </div>
-<p class="hist-meta"><span class="nowrap">{{ e.created_display }}</span><span>·</span><span>{% if e.source == "scheduled" %}শিডিউল থেকে{% else %}সরাসরি পোস্ট{% endif %}</span>{% if e.results_display %}<span>{% for r in e.results_display %}{{ brand_logo(r.platform_key, 'logo-sm') }} {% endfor %}</span>{% endif %}</p>
+<p class="hist-meta"><span class="nowrap">{{ e.created_display }}</span><span>·</span><span>{% if e.source == "scheduled" %}শিডিউল থেকে{% else %}সরাসরি পোস্ট{% endif %}</span></p>
+{% if e.results_display %}<div class="plat-chips"><span class="plat-chips-label">কোথায় পোস্ট হয়েছে:</span>{% for r in e.results_display %}{{ platform_chip(r.platform_key, r.label) }}{% endfor %}</div>{% endif %}
 {% if e.caption %}<p class="hist-caption">{{ e.caption }}</p>{% if e.caption|length > 160 %}<button type="button" class="hist-cap-btn">পুরো ক্যাপশন দেখুন</button>{% endif %}{% endif %}
 <div class="hist-entry-stats">
 <span>Views <b>{% if e.views_total is not none %}{{ e.views_total|bn }}{% else %}—{% endif %}</b></span>
@@ -194,7 +195,7 @@ details.hist-more{margin-top:8px;padding-top:7px}
 <span>Comments <b>{% if e.comments_total is not none %}{{ e.comments_total|bn }}{% else %}—{% endif %}</b></span>
 </div>
 {% for r in e.results_display or [] %}{% if r.state == "sent" %}
-<p class="hist-result-stats">{{ r.platform }} ({{ r.label }}):
+<p class="hist-result-stats">{{ platform_chip(r.platform_key, r.label) }}
 {% if r.stats %}views {{ r.stats.views|bn if r.stats.views is not none else "—" }} · likes {{ r.stats.likes|bn if r.stats.likes is not none else "—" }} · comments {{ r.stats.comments|bn if r.stats.comments is not none else "—" }}
 {% else %}views — · likes — · comments — <span>({{ r.stats_reason }})</span>{% endif %}</p>
 {% endif %}{% endfor %}
@@ -279,7 +280,7 @@ details.hist-more{margin-top:8px;padding-top:7px}
 </div>
 <div class="hist-panel"><h3>Platform অনুযায়ী মোট</h3>
 {% for pt in platform_totals %}
-<div class="hist-prow"><span>{{ brand_logo(pt.key, 'logo-sm') }} {{ pt.label }}</span>
+<div class="hist-prow"><span>{{ platform_chip(pt.key) }}</span>
 <b>{% if pt.views is not none %}{{ pt.views|bn }} views{% else %}views —{% endif %} · {{ pt.posts|bn }} পোস্ট</b></div>
 {% else %}<p class="muted">কোনো platform-এ পোস্ট হয়নি।</p>{% endfor %}
 </div>
