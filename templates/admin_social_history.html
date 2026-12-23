@@ -317,6 +317,7 @@ details.hist-more{margin-top:8px;padding-top:7px}
 {% for pt in platform_totals %}
 <div class="hist-prow"><span>{{ platform_chip(pt.key) }}</span>
 <b>{% if pt.views is not none %}{{ pt.views|bn }} views{% else %}views —{% endif %} · {{ pt.posts|bn }} পোস্ট</b></div>
+{% if pt.views is none and pt.reason %}<p class="muted" style="margin:2px 0 8px">{{ pt.reason }}</p>{% endif %}
 {% else %}<p class="muted">কোনো platform-এ পোস্ট হয়নি।</p>{% endfor %}
 </div>
 <div class="hist-panel"><h3>★ সেরা ৩ পোস্ট</h3>

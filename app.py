@@ -10391,8 +10391,10 @@ def _history_result_stats(entry, result, cache_entries):
     cached = cache_entries.get(key) or {}
     stats = cached.get("stats") if isinstance(cached.get("stats"), dict) else None
     if stats and any(v is not None for v in stats.values()):
-        return {k: _insights_number(stats.get(k))
-                for k in ("views", "likes", "comments")}, ""
+        out = {k: _insights_number(stats.get(k))
+               for k in ("views", "likes", "comments")}
+        return out, (str(cached.get("error") or "")
+                     if out["views"] is None else "")
     if cached.get("error"):
         return None, str(cached["error"])
     return None, "এখনো ফলাফল আনা হয়নি — উপরে ‘ফলাফল আপডেট করুন’ চাপুন"
@@ -10880,7 +10882,7 @@ def _social_result_remote_id(platform, url, remote_id=""):
         return str(remote_id)
     text = str(url or "")
     if platform == "facebook":
-        m = re.search(r"facebook\.com/(?:[^/?#]+/(?:videos|posts)/|video\.php\?v=)?([A-Za-z0-9_-]{5,})", text)
+        m = re.search(r"facebook\.com/(?:reel/|watch/?\?v=|video\.php\?v=|[^/?#]+/(?:videos|posts)/)([A-Za-z0-9_-]{5,})", text)
         return m.group(1) if m else ""
     if platform == "youtube":
         m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{6,})", text)
@@ -11074,21 +11076,2990 @@ def _insights_fetch_one(acct, result, data):
         return None, str(err)
     try:
         if platform == "facebook":
-            resp = requests.get(
-                _social_graph_base() + "/" + remote_id + "/video_insights",
-                params={"metric": "total_video_views,total_video_impressions,"
-                                  "total_video_reactions_by_type_total",
-                        "access_token": token}, timeout=45)
-            body = _social_http_ok(resp)
+            # INSIGHTS_FIX_V1: views metric alone first.
+            stats = {"views": None, "likes": None, "comments": None,
+                     "shares": None}
+            errors = []
+            for metric in ("total_video_views", "post_video_views"):
+                resp = requests.get(
+                    _social_graph_base() + "/" + remote_id + "/video_insights",
+                    params={"metric": metric, "access_token": token},
+                    timeout=45)
+                body = _social_http_ok(resp)
+                parsed = _insights_parse_facebook(body, {})
+                if parsed["views"] is not None:
+                    stats["views"] = parsed["views"]
+                    break
+                if isinstance(body, dict) and body.get("error"):
+                    errors.append(_social_error_text(body, ""))
             obj_resp = requests.get(
                 _social_graph_base() + "/" + remote_id,
                 params={"fields": "likes.summary(true),comments.summary(true),shares",
                         "access_token": token}, timeout=45)
             obj = _social_http_ok(obj_resp)
-            stats = _insights_parse_facebook(body, obj)
-            if all(v is None for v in stats.values()):
-                return None, _social_error_text(
-                    body, "Facebook থেকে ফলাফল পাওয়া যায়নি — read_insights অনুমতি লাগতে পারে।")
+            for k, v in _insights_parse_facebook({}, obj).items():
+                if v is not None:
+                    stats[k] = v
+            if stats["views"] is None:
+                reason = next((e for e in errors if e), "")
+                msg = ("Facebook views পাওয়া যায়নি"
+                       + (": " + reason if reason else
+                          " — read_insights অনুমতি লাগতে পারে।"))
+                if all(v is None for v in stats.values()):
+                    return None, msg
+                return stats, msg
+            return stats, ""
+        if platform == "youtube":
+            resp = requests.post(
+                "https://oauth2.googleapis.com/token",
+                data={"code": code, "client_id": client_id, "client_secret": client_secret,
+                      "redirect_uri": redirect_uri, "grant_type": "authorization_code"}, timeout=30)
+            body = _social_http_ok(resp)
+            if resp.status_code != 200 or not body.get("access_token"):
+                return None, _social_error_text(body, f"YouTube token exchange ব্যর্থ (HTTP {resp.status_code})")
+            return {"access_token": body["access_token"], "refresh_token": body.get("refresh_token"),
+                    "expires_in": body.get("expires_in")}, None
+    except Exception as exc:
+        return None, "সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    return None, "এই প্ল্যাটফর্মের OAuth সমর্থিত নয়।"
+
+
+def _social_fb_debug_token(token, client):
+    """debug_token for a Meta token (needs the saved app id/secret).
+    Returns the data dict {is_valid, expires_at, scopes, ...} or None
+    when it cannot be determined. expires_at 0 = never expires."""
+    client_id = str(client.get("client_id") or "").strip()
+    client_secret = str(client.get("client_secret") or "").strip()
+    if not (client_id and client_secret and token):
+        return None
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/debug_token",
+            params={"input_token": token,
+                    "access_token": client_id + "|" + client_secret},
+            timeout=30)
+        body = _social_http_ok(resp)
+        data = body.get("data") if isinstance(body, dict) else None
+        if resp.status_code == 200 and isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return None
+
+
+def _social_facebook_long_lived(client, short_token):
+    """Exchange a short-lived Meta user token for a ~60-day one.
+    FB_TOKEN_GUARD_V1: verify the exchange really produced a
+    long-lived token (expires_in / debug_token) instead of silently
+    keeping the short one — a silent short token is why posting
+    broke again days later. Returns
+    (token, expires_in, verified_long_lived, error_text)."""
+    client_id = str(client.get("client_id") or "").strip()
+    client_secret = str(client.get("client_secret") or "").strip()
+    if not (client_id and client_secret):
+        return short_token, None, False, "Client ID/Secret বসানো নেই"
+    try:
+        resp = requests.get(
+            "https://graph.facebook.com/" + _SOCIAL_GRAPH_VERSION + "/oauth/access_token",
+            params={"grant_type": "fb_exchange_token",
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "fb_exchange_token": short_token}, timeout=30)
+        body = _social_http_ok(resp)
+        if resp.status_code == 200 and body.get("access_token"):
+            token = body["access_token"]
+            expires_in = body.get("expires_in")
+            try:
+                long_enough = int(expires_in or 0) >= 7 * 86400
+            except (TypeError, ValueError):
+                long_enough = False
+            if not long_enough:
+                dbg = _social_fb_debug_token(token, client)
+                if dbg is not None:
+                    exp = dbg.get("expires_at")
+                    long_enough = bool(dbg.get("is_valid")) and (
+                        not exp or float(exp) - time.time() >= 7 * 86400)
+                    if dbg.get("is_valid") is False:
+                        return token, expires_in, False, _FB_CHECKPOINT_BN
+            return token, expires_in, long_enough, (
+                "" if long_enough else
+                "long-lived যাচাই করা যায়নি — token short-lived হতে পারে")
+        return short_token, None, False, _social_fb_wrap_error(
+            _social_error_text(body, f"long-lived exchange ব্যর্থ (HTTP {resp.status_code})"))
+    except Exception as exc:
+        return short_token, None, False, (
+            "long-lived exchange-এ সংযোগ ব্যর্থ: "
+            + _social_clean_log(str(exc))[:200])
+
+
+# FACEBOOK_TOKEN_PASTE_V1 — Page-token paste for Facebook.
+# Why: Meta's Facebook Login for Business enforces HTTPS for OAuth
+# redirect URIs (verified 2026-12-02: the app "Goince Video Post",
+# App ID 3633200266853338, has all three Page permissions, but the
+# plain-http loopback callback
+# http://127.0.0.1:8787/admin/social/callback/facebook could not be
+# saved — four saves, no error, empty after reload, Meta's own
+# validator calls it invalid). The OAuth Connect button is kept, but
+# token paste is the working path for this local http app. Tokens come
+# from Graph API Explorer with the user's own Meta app; nothing here
+# invents a token or a permission. A pasted token is validated against
+# the Graph API (/me, /me/permissions, /me/accounts) and a user token
+# is exchanged for a long-lived one with the saved Meta client before
+# its Pages are listed, so the saved Page tokens last.
+_SOCIAL_FB_TOKEN_PERMISSIONS = ("pages_show_list", "pages_read_engagement", "pages_manage_posts")
+_SOCIAL_FB_PASTE_TTL = 30 * 60  # pending page-picker lives 30 minutes
+
+
+def _social_fb_token_permissions(token, client):
+    """Granted scopes of a Meta token. Tries /me/permissions first,
+    then debug_token with the saved Meta app (needs client id/secret).
+    Returns (granted_set_or_None, None) — None means the scopes could
+    not be determined; callers then proceed, and Test/publish surface
+    a bad token loudly instead of blocking a valid one."""
+    try:
+        resp = requests.get(_social_graph_base() + "/me/permissions",
+                            params={"access_token": token}, timeout=30)
+        body = _social_http_ok(resp)
+        if resp.status_code == 200 and isinstance(body.get("data"), list):
+            return {str(d.get("permission") or "") for d in body["data"]
+                    if isinstance(d, dict) and str(d.get("status") or "") == "granted"}, None
+    except Exception:
+        pass
+    client_id = str(client.get("client_id") or "").strip()
+    client_secret = str(client.get("client_secret") or "").strip()
+    if client_id and client_secret:
+        try:
+            resp = requests.get(_social_graph_base() + "/debug_token",
+                                params={"input_token": token,
+                                        "access_token": client_id + "|" + client_secret},
+                                timeout=30)
+            body = _social_http_ok(resp)
+            data = body.get("data") if isinstance(body, dict) else None
+            if resp.status_code == 200 and isinstance(data, dict):
+                scopes = data.get("scopes")
+                if isinstance(scopes, list):
+                    return {str(s) for s in scopes}, None
+                return set(), None
+        except Exception:
+            pass
+    return None, None
+
+
+def _social_fb_paste_store(token, pages, token_kind=""):
+    """Stage a validated user token + its Pages for the picker.
+    Server-side temp file (chmod 600), 30-minute life; only a random
+    id goes in the session cookie — the token never leaves the server."""
+    paste_id = _admin_secrets.token_urlsafe(16)
+    path = Path(_admin_tempfile.gettempdir()) / ("goince-social-paste-" + paste_id + ".json")
+    path.write_text(_admin_json.dumps(
+        {"token": token, "pages": pages, "created": time.time(),
+         "token_kind": token_kind},
+        ensure_ascii=False), encoding="utf-8")
+    _admin_os.chmod(path, 0o600)
+    return paste_id
+
+
+def _social_fb_paste_load(paste_id):
+    if not paste_id or any(c in str(paste_id) for c in ("/", "\\", ".")):
+        return None
+    path = Path(_admin_tempfile.gettempdir()) / ("goince-social-paste-" + str(paste_id) + ".json")
+    try:
+        data = _admin_json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        age = time.time() - float(data.get("created") or 0)
+    except (TypeError, ValueError):
+        return None
+    if age > _SOCIAL_FB_PASTE_TTL:
+        return None
+    return data
+
+
+def _social_fb_paste_drop(paste_id):
+    if not paste_id:
+        return
+    try:
+        (Path(_admin_tempfile.gettempdir()) / ("goince-social-paste-" + str(paste_id) + ".json")).unlink()
+    except OSError:
+        pass
+
+
+def _social_fb_paste(token):
+    """Validate a pasted Meta token; save a Page token directly, or
+    stage a user token's Pages for picking. Returns (kind, payload,
+    message): kind "error" (nothing saved), "pick" (payload has
+    paste_id + pages [{id, name}]), or "saved" (payload is the count).
+    Saved accounts use the exact OAuth format (id "facebook:<id>",
+    platform, label, remote_id, access_token, expires_at None, extra
+    with page_name + auth_method "token"), so the post page, Test,
+    Remove and the Facebook publisher work unchanged."""
+    client = _social_client("facebook")
+    # 1. Whose token is this?
+    try:
+        resp = requests.get(_social_graph_base() + "/me",
+                            params={"fields": "id,name", "access_token": token}, timeout=30)
+        me = _social_http_ok(resp)
+    except Exception as exc:
+        return "error", None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    if resp.status_code != 200 or not me.get("id"):
+        return "error", None, "Token সঠিক নয়: " + _social_fb_wrap_error(
+            _social_error_text(me, "Facebook token যাচাই ব্যর্থ"))[:600]
+    # 2. It must be able to post — refuse (naming the gap) otherwise.
+    granted, _unused = _social_fb_token_permissions(token, client)
+    if granted is not None:
+        missing = [p for p in _SOCIAL_FB_TOKEN_PERMISSIONS if p not in granted]
+        if "pages_manage_posts" in missing:
+            return ("error", None,
+                    "এই token দিয়ে পোস্ট করা যাবে না — permission নেই: " + ", ".join(missing)
+                    + "। Graph API Explorer-এ token বানানোর সময় এই permission-গুলো টিক দিন, তারপর আবার বসান।")
+    # 3. Long-lived first (needs the saved Meta client; otherwise the
+    #    token is used as-is and the UI warns it is short-lived).
+    # FB_TOKEN_GUARD_V1: exchange + verify; say plainly when the
+    # token stayed short-lived and why (missing client vs failed
+    # exchange are different fixes).
+    # FB_TOKEN_SESSION_V1: a token minted for a different Meta app
+    # than the saved Client ID can never be exchanged long-lived
+    # (wrong App Secret looks identical). Name it plainly.
+    app_mismatch_note = ""
+    dbg = _social_fb_debug_token(token, client)
+    if isinstance(dbg, dict) and dbg.get("app_id"):
+        saved_app = str(client.get("client_id") or "").strip()
+        if saved_app and str(dbg["app_id"]) != saved_app:
+            app_mismatch_note = (
+                " (সতর্কতা: এই token অন্য Meta app-এর — সেভ করা Client "
+                "ID-র app থেকে token বানান, নাহলে long-lived হবে না "
+                "আর session বদলালেই token মরে যাবে।)")
+    long_token, _expires, long_ok, long_err = \
+        _social_facebook_long_lived(client, token)
+    if long_ok:
+        short_lived_note = " (long-lived token যাচাই হয়েছে।)"
+    elif long_err == "Client ID/Secret বসানো নেই":
+        short_lived_note = (
+            " (Client ID/Secret উপরে বসানো নেই বলে এই token short-lived"
+            " — মেয়াদ শেষ হলে আবার বসাতে হবে।)")
+    else:
+        short_lived_note = (
+            " (সতর্কতা: token long-lived করা যায়নি — " + long_err
+            + "। মেয়াদ শেষ হলে আবার বসাতে হবে।)")
+    # 4. User token (has Pages) or Page token (is a Page)?
+    try:
+        resp = requests.get(_social_graph_base() + "/me/accounts",
+                            params={"fields": "id,name,access_token", "access_token": long_token},
+                            timeout=30)
+        body = _social_http_ok(resp)
+    except Exception as exc:
+        return "error", None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    if resp.status_code == 200 and isinstance(body.get("data"), list):
+        pages = [p for p in body["data"]
+                 if isinstance(p, dict) and p.get("id") and p.get("access_token")]
+        # FB_TOKEN_SESSION_V1: verify each Page token actually works
+        # before staging it. A session-invalidated (code 190) user
+        # token can still list Pages while the Page tokens are dead;
+        # saving those made Test fail right after a "successful"
+        # paste. Dead Page tokens are dropped, never saved.
+        live_pages = []
+        for p in pages:
+            try:
+                chk = requests.get(
+                    _social_graph_base() + "/" + str(p["id"]),
+                    params={"fields": "id,name",
+                            "access_token": str(p["access_token"])},
+                    timeout=30)
+                chk_body = _social_http_ok(chk)
+                if chk.status_code == 200 and str(chk_body.get("id") or "") == str(p["id"]):
+                    live_pages.append(p)
+            except Exception:
+                pass
+        if pages and not live_pages:
+            return ("error", None,
+                    "Page token কাজ করছে না — Facebook session বাতিল করেছে "
+                    "(code 190)। facebook.com-এ login শেষ করে Graph API "
+                    "Explorer-এ একদম নতুন token বানিয়ে সাথে সাথে এখানে "
+                    "বসান। পুরনো token বসালে এই error-ই আসবে।")
+        pages = live_pages
+        if not pages:
+            return ("error", None,
+                    "এই অ্যাকাউন্টের কোনো Facebook Page পাওয়া যায়নি — যে Facebook অ্যাকাউন্ট "
+                    "Page-এর Admin, সেই অ্যাকাউন্টের token দিন।")
+        # FB_TOKEN_AUTOSAVE_V1: with exactly one Page there is nothing
+        # to pick — save it immediately. The pick step was the trap:
+        # pasting a fresh token then pressing Test on the still-old
+        # account kept showing code 190 from the dead stored token.
+        if len(pages) == 1:
+            p0 = pages[0]
+            extra = {"page_name": str(p0.get("name") or ""),
+                     "auth_method": "token",
+                     "token_kind": "long_lived" if long_ok else "short_lived"}
+            pic = _social_fb_page_picture(str(p0["access_token"]), str(p0["id"]))
+            if pic:
+                extra["picture_url"] = pic
+            _social_save_accounts(_social_load(), [{
+                "id": "facebook:" + str(p0["id"]), "platform": "facebook",
+                "label": str(p0.get("name") or p0["id"]),
+                "remote_id": str(p0["id"]),
+                "access_token": str(p0["access_token"]),
+                "expires_at": None, "extra": extra}])
+            saved = _social_account("facebook:" + str(p0["id"]))
+            test_note = ""
+            if saved:
+                ok, tmsg = _social_test_account(saved, _social_load())
+                test_note = " Test: " + ("✅ সংযোগ ঠিক আছে।" if ok else "❌ " + tmsg)
+            return ("saved", 1,
+                    f"Facebook Page যুক্ত হয়েছে: {p0.get('name') or p0['id']}।"
+                    f"{short_lived_note}{app_mismatch_note}{test_note}")
+        paste_id = _social_fb_paste_store(
+            long_token, pages,
+            "long_lived" if long_ok else "short_lived")
+        shown = [{"id": str(p["id"]), "name": str(p.get("name") or p["id"])} for p in pages]
+        return ("pick", {"paste_id": paste_id, "pages": shown},
+                f"{len(pages)}টি Page পাওয়া গেছে — যেগুলো যুক্ত করতে চান টিক দিন।{short_lived_note}{app_mismatch_note}")
+    # A Page token: /me is the Page itself.
+    page_id, page_name = str(me["id"]), str(me.get("name") or me["id"])
+    data = _social_load()
+    # SOCIAL_FIXES_V1: store the Page picture at connect time (Test
+    # re-fetches it later). A failed fetch leaves it empty — the UI
+    # shows the Page's initial letter instead.
+    extra = {"page_name": page_name, "auth_method": "token",
+             "token_kind": "long_lived" if long_ok else "short_lived"}
+    pic = _social_fb_page_picture(long_token, page_id)
+    if pic:
+        extra["picture_url"] = pic
+    count = _social_save_accounts(data, [{
+        "id": "facebook:" + page_id, "platform": "facebook",
+        "label": page_name, "remote_id": page_id,
+        "access_token": long_token, "expires_at": None,
+        "extra": extra}])
+    return ("saved", count,
+            f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}{app_mismatch_note}")
+
+
+def _social_refresh_token(acct, data):
+    """Refresh an expired token where the API supports it. Returns
+    (access_token, error). Facebook/Instagram Page tokens come from a
+    long-lived user token and do not expire on their own — reconnect
+    instead. Telegram bot tokens never expire."""
+    platform = acct.get("platform")
+    refresh = str(acct.get("refresh_token") or "").strip()
+    if not refresh:
+        return None, "Token-এর মেয়াদ শেষ। আবার Connect করুন (Reconnect)।"
+    try:
+        if platform == "youtube":
+            client = _social_client("youtube")
+            resp = requests.post("https://oauth2.googleapis.com/token", data={
+                "client_id": str(client.get("client_id") or "").strip(),
+                "client_secret": str(client.get("client_secret") or "").strip(),
+                "refresh_token": refresh, "grant_type": "refresh_token"}, timeout=30)
+            body = _social_http_ok(resp)
+            if resp.status_code != 200 or not body.get("access_token"):
+                return None, _social_error_text(body, "YouTube token refresh ব্যর্থ — আবার Connect করুন।")
+            _social_update_account(data, acct["id"], {
+                "access_token": body["access_token"],
+                "expires_at": time.time() + int(body.get("expires_in") or 3600)})
+            return body["access_token"], None
+        if platform == "tiktok":
+            client = _social_client("tiktok")
+            resp = requests.post("https://open.tiktokapis.com/v2/oauth/token/", data={
+                "client_key": str(client.get("client_id") or "").strip(),
+                "client_secret": str(client.get("client_secret") or "").strip(),
+                "grant_type": "refresh_token", "refresh_token": refresh}, timeout=30)
+            body = _social_http_ok(resp)
+            d = _tiktok_token_payload(body)
+            if resp.status_code != 200 or not d:
+                return None, _tiktok_token_error(
+                    body, "TikTok token refresh ব্যর্থ — আবার Connect করুন।")
+            _social_update_account(data, acct["id"], {
+                "access_token": d["access_token"],
+                "refresh_token": d.get("refresh_token") or refresh,
+                "expires_at": time.time() + int(d.get("expires_in") or 86400),
+                "refresh_expires_at": (time.time() + int(d["refresh_expires_in"]))
+                if d.get("refresh_expires_in") else acct.get("refresh_expires_at")})
+            return d["access_token"], None
+    except Exception as exc:
+        return None, "Token refresh-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    return None, "এই প্ল্যাটফর্মে token refresh সমর্থিত নয় — আবার Connect করুন।"
+
+
+def _social_update_account(data, account_id, changes):
+    for acct in data.get("accounts", []):
+        if isinstance(acct, dict) and str(acct.get("id") or "") == str(account_id):
+            acct.update(changes)
+            _social_save(data)
+            return True
+    return False
+
+
+def _social_access_token(acct, data):
+    """Usable access token for this account, refreshing if needed."""
+    token = str(acct.get("access_token") or "").strip()
+    if not token:
+        return None, "এই অ্যাকাউন্টে token নেই — আবার Connect করুন।"
+    # SOCIAL_TEST_FIX_V1: refresh proactively when expiry is near
+    # (TikTok access tokens live ~24h; card showed "1 day left").
+    # A refresh failure while the old token is still valid must not
+    # break the call — fall back to the current token.
+    try:
+        expires_at = float(acct.get("expires_at") or 0)
+    except (TypeError, ValueError):
+        expires_at = 0
+    if expires_at and expires_at <= time.time() + 3600:
+        refreshed, refresh_err = _social_refresh_token(acct, data)
+        if refreshed:
+            return refreshed, None
+        if expires_at <= time.time():
+            return None, refresh_err
+    return token, None
+
+
+def _social_save_accounts(data, new_accounts):
+    """Add accounts, replacing any with the same id. Returns count added.
+    A first-time account is stamped with added_at (server local time);
+    re-saving an existing account keeps its original added_at — the
+    stamp is never overwritten or invented."""
+    existing = {str(a.get("id")): a for a in data.get("accounts", []) if isinstance(a, dict)}
+    for acct in new_accounts:
+        old = existing.get(str(acct["id"]))
+        if isinstance(old, dict) and old.get("added_at"):
+            acct["added_at"] = old["added_at"]
+        else:
+            acct.setdefault("added_at", time.time())
+        existing[str(acct["id"])] = acct
+    data["accounts"] = list(existing.values())
+    _social_save(data)
+    return len(new_accounts)
+
+
+def _social_graph_base():
+    return "https://graph.facebook.com/" + _SOCIAL_GRAPH_VERSION
+
+
+def _social_fb_page_picture(token, page_id):
+    """Profile picture URL of a Facebook Page (display only). Returns ""
+    on any failure — the UI then shows the Page's initial letter
+    instead, never a blank box. The URL is a Meta CDN link: it is
+    stored only as a display URL and re-fetched on Test (and at
+    connect time), never treated as permanent."""
+    try:
+        resp = requests.get(_social_graph_base() + "/" + str(page_id),
+                            params={"fields": "picture", "access_token": token},
+                            timeout=30)
+        body = _social_http_ok(resp)
+        pic = body.get("picture") if isinstance(body.get("picture"), dict) else {}
+        data = pic.get("data") if isinstance(pic.get("data"), dict) else {}
+        url = str(data.get("url") or "").strip()
+        if resp.status_code == 200 and url.startswith("https://"):
+            return url
+    except Exception:
+        pass
+    return ""
+
+
+def _social_store_picture(data, acct, url):
+    """Store a fetched profile-picture URL on the account (display
+    only). Empty/invalid URLs change nothing — the UI shows the
+    account's initial letter instead. Never breaks connect/Test."""
+    url = str(url or "").strip()
+    if not url or not (url.startswith("https://")
+                       or url.startswith("/admin/social/avatar/")):
+        return
+    try:
+        extra = dict(acct.get("extra") or {})
+        if extra.get("picture_url") != url:
+            extra["picture_url"] = url
+            _social_update_account(data, acct["id"], {"extra": extra})
+    except Exception:
+        pass
+
+
+def _social_telegram_has_photo(bot_token, chat_id):
+    """True when the Telegram channel/group has a profile photo.
+    The photo itself is served through the admin avatar route — the
+    bot token must never appear in a stored/displayed URL."""
+    try:
+        resp = requests.get(
+            "https://api.telegram.org/bot" + str(bot_token) + "/getChat",
+            params={"chat_id": chat_id}, timeout=30)
+        body = _social_http_ok(resp)
+        result = body.get("result") if isinstance(body, dict) else None
+        photo = result.get("photo") if isinstance(result, dict) else None
+        return bool(resp.status_code == 200 and isinstance(photo, dict)
+                    and photo.get("big_file_id"))
+    except Exception:
+        return False
+
+
+def _social_youtube_picture(snippet):
+    thumbs = (snippet or {}).get("thumbnails") or {}
+    for size in ("medium", "default", "high"):
+        url = str((thumbs.get(size) or {}).get("url") or "").strip()
+        if url.startswith("https://"):
+            return url
+    return ""
+
+
+# -- Video inventory -----------------------------------------------------
+
+def _social_video_info(path):
+    """Width/height/duration via ffprobe; duration falls back to the
+    app's ffprobe helper. duration_known=False means the length could
+    not be measured (warnings are then skipped, not invented)."""
+    info = {"duration": None, "width": None, "height": None, "duration_known": False}
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-show_entries", "format=duration",
+             "-of", "json", str(path)], capture_output=True, text=True, timeout=20)
+        if result.returncode == 0:
+            parsed = json.loads(result.stdout or "{}")
+            streams = parsed.get("streams") or []
+            if streams:
+                info["width"] = streams[0].get("width")
+                info["height"] = streams[0].get("height")
+            duration = (parsed.get("format") or {}).get("duration")
+            if duration:
+                info["duration"] = float(duration)
+                info["duration_known"] = True
+    except Exception:
+        pass
+    if not info["duration_known"]:
+        try:
+            info["duration"] = _probe_seconds(path)
+        except Exception:
+            info["duration"] = None
+    return info
+
+
+def _social_caption_for_job(job):
+    """Caption from the user's own words only: product title + CTA scene
+    text. Never invents a discount, offer or urgency claim."""
+    if not isinstance(job, dict):
+        return ""
+    product = job.get("product") or {}
+    title = str(product.get("title") or "").strip()
+    cta = ""
+    scenes = job.get("scenes") or []
+    if isinstance(scenes, list):
+        for item in reversed(scenes):
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                label, value = str(item[0] or ""), str(item[1] or "")
+            elif isinstance(item, dict):
+                label = str(item.get("label") or item.get("scene") or "")
+                value = str(item.get("text") or item.get("caption") or "")
+            else:
+                continue
+            if label.strip().upper() == "CTA" and value.strip():
+                cta = value.strip()
+                break
+        if not cta:
+            for item in reversed(scenes):
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    value = str(item[1] or "").strip()
+                elif isinstance(item, dict):
+                    value = str(item.get("text") or item.get("caption") or "").strip()
+                else:
+                    continue
+                if value:
+                    cta = value
+                    break
+    parts = [p for p in (title, cta) if p]
+    return "\n\n".join(parts)
+
+
+def _social_finished_videos():
+    """Finished videos: OUT/product_ad_*.mp4 + done jobs, newest first."""
+    by_name = {}
+    with _AD_VIDEO_JOBS_LOCK:
+        jobs = list(_AD_VIDEO_JOBS.items())
+    for job_id, job in jobs:
+        if not isinstance(job, dict) or str(job.get("status") or "") != "done":
+            continue
+        video = job.get("video")
+        name = Path(str(video or "")).name if video else ""
+        if name.startswith("product_ad_") and name.endswith(".mp4"):
+            # SOCIAL_FIXES_V1: the job's own product photo (for the
+            # YouTube thumbnail choice): selected image first, then the
+            # primary image, then the first gallery image. Remote URL
+            # (the shop's own image) — "" when the job has none.
+            product = job.get("product") or {}
+            photo = ""
+            if isinstance(product, dict):
+                photo = str(product.get("selected_image_url") or product.get("image") or "")
+                if not photo:
+                    images = product.get("images")
+                    if isinstance(images, list):
+                        for raw in images:
+                            if str(raw or "").strip():
+                                photo = str(raw).strip()
+                                break
+            product_url = ""
+            if isinstance(product, dict):
+                product_url = str(product.get("url") or product.get("source_url") or
+                                  product.get("link") or "")
+            by_name[name] = {"name": name, "job_id": str(job_id),
+                             "title": str((job.get("product") or {}).get("title") or ""),
+                             "caption": _social_caption_for_job(job),
+                             "product_image_url": photo,
+                             "product_url": product_url}
+    try:
+        files = sorted((p for p in OUT.iterdir() if p.is_file() and p.name.startswith("product_ad_")
+                        and p.suffix.lower() == ".mp4"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        files = []
+    rows = []
+    for path in files[:30]:
+        row = by_name.get(path.name, {"name": path.name, "job_id": "", "title": "", "caption": "",
+                                      "product_image_url": "", "product_url": ""})
+        try:
+            size = path.stat().st_size
+            updated = time.strftime("%Y-%m-%d %H:%M", time.localtime(path.stat().st_mtime))
+        except OSError:
+            size, updated = 0, ""
+        rows.append({**row, "size_mb": round(size / 1048576, 2), "size_bytes": size, "updated": updated})
+    return rows
+
+
+def _social_fit_warnings(info, size_bytes):
+    """Plain-language fit warnings per platform (never blocks posting)."""
+    warnings = []
+    width, height, duration = info.get("width"), info.get("height"), info.get("duration")
+    vertical = bool(width and height and width / height < 0.7)
+    if width and height and not vertical:
+        warnings.append("ভিডিওটি খাড়া (9:16) নয় — Instagram Reels, TikTok ও YouTube Shorts-এ খাড়া ভিডিও ভালো দেখায়। Reels সাইজে নতুন করে রেন্ডার করলে ভালো হবে।")
+    if info.get("duration_known") and duration is not None:
+        if duration < 3:
+            warnings.append("ভিডিও ৩ সেকেন্ডের কম — Instagram Reels-এ কমপক্ষে ৩ সেকেন্ড লাগে।")
+        if duration > 60 and vertical:
+            warnings.append("ভিডিও ৬০ সেকেন্ডের বেশি — YouTube Shorts হবে না, সাধারণ YouTube ভিডিও হিসেবে যাবে।")
+        if duration > 900:
+            warnings.append("ভিডিও ১৫ মিনিটের বেশি — Instagram Reels-এ যাবে না।")
+    if size_bytes and size_bytes > 300 * 1024 * 1024:
+        warnings.append("ফাইল ৩০০ MB-এর বেশি — Instagram Reels-এ ৩০০ MB সীমা আছে।")
+    if size_bytes and size_bytes > 1024 * 1024 * 1024:
+        warnings.append("ফাইল ১ GB-এর বেশি — Facebook-এ এই পেজ থেকে সরাসরি আপলোড হবে না (resumable upload এখনো নেই)।")
+    return warnings
+
+
+# SOCIAL_POST_FIELDS_V1 — per-platform Title/Description/Thumbnail/Tags
+# on the post page. Limits verified against the providers' own docs
+# (checked 2026-12-02):
+# - YouTube (Data API v3 videos.insert): title ≤100 chars, description
+#   ≤5000 bytes, tags ≤500 chars total (each tag ≤30 chars), no "<" or
+#   ">" in title/description. Custom thumbnail via thumbnails.set; needs
+#   a phone-verified channel (the API's own file limit is 50 MB, but
+#   this app's form cap is 2 MB, so the upload here is capped at 2 MB).
+# - TikTok (Content Posting API): post_info.title ≤2200 UTF-16 units,
+#   hashtags/mentions inline; the cover is a video frame — no custom
+#   thumbnail image via the API.
+# - Instagram (Graph API): caption ≤2200 chars; the cover is a video
+#   frame — no custom thumbnail via the API.
+# - Facebook (graph-video /{page-id}/videos): description only; the
+#   endpoint takes no separate title/tags (the title is derived from
+#   the description's first line, as before). Custom thumbnail via the
+#   `thumb` file part on the upload; if Meta rejects it, the thumbnail
+#   is set right after via POST /{video-id}/thumbnails (source part,
+#   is_preferred=true). A thumbnail failure never blocks the post.
+# - Telegram (Bot API sendVideo): caption ≤1024 chars.
+# Where a platform does not accept a field, the UI does not offer it —
+# it says so in one honest line instead.
+_SOCIAL_FIELD_LIMITS = {
+    "youtube": {"title": 100, "description_bytes": 5000, "tags_total": 500, "tag_max": 30},
+    "tiktok": {"title_utf16": 2200},
+    "instagram": {"caption": 2200},
+    "facebook": {"description": 5000},
+    "telegram": {"caption": 1024},
+}
+
+
+def _social_utf16_len(text):
+    """Length in UTF-16 code units (how TikTok counts; emoji count as 2)."""
+    return len(str(text or "").encode("utf-16-le")) // 2
+
+
+def _social_prefill_fields(caption, product_title):
+    """Per-platform field defaults from the user's own words only:
+    product title + CTA scene text (the shared caption). Nothing invented."""
+    title = (product_title or "").strip()
+    if not title and (caption or "").strip():
+        title = (caption or "").strip().splitlines()[0].strip()
+    return {
+        "yt_title": title[:100],
+        "yt_description": caption or "",
+        "yt_tags": "",
+        "tt_title": caption or "",
+        "tt_mode": "draft",
+        "ig_caption": caption or "",
+        "fb_description": caption or "",
+        "tg_caption": caption or "",
+    }
+
+
+def _social_parse_tags(raw):
+    """Comma-separated tags -> list, de-duplicated, order kept."""
+    out = []
+    for tag in str(raw or "").split(","):
+        tag = tag.strip()
+        if tag and tag not in out:
+            out.append(tag)
+    return out
+
+
+def _social_fields_from_form(form, caption, product_title):
+    """Read per-platform fields; a missing field falls back to the
+    prefill (shared caption). Returns (fields, error_or_None) — fields
+    is always the parsed dict, so a failed submit keeps the typed values."""
+    prefill = _social_prefill_fields(caption, product_title)
+    fields = {}
+    form = form if isinstance(form, dict) else {}
+    for key, default in prefill.items():
+        value = form.get(key)
+        if value is None:
+            fields[key] = default
+        elif isinstance(value, str):
+            fields[key] = value
+        elif isinstance(value, (int, float)):
+            fields[key] = str(value)
+        else:
+            # SCHEDULE_FIXES_V1: an old stored post with an odd field
+            # value falls back to the caption default, never crashes.
+            fields[key] = default
+    # TIKTOK_DRAFT_V1: draft (inbox) is the default — unaudited
+    # Direct Post is private-only. Missing/old value -> draft.
+    fields["tt_mode"] = "direct" if str(fields.get("tt_mode") or "").strip() == "direct" else "draft"
+    limits = _SOCIAL_FIELD_LIMITS
+    yt_title = fields["yt_title"]
+    if len(yt_title) > limits["youtube"]["title"]:
+        return fields, f"YouTube Title ১০০ অক্ষরের বেশি হতে পারবে না (এখন {len(yt_title)} অক্ষর)।"
+    if "<" in yt_title or ">" in yt_title:
+        return fields, "YouTube Title-এ < বা > চিহ্ন দেওয়া যাবে না (YouTube নেয় না)।"
+    yt_desc = fields["yt_description"]
+    if len(yt_desc.encode("utf-8")) > limits["youtube"]["description_bytes"]:
+        return fields, "YouTube Description ৫০০০ বাইটের বেশি হতে পারবে না।"
+    if "<" in yt_desc or ">" in yt_desc:
+        return fields, "YouTube Description-এ < বা > চিহ্ন দেওয়া যাবে না (YouTube নেয় না)।"
+    tags = _social_parse_tags(fields["yt_tags"])
+    if len(",".join(tags)) > limits["youtube"]["tags_total"]:
+        return fields, "YouTube Tags মোট ৫০০ অক্ষরের বেশি হতে পারবে না (কমা সহ)।"
+    for tag in tags:
+        if len(tag) > limits["youtube"]["tag_max"]:
+            return fields, f"একটি YouTube Tag ৩০ অক্ষরের বেশি হতে পারবে না: “{tag[:40]}”।"
+        if "<" in tag or ">" in tag:
+            return fields, "YouTube Tag-এ < বা > চিহ্ন দেওয়া যাবে না।"
+    if _social_utf16_len(fields["tt_title"]) > limits["tiktok"]["title_utf16"]:
+        return fields, "TikTok Title ২২০০ অক্ষরের বেশি হতে পারবে না।"
+    if len(fields["ig_caption"]) > limits["instagram"]["caption"]:
+        return fields, "Instagram Caption ২২০০ অক্ষরের বেশি হতে পারবে না।"
+    if len(fields["fb_description"]) > limits["facebook"]["description"]:
+        return fields, "Facebook Description ৫০০০ অক্ষরের বেশি হতে পারবে না।"
+    if len(fields["tg_caption"]) > limits["telegram"]["caption"]:
+        return fields, "Telegram Caption ১০২৪ অক্ষরের বেশি হতে পারবে না।"
+    return fields, None
+
+
+def _social_frame_path(video_path):
+    """First frame of the video as a JPEG, cached in the system temp dir.
+    Returns a Path, or None when ffmpeg is missing/fails."""
+    try:
+        stat = video_path.stat()
+    except OSError:
+        return None
+    cache_dir = Path(_admin_tempfile.gettempdir()) / "goince-social-thumbs"
+    key = f"{video_path.name}-{int(stat.st_mtime)}-{stat.st_size}.jpg"
+    out = cache_dir / key
+    if out.is_file() and out.stat().st_size > 0:
+        return out
+    if not shutil.which("ffmpeg"):
+        return None
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-ss", "0", "-i", str(video_path),
+             "-frames:v", "1", "-q:v", "4", str(out)],
+            capture_output=True, text=True, timeout=60)
+        if result.returncode == 0 and out.is_file() and out.stat().st_size > 0:
+            return out
+    except Exception:
+        return None
+    return None
+
+
+def _social_frame_at(video_path, ms):
+    """Frame at a timestamp (milliseconds) as a JPEG, cached in the
+    system temp dir. SOCIAL_FRAMEPICK_V1: the frame-picker's exact
+    frame for YouTube thumbnails.set. Returns a Path, or None when
+    ffmpeg is missing/fails or the timestamp is out of range."""
+    try:
+        ms = int(ms)
+    except (TypeError, ValueError):
+        return None
+    if ms < 0:
+        return None
+    try:
+        stat = video_path.stat()
+    except OSError:
+        return None
+    cache_dir = Path(_admin_tempfile.gettempdir()) / "goince-social-thumbs"
+    key = f"{video_path.name}-{int(stat.st_mtime)}-{stat.st_size}-{ms}ms.jpg"
+    out = cache_dir / key
+    if out.is_file() and out.stat().st_size > 0:
+        return out
+    if not shutil.which("ffmpeg"):
+        return None
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-ss", f"{ms / 1000:.3f}",
+             "-i", str(video_path), "-frames:v", "1", "-q:v", "4", str(out)],
+            capture_output=True, text=True, timeout=60)
+        if result.returncode == 0 and out.is_file() and out.stat().st_size > 0:
+            return out
+    except Exception:
+        return None
+    return None
+
+
+_THUMB_EXTS = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+_THUMB_MAX_BYTES = 2 * 1024 * 1024  # app form cap (MAX_CONTENT_LENGTH)
+
+
+def _social_save_thumbnail(upload):
+    """Validate an uploaded thumbnail image. Returns (temp_path, error).
+    The caller must delete the temp file afterwards. No file -> (None, None).
+    YouTube's own limit is 50 MB, but this app's form cannot carry more
+    than 2 MB, so the upload here is capped at 2 MB."""
+    if not upload or not upload.filename:
+        return None, None
+    name = str(upload.filename or "")
+    ext = Path(name).suffix.lower()
+    if ext not in _THUMB_EXTS:
+        return None, "Thumbnail শুধু JPG বা PNG ছবি হতে হবে।"
+    raw = upload.read(_THUMB_MAX_BYTES + 1)
+    if len(raw) > _THUMB_MAX_BYTES:
+        return None, "Thumbnail ২ MB-এর বেশি হতে পারবে না (ছোট JPG/PNG দিন)।"
+    import io
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            img.verify()
+            if img.format not in ("JPEG", "PNG"):
+                return None, "Thumbnail শুধু JPG বা PNG ছবি হতে হবে।"
+    except Exception:
+        return None, "Thumbnail ফাইলটি সঠিক ছবি নয়।"
+    try:
+        handle = _admin_tempfile.NamedTemporaryFile(prefix="goince-thumb-", suffix=ext, delete=False)
+        handle.write(raw)
+        handle.close()
+        return Path(handle.name), None
+    except OSError:
+        return None, "Thumbnail সংরক্ষণ করা যায়নি।"
+
+
+def _social_download_product_photo(url):
+    """Download the job's product photo for a YouTube thumbnail.
+    Returns (temp_path, error). Same image rules as an upload:
+    JPEG/PNG, ≤2 MB. The caller must delete the temp file afterwards.
+    A download failure is NOT fatal — the caller falls back to the
+    video's first frame and says so in a note, never blocking the post."""
+    if not url or not re.match(r"^https?://", str(url or "").strip(), re.I):
+        return None, "প্রোডাক্টের ছবির লিংক পাওয়া যায়নি।"
+    import io
+    try:
+        resp = requests.get(str(url).strip(), timeout=30, stream=True,
+                            headers={"User-Agent": "GoinceVideo/1.0"})
+        if resp.status_code != 200:
+            return None, f"ছবি ডাউনলোড ব্যর্থ (HTTP {resp.status_code})।"
+        chunks, total = [], 0
+        for chunk in resp.iter_content(64 * 1024):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > _THUMB_MAX_BYTES:
+                return None, "প্রোডাক্টের ছবি ২ MB-এর বেশি।"
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        if not raw:
+            return None, "প্রোডাক্টের ছবি খালি।"
+        with Image.open(io.BytesIO(raw)) as img:
+            img.verify()
+            fmt = img.format
+            if fmt not in ("JPEG", "PNG"):
+                return None, "প্রোডাক্টের ছবি JPG/PNG নয়।"
+    except Exception as exc:
+        return None, "প্রোডাক্টের ছবি আনা যায়নি: " + _social_clean_log(str(exc))[:200]
+    try:
+        ext = ".png" if fmt == "PNG" else ".jpg"
+        handle = _admin_tempfile.NamedTemporaryFile(prefix="goince-thumb-photo-", suffix=ext, delete=False)
+        handle.write(raw)
+        handle.close()
+        return Path(handle.name), None
+    except OSError:
+        return None, "Thumbnail সংরক্ষণ করা যায়নি।"
+
+
+def _social_youtube_thumbnail(token, video_id, thumb_path):
+    """Upload a custom thumbnail via thumbnails.set. Returns (ok, error).
+    Needs a phone-verified channel; any failure is reported, never silent."""
+    mime = _THUMB_EXTS.get(Path(thumb_path).suffix.lower(), "image/jpeg")
+    try:
+        raw = Path(thumb_path).read_bytes()
+        resp = requests.post(
+            "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
+            "?uploadType=media&videoId=" + str(video_id),
+            headers={"Authorization": "Bearer " + token, "Content-Type": mime},
+            data=raw, timeout=120)
+        body = _social_http_ok(resp)
+        if resp.status_code not in (200, 201):
+            return False, _social_error_text(body, f"Thumbnail বসানো ব্যর্থ (HTTP {resp.status_code})")
+        return True, None
+    except Exception as exc:
+        return False, "Thumbnail বসাতে সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+
+
+# SCHEDULE_FIXES_V1: TikTok creator-info is READ, not ignored. An
+# unaudited app only gets SELF_ONLY (private) in privacy_level_options;
+# sending a public level anyway fails or stays private silently. We
+# send an allowed level and warn in Bangla when public is not allowed.
+_TIKTOK_PRIVACY_PREFERENCE = ("PUBLIC_TO_EVERYONE", "PUBLIC",
+                              "FOLLOWER_OF_CREATOR",
+                              "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY")
+_TIKTOK_PRIVACY_BN = {
+    "PUBLIC_TO_EVERYONE": "সবার জন্য public",
+    "PUBLIC": "সবার জন্য public",
+    "FOLLOWER_OF_CREATOR": "শুধু follower-রা দেখতে পারবেন",
+    "MUTUAL_FOLLOW_FRIENDS": "শুধু mutual friend-রা দেখতে পারবেন",
+    "SELF_ONLY": "শুধু নিজে দেখতে পারবেন (private)",
+}
+
+
+def _tiktok_creator_info(token):
+    """Creator info for this TikTok account. Returns (data, error)."""
+    try:
+        resp = requests.post(
+            "https://open.tiktokapis.com/v2/post/publish/creator_info/query/",
+            headers={"Authorization": "Bearer " + str(token or ""),
+                     "Content-Type": "application/json; charset=UTF-8"},
+            json={}, timeout=30)
+        body = _social_http_ok(resp)
+        data = body.get("data") if isinstance(body.get("data"), dict) else None
+        if resp.status_code != 200 or data is None:
+            return None, _social_error_text(
+                body, f"TikTok creator info পাওয়া যায়নি (HTTP {resp.status_code})")
+        return data, None
+    except Exception as exc:
+        return None, "TikTok creator info আনা যায়নি: " + _social_clean_log(str(exc))[:200]
+
+
+def _tiktok_privacy_choice(options):
+    """(privacy_level, warning_or_None) from creator-info options."""
+    clean = [str(o).strip() for o in options or [] if str(o or "").strip()] \
+        if isinstance(options, list) else []
+    if not clean:
+        return "PUBLIC_TO_EVERYONE", (
+            "⚠️ TikTok-এ public পোস্টের অনুমতি যাচাই করা যায়নি — পোস্টের পর "
+            "TikTok অ্যাপে দেখে নিন পোস্টটি public হয়েছে কিনা।")
+    level = next((o for o in _TIKTOK_PRIVACY_PREFERENCE if o in clean),
+                 clean[0])
+    if level in ("PUBLIC_TO_EVERYONE", "PUBLIC"):
+        return level, None
+    return level, (
+        "⚠️ TikTok অ্যাকাউন্টটি এখনো অডিট/অনুমোদিত নয় বলে public পোস্টের "
+        "অপশন (PUBLIC) নেই — পোস্টটি TikTok-এ প্রাইভেট/সীমিত থাকতে পারে ("
+        + _TIKTOK_PRIVACY_BN.get(level, level)
+        + ")। TikTok অ্যাপে গিয়ে যাচাই করুন; অডিট হলে public পোস্ট হবে।")
+
+
+def _tiktok_schedule_warning(account_ids, tt_mode="draft"):
+    """Bangla warning when a chosen TikTok account cannot post public
+    yet — shown at schedule time (and the publish note repeats it).
+    Read-only creator-info check; never blocks scheduling."""
+    if tt_mode != "direct":
+        # only note when a TikTok account is actually chosen
+        if not any(str((_social_account(a) or {}).get("platform") or "") == "tiktok" for a in account_ids or []):
+            return ""
+        return ("TikTok-এ draft যাবে — ফোনে TikTok inbox খুলে পোস্ট "
+                "করলেই public হবে (২৪ ঘণ্টায় সর্বোচ্চ ৫টা অপেক্ষমাণ draft)।")
+    warnings = []
+    data = None
+    for aid in account_ids or []:
+        acct = _social_account(aid)
+        if not acct or str(acct.get("platform") or "") != "tiktok":
+            continue
+        if data is None:
+            data = _social_load()
+        token, err = _social_access_token(acct, data)
+        if err:
+            warnings.append("⚠️ TikTok অ্যাকাউন্টের public অনুমতি যাচাই করা "
+                            "যায়নি (" + str(err) + ")")
+            continue
+        info, info_err = _tiktok_creator_info(token)
+        if info_err:
+            warnings.append("⚠️ TikTok-এ public পোস্টের অনুমতি যাচাই করা "
+                            "যায়নি — পোস্টের পর TikTok অ্যাপে দেখে নিন।")
+            continue
+        _level, warning = _tiktok_privacy_choice(
+            info.get("privacy_level_options"))
+        if warning and warning not in warnings:
+            warnings.append(warning)
+    return " ".join(warnings)
+
+
+# -- Publishers: each returns (ok, post_url_or_None, error_or_None) -------
+
+# FB_PUBLISH_VERIFY_V1 (2026-12-19, donal: "ঠিক করে দাও — publish
+# যাচাইসহ"): an accepted Facebook upload is NOT a published post.
+# Meta may keep processing, error out, or leave the video
+# unpublished — the app used to say "পোস্ট হয়েছে" on upload accept
+# alone, so a stuck video looked successful for hours while never
+# appearing on the Page. Now: explicit published=true on upload,
+# then poll status/permalink_url/published (bounded, ~3 minutes
+# like Instagram/TikTok); only ready+published is success, an error
+# status is an honest failure, and still-processing / unpublished /
+# unverifiable is processing-unknown (blind retry blocked, rescue
+# via history "অবস্থা যাচাই করুন" — never a re-upload).
+_FB_VERIFY_ATTEMPTS = 36
+_FB_VERIFY_DELAY_SECONDS = 5
+
+
+def _fb_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value or "").strip().lower()
+    if text in ("true", "1", "yes"):
+        return True
+    if text in ("false", "0", "no"):
+        return False
+    return None
+
+
+def _fb_permalink(video_id, raw):
+    """(url, is_real_permalink). Meta's permalink_url may be a path."""
+    text = str(raw or "").strip()
+    if text.startswith("http://") or text.startswith("https://"):
+        return text, True
+    if text.startswith("/"):
+        return "https://www.facebook.com" + text, True
+    return "https://www.facebook.com/" + str(video_id), False
+
+
+def _social_facebook_video_status(token, video_id):
+    """One status read. Returns (kind, info, error) where kind is
+    ready / unpublished / processing / error / unknown. info carries
+    url (real permalink when Meta gave one), permalink_real and the
+    raw video_status. Never raises."""
+    info = {"url": None, "permalink_real": False, "video_status": "",
+            "published": None}
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/" + str(video_id),
+            params={"fields": "status,permalink_url,published",
+                    "access_token": token}, timeout=30)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or not isinstance(body, dict) \
+                or isinstance(body.get("error"), dict):
+            return "unknown", info, _social_error_text(
+                body, f"Facebook অবস্থা যাচাই ব্যর্থ (HTTP {resp.status_code})")
+        status = body.get("status")
+        if isinstance(status, dict):
+            video_status = str(status.get("video_status")
+                               or status.get("status") or "").strip().lower()
+            status_error = str(status.get("error") or
+                               status.get("message") or "").strip()
+        else:
+            video_status = str(status or "").strip().lower()
+            status_error = ""
+        published = _fb_bool(body.get("published"))
+        url, real = _fb_permalink(video_id, body.get("permalink_url"))
+        info.update({"url": url, "permalink_real": real,
+                     "video_status": video_status, "published": published})
+        if video_status in ("error", "failed", "failure"):
+            return "error", info, (status_error or
+                                   "Facebook ভিডিও প্রসেস করতে পারেনি।")
+        if video_status == "ready":
+            if published is True:
+                return "ready", info, None
+            if published is False:
+                return "unpublished", info, None
+            return "unknown", info, ("Facebook ভিডিও ready বলেছে, কিন্তু "
+                                     "published কিনা জানায়নি।")
+        # processing / uploading / transcoding / anything else: not
+        # proven published yet.
+        return "processing", info, None
+    except Exception as exc:
+        return "unknown", info, ("Facebook-এ সংযোগ ব্যর্থ: "
+                                 + _social_clean_log(str(exc))[:240])
+
+
+def _social_facebook_publish_existing(token, video_id):
+    """Publish an already-uploaded video in place (no re-upload, no
+    duplicate). Returns (ok, error)."""
+    try:
+        resp = requests.post(
+            _social_graph_base() + "/" + str(video_id),
+            data={"published": "true", "access_token": token}, timeout=60)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or isinstance(body.get("error"), dict):
+            return False, _social_error_text(
+                body, f"Facebook publish ব্যর্থ (HTTP {resp.status_code})")
+        return True, None
+    except Exception as exc:
+        return False, ("Facebook-এ সংযোগ ব্যর্থ: "
+                       + _social_clean_log(str(exc))[:240])
+
+
+def _social_facebook_verify_published(token, video_id, attempts=None,
+                                      delay=None, allow_publish=True):
+    """Poll until the video is proven ready+published, proven error,
+    or the bounded wait runs out. A ready-but-unpublished video gets
+    one in-place publish attempt, then polling continues.
+    Returns (state, url, error, note): state is sent / failed /
+    processing_unknown. url is Meta's real permalink when available,
+    otherwise the constructed ID link with an honest note."""
+    attempts = _FB_VERIFY_ATTEMPTS if attempts is None else max(1, int(attempts))
+    delay = _FB_VERIFY_DELAY_SECONDS if delay is None else delay
+    fallback_url, _real = _fb_permalink(video_id, "")
+    last_kind, last_error, publish_error = "processing", None, None
+    publish_tried = False
+    url = fallback_url
+    permalink_real = False
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(delay)
+        kind, info, err = _social_facebook_video_status(token, video_id)
+        last_kind = kind
+        if info.get("url"):
+            url = info["url"]
+            permalink_real = bool(info.get("permalink_real"))
+        if kind == "ready":
+            note = None
+            if not permalink_real:
+                note = ("লিংকটি Facebook-এর permalink নয় — ভিডিও ID দিয়ে "
+                        "বানানো লিংক।")
+            return "sent", url, None, note
+        if kind == "error":
+            return "failed", url, (
+                "Facebook ভিডিওটি প্রকাশ করতে পারেনি: "
+                + str(err or "processing error")), None
+        if err:
+            last_error = err
+        if kind == "unpublished" and allow_publish and not publish_tried:
+            publish_tried = True
+            ok, perr = _social_facebook_publish_existing(token, video_id)
+            if not ok:
+                publish_error = perr
+            # Whether the publish call was accepted or not, only a
+            # later ready+published status read proves success.
+            continue
+    if last_kind == "unpublished":
+        detail = "ভিডিওটি Facebook-এ unpublished অবস্থায় আছে"
+        if publish_error:
+            detail += " এবং publish করার চেষ্টা ব্যর্থ হয়েছে (" + str(publish_error) + ")"
+    elif last_kind == "unknown":
+        detail = "Facebook থেকে ভিডিওর অবস্থা যাচাই করা যায়নি"
+        if last_error:
+            detail += " (" + str(last_error) + ")"
+    else:
+        detail = "Facebook এখনো ভিডিও প্রসেস করছে"
+    error = (detail + " (ভিডিও ID " + str(video_id) + ") — পোস্টটি Page-এ "
+             "গেছে কিনা নিশ্চিত নয়। আগে Facebook Page-এ গিয়ে দেখুন; না দেখে "
+             "আবার পাঠাবেন না, দুইবার পোস্ট হয়ে যেতে পারে। হিস্ট্রি থেকে "
+             "“অবস্থা যাচাই করুন” চাপলে একই ভিডিও যাচাই/publish হবে, আবার "
+             "আপলোড হবে না।")
+    note = None
+    if not permalink_real:
+        note = "লিংকটি ভিডিও ID দিয়ে বানানো — Facebook-এর permalink যাচাই হয়নি।"
+    return "processing_unknown", url, error, note
+
+
+def _social_facebook_thumbnail_note(token, video_id, sent_ok=True,
+                                    sent_error=None):
+    """Honest thumbnail wording: "বসানো হয়েছে" only when Meta's
+    thumbnails list shows a preferred thumbnail; otherwise the
+    thumbnail was merely sent. Never raises."""
+    if not sent_ok:
+        return "Thumbnail বসানো যায়নি: " + str(sent_error or "")
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/" + str(video_id) + "/thumbnails",
+            params={"fields": "is_preferred", "access_token": token},
+            timeout=30)
+        body = _social_http_ok(resp)
+        rows = body.get("data") if isinstance(body, dict) else None
+        if resp.status_code == 200 and isinstance(rows, list) and any(
+                isinstance(r, dict) and _fb_bool(r.get("is_preferred"))
+                for r in rows):
+            return "থাম্বনেইল বসানো হয়েছে (Facebook-এ যাচাই করা)।"
+    except Exception:
+        pass
+    return "থাম্বনেইল পাঠানো হয়েছে।"
+
+
+def _social_facebook_video_upload(page_id, token, title, description, video_path, thumb_path=None):
+    """One multipart upload to graph-video. Returns (ok, video_id, error).
+    SOCIAL_FB_THUMB_V1: a custom thumbnail rides along as the `thumb`
+    file part (Meta's documented field on POST /{page-id}/videos).
+    A missing thumbnail file is treated as no thumbnail, never an
+    error — the video still uploads with its default frame."""
+    video_handle = None
+    thumb_handle = None
+    try:
+        video_handle = open(video_path, "rb")
+        files = {"source": (video_path.name, video_handle, "video/mp4")}
+        if thumb_path is not None:
+            thumb_handle = open(thumb_path, "rb")
+            files["thumb"] = (Path(thumb_path).name, thumb_handle,
+                              _THUMB_EXTS.get(Path(thumb_path).suffix.lower(), "image/jpeg"))
+        resp = requests.post(
+            "https://graph-video.facebook.com/" + _SOCIAL_GRAPH_VERSION + "/" + str(page_id) + "/videos",
+            # FB_PUBLISH_VERIFY_V1: say publish explicitly — never rely
+            # on Meta's default (the stuck-post fault).
+            data={"access_token": token, "title": title,
+                  "description": description, "published": "true"},
+            files=files, timeout=600)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or not body.get("id"):
+            return False, None, _social_error_text(body, f"Facebook upload ব্যর্থ (HTTP {resp.status_code})")
+        return True, str(body["id"]), None
+    except Exception as exc:
+        return False, None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
+    finally:
+        for handle in (video_handle, thumb_handle):
+            if handle is not None:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
+
+
+def _social_facebook_thumbnail(token, video_id, thumb_path):
+    """Set a custom thumbnail on a live Facebook video via
+    POST /{video-id}/thumbnails (image as the `source` part,
+    is_preferred=true so Facebook shows it). Returns (ok, error).
+    SOCIAL_FB_THUMB_V1: fallback when the `thumb` part on the upload
+    itself is rejected by Meta."""
+    try:
+        thumb_path = Path(thumb_path)
+        if not thumb_path.is_file():
+            return False, "Thumbnail ফাইল পাওয়া যায়নি।"
+        mime = _THUMB_EXTS.get(thumb_path.suffix.lower(), "image/jpeg")
+        with open(thumb_path, "rb") as handle:
+            resp = requests.post(
+                _social_graph_base() + "/" + str(video_id) + "/thumbnails",
+                data={"access_token": token, "is_preferred": "true"},
+                files={"source": (thumb_path.name, handle, mime)}, timeout=120)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or isinstance(body.get("error"), dict):
+            return False, _social_error_text(body, f"Facebook thumbnail বসানো ব্যর্থ (HTTP {resp.status_code})")
+        return True, None
+    except Exception as exc:
+        return False, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
+
+
+def _social_stamp_test(acct, ok):
+    """Stamp last_test_at/ok on the stored account (health warning).
+    Best-effort: a storage hiccup never changes the outcome."""
+    account_id = str((acct or {}).get("id") or "")
+    if not account_id:
+        return
+    try:
+        fresh = _social_load()
+        _social_update_account(fresh, account_id, {
+            "last_test_at": time.time(), "last_test_ok": bool(ok)})
+    except Exception:
+        pass
+
+
+def _social_meta_preflight(acct, token):
+    """FB_TOKEN_GUARD_V1: verify the Meta token BEFORE uploading a
+    video, so a checkpoint/dead token fails in one second with Bangla
+    steps instead of after a long upload with raw English. Returns an
+    error string to stop the post, or None to proceed. A network
+    failure does not block — the upload itself will surface it."""
+    platform = str((acct or {}).get("platform") or "")
+    fields = "id,name" if platform == "facebook" else "id,username"
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/" + str(acct.get("remote_id") or ""),
+            params={"fields": fields, "access_token": token}, timeout=30)
+        body = _social_http_ok(resp)
+    except Exception:
+        return None
+    if resp.status_code == 200 and not (
+            isinstance(body, dict) and isinstance(body.get("error"), dict)):
+        _social_stamp_test(acct, True)
+        return None
+    raw = _social_error_text(
+        body, f"Token যাচাই ব্যর্থ (HTTP {resp.status_code})")
+    # Only a definite auth/permission refusal stops the post early;
+    # other Graph errors also stop it (upload would fail the same
+    # way), but with the friendly Bangla sentence first.
+    _social_stamp_test(acct, False)
+    wrapped = _social_fb_wrap_error(raw)
+    if wrapped != raw:
+        return wrapped
+    return _social_friendly_error(raw) + " (আসল error: " + raw[:300] + ")"
+
+
+def _social_publish_facebook(acct, video_path, caption, data, meta=None):
+    token, err = _social_access_token(acct, data)
+    if err:
+        return False, None, err, None
+    if video_path.stat().st_size > 1024 * 1024 * 1024:
+        return False, None, "ভিডিও ১ GB-এর বেশি — Facebook resumable upload এখনো এই অ্যাপে নেই। ছোট ভিডিও বানান।", None
+    # FB_TOKEN_GUARD_V1: token check before the long upload.
+    preflight_err = _social_meta_preflight(acct, token)
+    if preflight_err:
+        return False, None, preflight_err, None
+    # SOCIAL_FB_THUMB_V1: the videos endpoint takes a custom thumbnail
+    # as the `thumb` file part. If Meta rejects it, the video is
+    # uploaded without it and the thumbnail is set right after via
+    # POST /{video-id}/thumbnails. A thumbnail failure in either path
+    # is a note, never a block or a failed post.
+    # SOCIAL_POST_FIELDS_V1: the videos endpoint takes no separate
+    # title/tags — description only; title is the first line, as before.
+    description = (meta or {}).get("description") if meta else None
+    if description is None:
+        description = caption or ""
+    title = description.strip().splitlines()[0][:100] if description.strip() else str(acct.get("label") or "Goince video")
+    thumb_path = (meta or {}).get("thumbnail_path") if meta else None
+    if thumb_path is not None:
+        try:
+            if not Path(thumb_path).is_file():
+                thumb_path = None
+        except Exception:
+            thumb_path = None
+    ok, video_id, err = _social_facebook_video_upload(
+        acct["remote_id"], token, title, description, video_path, thumb_path)
+    thumb_sent = thumb_path is not None
+    thumb_error = None
+    if not ok:
+        # Rejected because of the thumbnail? Upload again without it,
+        # then set the thumbnail on the live video instead.
+        if thumb_path is not None and "thumb" in str(err or "").lower():
+            ok, video_id, err = _social_facebook_video_upload(
+                acct["remote_id"], token, title, description, video_path, None)
+            if ok:
+                tok, terr = _social_facebook_thumbnail(token, video_id, thumb_path)
+                thumb_sent, thumb_error = tok, terr
+            else:
+                return False, None, _social_fb_wrap_error(err), None
+        else:
+            # Checkpoint can also hit mid-upload: same Bangla steps,
+            # and stamp the card so it warns before the next post.
+            if _social_fb_auth_error_bn(err):
+                _social_stamp_test(acct, False)
+            return False, None, _social_fb_wrap_error(err), None
+    # FB_PUBLISH_VERIFY_V1: upload accept is not publish. Poll the
+    # video status; only ready+published is success (post-now,
+    # scheduled, bulk and history retry all share this path).
+    state, url, verify_err, verify_note = \
+        _social_facebook_verify_published(token, video_id)
+    notes = []
+    if thumb_path is not None:
+        if state == "sent":
+            # THUMB_FIX_V1: Meta can accept the upload yet silently
+            # ignore the `thumb` part (seen live: thumbnail "বসে না").
+            # If no preferred thumbnail exists after publish, set it
+            # via POST /{video-id}/thumbnails, then verify again.
+            note = _social_facebook_thumbnail_note(
+                token, video_id, thumb_sent, thumb_error)
+            if "যাচাই করা" not in note:
+                tok, terr = _social_facebook_thumbnail(
+                    token, video_id, thumb_path)
+                note = _social_facebook_thumbnail_note(
+                    token, video_id, tok, terr)
+            notes.append(note)
+        elif thumb_sent:
+            notes.append("থাম্বনেইল পাঠানো হয়েছে।")
+        else:
+            notes.append("Thumbnail বসানো যায়নি: " + str(thumb_error or ""))
+    if verify_note:
+        notes.append(verify_note)
+    note = " ".join(notes) or None
+    if state == "sent":
+        return True, url, None, note
+    return False, url, verify_err, note, state
+
+
+def _social_publish_instagram(acct, video_path, caption, data, meta=None):
+    token, err = _social_access_token(acct, data)
+    if err:
+        return False, None, err, None
+    text = (meta or {}).get("caption") if meta else None
+    if text is None:
+        text = caption or ""
+    if text and len(text) > 2200:
+        return False, None, "Instagram caption ২২০০ অক্ষরের বেশি হতে পারবে না — ছোট করুন।", None
+    ig_id = str(acct["remote_id"])
+    # FB_TOKEN_GUARD_V1: same Meta token — check before uploading.
+    preflight_err = _social_meta_preflight(acct, token)
+    if preflight_err:
+        return False, None, preflight_err, None
+    try:
+        # 1. Resumable container — Meta returns {id, uri} (rupload host).
+        resp = requests.post(
+            _social_graph_base() + "/" + ig_id + "/media",
+            data={"media_type": "REELS", "upload_type": "resumable",
+                  "caption": text, "access_token": token}, timeout=60)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or not body.get("id"):
+            return False, None, _social_error_text(body, f"Instagram container তৈরি ব্যর্থ (HTTP {resp.status_code})"), None
+        container_id = str(body["id"])
+        upload_url = str(body.get("uri") or body.get("video_upload_url") or "")
+        if not upload_url:
+            upload_url = ("https://rupload.facebook.com/ig-api-upload/" + _SOCIAL_GRAPH_VERSION
+                          + "/" + container_id)
+        # 2. Send the bytes to the rupload host.
+        size = video_path.stat().st_size
+        with open(video_path, "rb") as handle:
+            raw = handle.read()
+        sep = "&" if "?" in upload_url else "?"
+        put_resp = requests.put(
+            upload_url + sep + "access_token=" + token,
+            data=raw, headers={"offset": "0", "file_size": str(size)}, timeout=600)
+        if put_resp.status_code not in (200, 201):
+            return False, None, _social_error_text(
+                _social_http_ok(put_resp), f"Instagram-এ ভিডিও bytes পাঠানো ব্যর্থ (HTTP {put_resp.status_code})"), None
+        # 3. Poll until Meta finishes processing the container.
+        # SCHEDULE_FIXES_V1: wait longer (36 x 5s = 3 minutes) and, if
+        # Meta is still processing, report processing-unknown instead
+        # of "failed" — the container may still publish, so a blind
+        # retry would duplicate the post.
+        status = ""
+        for _attempt in range(36):
+            time.sleep(5)
+            poll = requests.get(
+                _social_graph_base() + "/" + container_id,
+                params={"fields": "status_code", "access_token": token}, timeout=30)
+            poll_body = _social_http_ok(poll)
+            status = str(poll_body.get("status_code") or poll_body.get("status") or "")
+            if status in ("FINISHED", "PUBLISHED"):
+                break
+            if status in ("ERROR", "EXPIRED"):
+                return False, None, "Instagram ভিডিও প্রসেস করতে পারেনি: " + _social_clean_log(str(poll_body))[:300], None
+        if status not in ("FINISHED", "PUBLISHED"):
+            return False, None, ("Instagram এখনো ভিডিও প্রসেস করছে (container " + container_id
+                                 + ") — পোস্ট গেছে কিনা নিশ্চিত নয়। আগে Instagram-এ "
+                                 "গিয়ে দেখুন; না দেখে আবার পাঠাবেন না, দুইবার পোস্ট "
+                                 "হয়ে যেতে পারে।"), None, "processing_unknown"
+        # 4. Publish the container, then read its permalink.
+        pub = requests.post(
+            _social_graph_base() + "/" + ig_id + "/media_publish",
+            data={"creation_id": container_id, "access_token": token}, timeout=60)
+        pub_body = _social_http_ok(pub)
+        if pub.status_code != 200 or not pub_body.get("id"):
+            return False, None, _social_error_text(pub_body, f"Instagram publish ব্যর্থ (HTTP {pub.status_code})"), None
+        media_id = str(pub_body["id"])
+        try:
+            got = requests.get(_social_graph_base() + "/" + media_id,
+                               params={"fields": "permalink", "access_token": token}, timeout=30)
+            permalink = (_social_http_ok(got) or {}).get("permalink")
+            if permalink:
+                return True, str(permalink), None, None
+        except Exception:
+            pass
+        return True, "https://www.instagram.com/p/" + media_id, None, None
+    except Exception as exc:
+        return False, None, "Instagram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
+
+
+def _tiktok_draft_error(body, default):
+    """Provider error text + the 5-pending-drafts explanation."""
+    text = _social_error_text(body, default)
+    blob = str(body or "")
+    if "spam_risk_too_many_pending_share" in blob or "too_many_pending" in blob:
+        text += (" — TikTok-এ ২৪ ঘণ্টায় সর্বোচ্চ ৫টা অপেক্ষমাণ draft "
+                 "থাকতে পারে; ফোনে আগের draftগুলো পোস্ট করে তারপর আবার পাঠান।")
+    return text
+
+
+def _tiktok_chunk_plan(size):
+    """TikTok chunk rules: <=64MB whole file one chunk (chunk_size=size);
+    larger: 10MB chunks, total=floor(size/chunk), final chunk absorbs
+    trailing bytes. Ceil / chunk>size => invalid_params (live 2026-12-22)."""
+    if size <= 64 * 1024 * 1024:
+        return size, 1
+    chunk_size = 10 * 1024 * 1024
+    return chunk_size, max(1, size // chunk_size)
+
+
+def _tiktok_chunk_ranges(size, chunk_size, total_chunks):
+    for index in range(total_chunks):
+        start = index * chunk_size
+        end = size if index == total_chunks - 1 else start + chunk_size
+        yield start, end
+
+
+def _tiktok_inbox_upload(token, video_path, size, chunk_size, total_chunks, headers):
+    """TIKTOK_DRAFT_V1: POST /v2/post/publish/inbox/video/init/
+    (source_info only — no post_info, so no caption/cover rides
+    along; the user pastes caption on the phone), PUT chunks, poll
+    status until SEND_TO_USER_INBOX. Success is a DRAFT in the
+    inbox, never a published post."""
+    try:
+        init = requests.post(
+            "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/",
+            headers=headers,
+            json={"source_info": {"source": "FILE_UPLOAD", "video_size": size,
+                                  "chunk_size": chunk_size,
+                                  "total_chunk_count": total_chunks}},
+            timeout=60)
+        init_body = _social_http_ok(init)
+        if init.status_code != 200 or not isinstance(init_body.get("data"), dict) \
+                or not init_body["data"].get("upload_url"):
+            return False, None, _tiktok_draft_error(
+                init_body, f"TikTok draft upload শুরু ব্যর্থ (HTTP {init.status_code})"), None
+        publish_id = str(init_body["data"].get("publish_id") or "")
+        upload_url = str(init_body["data"]["upload_url"])
+        with open(video_path, "rb") as handle:
+            raw = handle.read()
+        for start, end in _tiktok_chunk_ranges(size, chunk_size, total_chunks):
+            put = requests.put(
+                upload_url, data=raw[start:end],
+                headers={"Content-Type": "video/mp4",
+                         "Content-Range": f"bytes {start}-{end - 1}/{size}"}, timeout=600)
+            if put.status_code not in (200, 201, 206):
+                return False, None, _tiktok_draft_error(
+                    _social_http_ok(put),
+                    f"TikTok-এ ভিডিও chunk পাঠানো ব্যর্থ (HTTP {put.status_code})"), None
+        status = ""
+        for _attempt in range(36):
+            time.sleep(5)
+            st = requests.post("https://open.tiktokapis.com/v2/post/publish/status/fetch/",
+                               headers=headers, json={"publish_id": publish_id}, timeout=30)
+            st_body = _social_http_ok(st)
+            st_data = st_body.get("data") if isinstance(st_body.get("data"), dict) else {}
+            status = str(st_data.get("status") or "")
+            if status in ("SEND_TO_USER_INBOX", "PUBLISH_COMPLETE"):
+                break
+            if status == "FAILED":
+                return False, None, "TikTok draft ব্যর্থ: " + _tiktok_draft_error(
+                    st_body, st_data.get("fail_reason") or "FAILED")[:400], None
+        if status not in ("SEND_TO_USER_INBOX", "PUBLISH_COMPLETE"):
+            return False, None, ("TikTok এখনো draft প্রসেস করছে (publish " + publish_id
+                                 + ") — inbox-এ গেছে কিনা নিশ্চিত নয়। ফোনে TikTok "
+                                 "inbox দেখুন; না দেখে আবার পাঠাবেন না।"), None, "processing_unknown"
+        return True, None, None, ("TikTok inbox-এ draft গেছে — ফোনে TikTok খুলে "
+                                  "inbox notification থেকে পোস্ট করুন, তাহলেই public হবে। "
+                                  "Caption ফোনে বসাতে হবে (নিচের শিরোনাম কপি করে নিন)।")
+    except Exception as exc:
+        return False, None, "TikTok-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
+
+
+def _social_publish_tiktok(acct, video_path, caption, data, meta=None):
+    token, err = _social_access_token(acct, data)
+    if err:
+        return False, None, err, None
+    # SOCIAL_POST_FIELDS_V1: title comes from the per-platform field;
+    # over-limit is an error, never a silent truncation.
+    # TIKTOK_DRAFT_V1: draft = inbox upload (video.upload scope);
+    # TikTok notifies the user, who posts from the phone — the only
+    # public path before audit. Direct = previous behaviour.
+    mode = "direct" if str((meta or {}).get("mode") or "draft") == "direct" else "draft"
+    title = (meta or {}).get("title") if meta else None
+    if title is None:
+        title = caption or ""
+    if _social_utf16_len(title) > 2200:
+        return False, None, "TikTok Title ২২০০ অক্ষরের বেশি হতে পারবে না — ছোট করুন।", None
+    # SOCIAL_FRAMEPICK_V1: the frame-picker's timestamp becomes the
+    # TikTok cover via the real Content Posting API parameter
+    # video_cover_timestamp_ms (milliseconds). Only sent when the user
+    # picked a frame; a rejection surfaces as the exact provider error
+    # through the init-error path below — never silently dropped.
+    post_info = {"title": title, "privacy_level": "PUBLIC_TO_EVERYONE",
+                 "disable_duet": False, "disable_comment": False, "disable_stitch": False}
+    privacy_warning = None
+    cover_ms = (meta or {}).get("cover_ms") if meta else None
+    try:
+        cover_ms = int(cover_ms) if cover_ms is not None else None
+    except (TypeError, ValueError):
+        cover_ms = None
+    if cover_ms is not None and cover_ms >= 0:
+        post_info["video_cover_timestamp_ms"] = cover_ms
+    size = video_path.stat().st_size
+    chunk_size, total_chunks = _tiktok_chunk_plan(size)
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8"}
+    try:
+        if mode == "draft":
+            _res = _tiktok_inbox_upload(
+                token, video_path, size, chunk_size, total_chunks, headers)
+            ok, url, err, note = _res[0], _res[1], _res[2], _res[3]
+            if ok and cover_ms is not None:
+                # THUMB_FIX_V1: inbox draft API takes no cover; say so
+                # instead of silently dropping the picked frame.
+                note = (note or "") + (" বাছা থাম্বনেইল ফ্রেম draft-এ যায় না — "
+                                       "ফোনে পোস্ট করার সময় cover বেছে নিন।")
+            return (ok, url, err, note) + tuple(_res[4:])
+        # Creator info first — and READ it (SCHEDULE_FIXES_V1): the
+        # allowed privacy levels and comment/duet/stitch switches come
+        # from here. An unaudited app has no public option; we send an
+        # allowed level and warn instead of pretending it is public.
+        creator, creator_err = _tiktok_creator_info(token)
+        if creator_err:
+            privacy_warning = ("⚠️ TikTok-এ public পোস্টের অনুমতি যাচাই করা "
+                               "যায়নি — পোস্টের পর TikTok অ্যাপে দেখে নিন "
+                               "পোস্টটি public হয়েছে কিনা।")
+        else:
+            level, privacy_warning = _tiktok_privacy_choice(
+                creator.get("privacy_level_options"))
+            post_info["privacy_level"] = level
+            post_info["disable_comment"] = bool(creator.get("comment_disabled"))
+            post_info["disable_duet"] = bool(creator.get("duet_disabled"))
+            post_info["disable_stitch"] = bool(creator.get("stitch_disabled"))
+        init = requests.post(
+            "https://open.tiktokapis.com/v2/post/publish/video/init/",
+            headers=headers,
+            json={"post_info": post_info,
+                  "source_info": {"source": "FILE_UPLOAD", "video_size": size,
+                                  "chunk_size": chunk_size, "total_chunk_count": total_chunks}},
+            timeout=60)
+        init_body = _social_http_ok(init)
+        if init.status_code != 200 or not isinstance(init_body.get("data"), dict) \
+                or not init_body["data"].get("upload_url"):
+            return False, None, _social_error_text(init_body, f"TikTok upload শুরু ব্যর্থ (HTTP {init.status_code})"), None
+        publish_id = str(init_body["data"].get("publish_id") or "")
+        upload_url = str(init_body["data"]["upload_url"])
+        with open(video_path, "rb") as handle:
+            raw = handle.read()
+        for start, end in _tiktok_chunk_ranges(size, chunk_size, total_chunks):
+            put = requests.put(
+                upload_url, data=raw[start:end],
+                headers={"Content-Type": "video/mp4",
+                         "Content-Range": f"bytes {start}-{end - 1}/{size}"}, timeout=600)
+            if put.status_code not in (200, 201, 206):
+                return False, None, _social_error_text(
+                    _social_http_ok(put), f"TikTok-এ ভিডিও chunk পাঠানো ব্যর্থ (HTTP {put.status_code})"), None
+        status = ""
+        share_url = ""
+        # SCHEDULE_FIXES_V1: poll up to 3 minutes (36 x 5s); still
+        # processing after that is processing-unknown, not "failed".
+        for _attempt in range(36):
+            time.sleep(5)
+            st = requests.post("https://open.tiktokapis.com/v2/post/publish/status/fetch/",
+                               headers=headers, json={"publish_id": publish_id}, timeout=30)
+            st_body = _social_http_ok(st)
+            st_data = st_body.get("data") if isinstance(st_body.get("data"), dict) else {}
+            status = str(st_data.get("status") or "")
+            share_url = str(st_data.get("share_url") or "")
+            if status == "PUBLISH_COMPLETE":
+                break
+            if status == "FAILED":
+                return False, None, "TikTok পোস্ট ব্যর্থ: " + _social_error_text(st_body, st_data.get("fail_reason") or "FAILED")[:300], None
+        if status != "PUBLISH_COMPLETE":
+            note = privacy_warning
+            return False, None, ("TikTok এখনো ভিডিও প্রসেস করছে (publish " + publish_id
+                                 + ") — পোস্ট গেছে কিনা নিশ্চিত নয়, ভিডিওটি TikTok-এ "
+                                 "চলে যেতে পারে। আগে TikTok-এ গিয়ে দেখুন; না দেখে "
+                                 "আবার পাঠাবেন না।"), note, "processing_unknown"
+        return True, (share_url or None), None, privacy_warning
+    except Exception as exc:
+        return False, None, "TikTok-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
+
+
+def _social_publish_youtube(acct, video_path, caption, data, meta=None):
+    token, err = _social_access_token(acct, data)
+    if err:
+        return False, None, err, None
+    # SOCIAL_POST_FIELDS_V1: title/description/tags/thumbnail come from
+    # the per-platform fields; the video posts even if the thumbnail
+    # fails, but the exact thumbnail error is reported as a note.
+    meta = meta or {}
+    title = (meta.get("title") or "").strip()
+    if not title:
+        title = (caption or "").strip().splitlines()[0][:100] if (caption or "").strip() else str(acct.get("label") or "Goince video")
+    description = meta.get("description")
+    if description is None:
+        description = caption or ""
+    snippet = {"title": title, "description": description}
+    tags = meta.get("tags") or []
+    if tags:
+        snippet["tags"] = tags
+    size = video_path.stat().st_size
+    try:
+        init = requests.post(
+            "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8",
+                     "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"},
+            json={"snippet": snippet,
+                  "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}},
+            timeout=60)
+        session_url = init.headers.get("Location", "")
+        if init.status_code not in (200, 201) or not session_url:
+            return False, None, _social_error_text(
+                _social_http_ok(init), f"YouTube upload শুরু ব্যর্থ (HTTP {init.status_code})"), None
+        with open(video_path, "rb") as handle:
+            raw = handle.read()
+        put = requests.put(
+            session_url, data=raw,
+            headers={"Content-Length": str(size),
+                     "Content-Range": f"bytes 0-{size - 1}/{size}"}, timeout=900)
+        body = _social_http_ok(put)
+        if put.status_code not in (200, 201) or not body.get("id"):
+            return False, None, _social_error_text(body, f"YouTube upload ব্যর্থ (HTTP {put.status_code})"), None
+        video_id = str(body["id"])
+        video_url = "https://www.youtube.com/watch?v=" + video_id
+        thumb_path = meta.get("thumbnail_path")
+        if thumb_path:
+            ok, thumb_err = _social_youtube_thumbnail(token, video_id, thumb_path)
+            if not ok:
+                return True, video_url, None, "Thumbnail বসানো যায়নি: " + str(thumb_err)
+            return True, video_url, None, "Thumbnail বসানো হয়েছে।"
+        return True, video_url, None, None
+    except Exception as exc:
+        return False, None, "YouTube-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
+
+
+def _social_publish_telegram(acct, video_path, caption, data, meta=None):
+    bot_token = str(acct.get("access_token") or "").strip()
+    chat_id = str((acct.get("extra") or {}).get("chat_id") or "").strip()
+    if not bot_token or not chat_id:
+        return False, None, "Telegram bot token বা channel দেওয়া নেই — আবার Connect করুন।", None
+    text = (meta or {}).get("caption") if meta else None
+    if text is None:
+        text = caption or ""
+    if text and len(text) > 1024:
+        return False, None, "Telegram caption ১০২৪ অক্ষরের বেশি হতে পারবে না — ছোট করুন।", None
+    try:
+        with open(video_path, "rb") as handle:
+            resp = requests.post(
+                "https://api.telegram.org/bot" + bot_token + "/sendVideo",
+                data={"chat_id": chat_id, "caption": text},
+                files={"video": (video_path.name, handle, "video/mp4")}, timeout=600)
+        body = _social_http_ok(resp)
+        if resp.status_code != 200 or not isinstance(body.get("result"), dict):
+            return False, None, _social_error_text(body, f"Telegram পাঠানো ব্যর্থ (HTTP {resp.status_code})"), None
+        message_id = body["result"].get("message_id")
+        url = None
+        if chat_id.startswith("@") and message_id:
+            url = "https://t.me/" + chat_id[1:] + "/" + str(message_id)
+        return True, url, None, None
+    except Exception as exc:
+        return False, None, "Telegram-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300], None
+
+
+_SOCIAL_PUBLISHERS = {
+    "facebook": _social_publish_facebook,
+    "instagram": _social_publish_instagram,
+    "tiktok": _social_publish_tiktok,
+    "youtube": _social_publish_youtube,
+    "telegram": _social_publish_telegram,
+}
+
+
+def _social_publish_one(acct, video_path, caption, data, meta=None):
+    """Publish to one account. Returns (ok, url, error, note, state) —
+    note is a non-fatal remark (e.g. a YouTube thumbnail that could
+    not be set, or the TikTok private-post warning); state is
+    sent / failed / processing_unknown (SCHEDULE_FIXES_V1).
+    meta is the per-platform field dict for this account's platform
+    (or None to derive everything from the shared caption)."""
+    publisher = _SOCIAL_PUBLISHERS.get(str((acct or {}).get("platform") or ""))
+    if not publisher:
+        return False, None, "এই প্ল্যাটফর্মে পোস্ট সমর্থিত নয়।", None, "failed"
+    result = publisher(acct, video_path, caption, data, meta)
+    if len(result) == 5:
+        ok, url, err, note, state = result
+    elif len(result) == 4:
+        ok, url, err, note = result
+        state = "sent" if ok else "failed"
+    else:
+        ok, url, err = result
+        note, state = None, ("sent" if ok else "failed")
+    if ok:
+        state = "sent"
+    elif state not in ("processing_unknown",):
+        state = "failed"
+    return ok, url, err, note, state
+
+
+def _social_test_account_inner(acct, data):
+    """Light read-only check that the stored token still works."""
+    platform = str(acct.get("platform") or "")
+    try:
+        if platform in ("facebook", "instagram"):
+            token, err = _social_access_token(acct, data)
+            if err:
+                return False, err
+            node = str(acct["remote_id"])
+            # SOCIAL_TEST_FIX_V1: profile_picture_url is an Instagram
+            # field — on a Facebook Page node Graph returns (#100)
+            # "Tried accessing nonexisting field". Page picture is
+            # fetched best-effort separately (_social_fb_page_picture).
+            fields = ("id,name,username" if platform == "facebook"
+                      else "id,username,profile_picture_url")
+            resp = requests.get(_social_graph_base() + "/" + node,
+                                params={"fields": fields, "access_token": token}, timeout=30)
+            body = _social_http_ok(resp)
+            if resp.status_code != 200 or not body.get("id"):
+                return False, _social_fb_wrap_error(_social_error_text(
+                    body, f"Test ব্যর্থ (HTTP {resp.status_code}) — token-এর মেয়াদ শেষ হতে পারে, আবার Connect করুন।"))
+            # Refresh the profile picture on every Test (CDN URLs are
+            # display-only and can change). A failed picture fetch
+            # never fails the Test itself.
+            if platform == "facebook":
+                _social_store_picture(data, acct,
+                                      _social_fb_page_picture(token, node))
+            else:
+                _social_store_picture(
+                    data, acct, str(body.get("profile_picture_url") or ""))
+            return True, "সংযোগ ঠিক আছে: " + str(body.get("name") or body.get("username") or node)
+        if platform == "tiktok":
+            token, err = _social_access_token(acct, data)
+            if err:
+                return False, err
+            # SOCIAL_TEST_FIX_V1: /v2/user/info/ is GET (docs:
+            # developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info);
+            # POST returned HTTP 404 live. Fields aligned with the
+            # connect callback, which worked.
+            resp = requests.get(
+                "https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url",
+                headers={"Authorization": "Bearer " + token}, timeout=30)
+            body = _social_http_ok(resp)
+            tt_err = body.get("error") if isinstance(body, dict) else None
+            tt_err_code = str(tt_err.get("code") or "") if isinstance(tt_err, dict) else ""
+            if resp.status_code != 200 or (tt_err_code and tt_err_code != "ok") \
+                    or not isinstance(body.get("data"), dict) \
+                    or not body["data"].get("user", {}).get("display_name"):
+                return False, _social_error_text(body, f"Test ব্যর্থ (HTTP {resp.status_code}) — আবার Connect করুন।")
+            _social_store_picture(
+                data, acct,
+                str(body["data"]["user"].get("avatar_url") or ""))
+            return True, "সংযোগ ঠিক আছে: " + str(body["data"]["user"]["display_name"])
+        if platform == "youtube":
+            token, err = _social_access_token(acct, data)
+            if err:
+                return False, err
+            resp = requests.get("https://www.googleapis.com/youtube/v3/channels",
+                                params={"part": "snippet", "mine": "true"},
+                                headers={"Authorization": "Bearer " + token}, timeout=30)
+            body = _social_http_ok(resp)
+            if resp.status_code != 200 or not (body.get("items") or []):
+                return False, _social_error_text(body, f"Test ব্যর্থ (HTTP {resp.status_code}) — আবার Connect করুন।")
+            _social_store_picture(
+                data, acct,
+                _social_youtube_picture(body["items"][0].get("snippet")))
+            return True, "সংযোগ ঠিক আছে: " + str(body["items"][0].get("snippet", {}).get("title") or "")
+        if platform == "telegram":
+            bot_token = str(acct.get("access_token") or "").strip()
+            resp = requests.get("https://api.telegram.org/bot" + bot_token + "/getMe", timeout=30)
+            body = _social_http_ok(resp)
+            if resp.status_code != 200 or not isinstance(body.get("result"), dict):
+                return False, _social_error_text(body, "Telegram bot token সঠিক নয়।")
+            if acct.get("id") and acct.get("remote_id") and \
+                    _social_telegram_has_photo(bot_token, acct["remote_id"]):
+                _social_store_picture(
+                    data, acct,
+                    "/admin/social/avatar/" + str(acct["id"]))
+            return True, "সংযোগ ঠিক আছে: @" + str(body["result"].get("username") or "")
+    except Exception as exc:
+        return False, "Test-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
+    return False, "এই প্ল্যাটফর্মের Test সমর্থিত নয়।"
+
+
+def _social_test_account(acct, data):
+    """SOCIAL_PRO_V1: run the read-only test and stamp last_test_at /
+    last_test_ok on the stored account (health display). The stamp is
+    best-effort — a storage hiccup never changes the test result."""
+    ok, message = _social_test_account_inner(acct, data)
+    _social_stamp_test(acct, ok)
+    return ok, message
+
+
+
+# SOCIAL_PRO_V1 (2026-12-18): caption templates + post history.
+# - Templates: named caption + hashtag sets donal reuses daily
+#   (.caption_templates.json, gitignored, no secrets).
+# - History: every post attempt (post-now + scheduled sends) is
+#   recorded (.post_history.json, gitignored, NO tokens — account ids
+#   + labels + results only) so past post links / failures are
+#   findable, duplicates can be warned about, and a failed post can
+#   be retried explicitly.
+_CAPTION_TEMPLATES_FILE = _ADMIN_ROOT / ".caption_templates.json"
+_POST_HISTORY_FILE = _ADMIN_ROOT / ".post_history.json"
+_SOCIAL_PRO_LOCK = threading.Lock()
+_POST_HISTORY_MAX = 300
+
+
+def _social_pro_load(path, key):
+    data = _admin_read_json(path, {})
+    if not isinstance(data, dict) or not isinstance(data.get(key), list):
+        return {key: []}
+    return data
+
+
+def _social_pro_save(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(_admin_json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                   encoding="utf-8")
+    _admin_os.chmod(tmp, 0o600)
+    tmp.replace(path)
+
+
+def _caption_template_text(tpl):
+    """Template body + hashtags as one insertable caption block."""
+    body = str((tpl or {}).get("body") or "").strip()
+    tags = str((tpl or {}).get("hashtags") or "").strip()
+    if body and tags:
+        return body + "\n\n" + tags
+    return body or tags
+
+
+def _caption_templates():
+    return [t for t in _social_pro_load(_CAPTION_TEMPLATES_FILE, "templates")["templates"]
+            if isinstance(t, dict) and t.get("id")]
+
+
+def _caption_template_save(name, body, hashtags, template_id=""):
+    """Create or update a caption template. Returns (tpl, error)."""
+    name = str(name or "").strip()[:80]
+    body = str(body or "").strip()[:4000]
+    hashtags = str(hashtags or "").strip()[:1000]
+    if not name:
+        return None, "টেমপ্লেটের নাম দিন।"
+    if not body and not hashtags:
+        return None, "টেমপ্লেটের লেখা বা হ্যাশট্যাগ — কমপক্ষে একটা দিন।"
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_CAPTION_TEMPLATES_FILE, "templates")
+        tpl = None
+        if template_id:
+            tpl = next((t for t in data["templates"]
+                        if isinstance(t, dict) and str(t.get("id")) == str(template_id)), None)
+            if tpl is None:
+                return None, "টেমপ্লেটটি পাওয়া যায়নি।"
+        if tpl is None:
+            tpl = {"id": uuid.uuid4().hex, "created_at": time.time()}
+            data["templates"].append(tpl)
+        tpl.update({"name": name, "body": body, "hashtags": hashtags,
+                    "updated_at": time.time()})
+        _social_pro_save(_CAPTION_TEMPLATES_FILE, data)
+        return dict(tpl), None
+
+
+def _caption_template_delete(template_id):
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_CAPTION_TEMPLATES_FILE, "templates")
+        before = len(data["templates"])
+        data["templates"] = [t for t in data["templates"]
+                             if not (isinstance(t, dict)
+                                     and str(t.get("id")) == str(template_id))]
+        if len(data["templates"]) == before:
+            return False, "টেমপ্লেটটি পাওয়া যায়নি।"
+        _social_pro_save(_CAPTION_TEMPLATES_FILE, data)
+    return True, "টেমপ্লেট মুছে ফেলা হয়েছে।"
+
+
+def _caption_template(template_id):
+    return next((t for t in _caption_templates()
+                 if str(t.get("id")) == str(template_id or "")), None)
+
+
+def _post_history():
+    """History entries, newest first."""
+    entries = [e for e in _social_pro_load(_POST_HISTORY_FILE, "posts")["posts"]
+               if isinstance(e, dict) and e.get("id")]
+    return sorted(entries, key=lambda e: float(e.get("created_at") or 0), reverse=True)
+
+
+# SCHEDULE_FIXES_V1 (2026-12-19): a per-account result is not just
+# ok/failed. "skipped_duplicate" = already posted to that account, so
+# the send was skipped on purpose (never a silent double-post).
+# "processing_unknown" = the platform was still processing when we
+# stopped waiting — the post may still publish, so a blind retry
+# could duplicate it and is blocked until donal checks the platform.
+_RESULT_STATES = ("sent", "failed", "skipped_duplicate", "processing_unknown")
+
+
+def _result_state(result):
+    """State of one stored/fresh result; old rows infer from ok."""
+    if not isinstance(result, dict):
+        return "failed"
+    if result.get("ok"):
+        return "sent"
+    state = str(result.get("state") or "")
+    if state in ("skipped_duplicate", "processing_unknown"):
+        return state
+    if result.get("skipped"):
+        return "skipped_duplicate"
+    if result.get("processing"):
+        return "processing_unknown"
+    return "failed"
+
+
+def _retry_account_ids(results, confirm_processing=False):
+    """Accounts a retry may resend to: FAILED ones only. Sent and
+    skipped-duplicate accounts are never resent; processing-unknown
+    accounts only after donal confirms he checked the platform."""
+    out = []
+    for r in results or []:
+        if not isinstance(r, dict) or not r.get("account_id"):
+            continue
+        state = _result_state(r)
+        if state == "failed" or (confirm_processing
+                                 and state == "processing_unknown"):
+            aid = str(r["account_id"])
+            if aid not in out:
+                out.append(aid)
+    return out
+
+
+def _processing_account_ids(results):
+    return [str(r["account_id"]) for r in results or []
+            if isinstance(r, dict) and r.get("account_id")
+            and _result_state(r) == "processing_unknown"]
+
+
+def _safe_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _post_history_clean_results(results):
+    """Sanitised per-account results for storage (ids/labels/links
+    only — never a token). Each carries updated_at so a result merged
+    in by a later retry still counts at its real send time for the
+    duplicate-skip check, even though the entry keeps its original
+    created_at (same card, same place — RETRY_MERGE_V1)."""
+    clean = []
+    for r in results or []:
+        if not isinstance(r, dict):
+            continue
+        state = _result_state(r)
+        clean.append({
+            "account_id": str(r.get("account_id") or ""),
+            "platform": str(r.get("platform") or ""),
+            "platform_key": str(r.get("platform_key") or ""),
+            "label": str(r.get("label") or ""),
+            "ok": state == "sent",
+            "state": state,
+            "url": r.get("url") or None,
+            "remote_id": str(r.get("remote_id") or
+                             _social_result_remote_id(
+                                 str(r.get("platform_key") or ""),
+                                 r.get("url"))),
+            "first_comment": (r.get("first_comment")
+                              if isinstance(r.get("first_comment"), dict)
+                              else None),
+            "note": str(r.get("note") or "") or None,
+            "error": _social_clean_log(r.get("error")) if r.get("error") else None,
+            "updated_at": _safe_float(r.get("updated_at"), 0.0) or time.time(),
+        })
+    return clean
+
+
+def _post_history_counts(clean):
+    return {
+        "ok_count": sum(1 for r in clean if r["state"] == "sent"),
+        "fail_count": sum(1 for r in clean if r["state"] == "failed"),
+        "skipped_count": sum(1 for r in clean
+                             if r["state"] == "skipped_duplicate"),
+        "unknown_count": sum(1 for r in clean
+                             if r["state"] == "processing_unknown"),
+    }
+
+
+def _post_history_merge(entry_id, results, error="", note="",
+                        scheduled_post_id=""):
+    """RETRY_MERGE_V1 (2026-12-23): a retry outcome updates the SAME
+    history entry in place — where "failed" showed, "posted" now
+    shows; no second entry/notification is created. Per-account
+    results replace the old row for that account (order kept, new
+    accounts appended), counts recomputed, created_at unchanged.
+    Returns the updated entry, or None when the entry is gone (the
+    caller then records a fresh entry so nothing is lost)."""
+    if not entry_id:
+        return None
+    try:
+        clean = _post_history_clean_results(results)
+        with _SOCIAL_PRO_LOCK:
+            data = _social_pro_load(_POST_HISTORY_FILE, "posts")
+            entry = next((e for e in data["posts"]
+                          if isinstance(e, dict)
+                          and str(e.get("id")) == str(entry_id)), None)
+            if entry is None:
+                return None
+            merged = [r for r in (entry.get("results") or [])
+                      if isinstance(r, dict)]
+            pos = {str(r.get("account_id") or ""): i
+                   for i, r in enumerate(merged)}
+            for r in clean:
+                aid = str(r.get("account_id") or "")
+                if aid and aid in pos:
+                    merged[pos[aid]] = r
+                else:
+                    if aid:
+                        pos[aid] = len(merged)
+                    merged.append(r)
+            entry["results"] = merged
+            entry.update(_post_history_counts(merged))
+            entry["attempts"] = _safe_int(entry.get("attempts"), 1) + 1
+            entry["updated_at"] = time.time()
+            if scheduled_post_id and not entry.get("scheduled_post_id"):
+                entry["scheduled_post_id"] = str(scheduled_post_id)
+            if entry["fail_count"] or entry["unknown_count"]:
+                if error:
+                    entry["error"] = _social_clean_log(error)
+            else:
+                entry["error"] = ""
+            if note:
+                entry["note"] = str(note)
+            _social_pro_save(_POST_HISTORY_FILE, data)
+            return entry
+    except Exception:
+        return None
+
+
+def _post_history_record(video, caption, results, source="now", fields=None,
+                         thumb_source="frame", cover_ms=0, product_photo_url="",
+                         scheduled_post_id="", error="", first_comment=None,
+                         note="", created_at=None):
+    """Record one post attempt. Results are sanitised (ids/labels/links
+    only — never a token). Best-effort: history must never break a post.
+    SCHEDULE_FIXES_V1: tolerant of old/odd stored values, and every
+    scheduled-send outcome (validation failure and crash included)
+    lands here — see _schedule_send_post."""
+    try:
+        clean = _post_history_clean_results(results)
+        fc = first_comment if isinstance(first_comment, dict) else {}
+        stamp = _safe_float(created_at, 0.0) or time.time()
+        entry = {
+            "id": uuid.uuid4().hex, "created_at": stamp,
+            "created_text": _social_datetime_text(stamp),
+            "video": str(video or ""), "caption": str(caption or "")[:5000],
+            "source": str(source or "now"), "results": clean,
+            "fields": {str(k): str(v) for k, v in
+                       (fields if isinstance(fields, dict) else {}).items()
+                       if isinstance(v, (str, int, float))},
+            "thumb_source": str(thumb_source or "frame"),
+            "cover_ms": _safe_int(cover_ms, 0),
+            "product_photo_url": str(product_photo_url or ""),
+            "scheduled_post_id": str(scheduled_post_id or ""),
+            "first_comment": _first_comment_clean(
+                fc.get("enabled"), fc.get("text")),
+            "error": _social_clean_log(error) if error else "",
+            "note": str(note or ""),
+            "attempts": 1,
+            **_post_history_counts(clean),
+        }
+        with _SOCIAL_PRO_LOCK:
+            data = _social_pro_load(_POST_HISTORY_FILE, "posts")
+            data["posts"].append(entry)
+            data["posts"] = data["posts"][-_POST_HISTORY_MAX:]
+            _social_pro_save(_POST_HISTORY_FILE, data)
+        return entry
+    except Exception:
+        return None
+
+
+def _social_duplicate_posts(video, account_ids):
+    """Past SUCCESSFUL posts of this exact video to any of these
+    accounts — the duplicate-post warning source."""
+    wanted = {str(a) for a in (account_ids or [])}
+    if not video or not wanted:
+        return []
+    out = []
+    for entry in _post_history():
+        if entry.get("video") != video:
+            continue
+        for r in entry.get("results") or []:
+            if isinstance(r, dict) and r.get("ok") \
+                    and str(r.get("account_id") or "") in wanted:
+                out.append({"label": r.get("label") or r.get("platform") or "",
+                            "platform": r.get("platform") or "",
+                            "url": r.get("url"),
+                            "account_id": str(r.get("account_id") or ""),
+                            "created_at": _safe_float(entry.get("created_at"), 0.0),
+                            "scheduled_post_id": str(entry.get("scheduled_post_id") or ""),
+                            "state": "sent",
+                            "created_text": _bn_datetime_display(
+                                entry.get("created_text") or ""),
+                            "platform_key": str(r.get("platform_key") or
+                                                str(r.get("account_id") or "").split(":", 1)[0])})
+    return out
+
+
+def _schedule_duplicate_skip(video, account_id, since_epoch):
+    """SCHEDULE_FIXES_V1: at send time, has this exact video already
+    gone to this account AFTER the post was scheduled (or after the
+    original attempt a retry belongs to)? A success recorded before
+    scheduling was already warned about and explicitly overridden, so
+    it does not block. A processing-unknown result after scheduling
+    also blocks — it may still publish. Returns the history hit or
+    None; the caller skips that account with an honest note instead
+    of silently double-posting."""
+    if not video or not account_id:
+        return None
+    since = _safe_float(since_epoch, 0.0)
+    for entry in _post_history():
+        if entry.get("video") != video:
+            continue
+        for r in entry.get("results") or []:
+            if not isinstance(r, dict):
+                continue
+            if str(r.get("account_id") or "") != str(account_id):
+                continue
+            # RETRY_MERGE_V1: a retry success merged into an old entry
+            # counts at its real send time, not the entry's birth.
+            _when = max(_safe_float(entry.get("created_at"), 0.0),
+                        _safe_float(r.get("updated_at"), 0.0))
+            if _when <= since:
+                continue
+            state = _result_state(r)
+            if state in ("sent", "processing_unknown"):
+                return {"label": r.get("label") or r.get("platform") or "",
+                        "platform": r.get("platform") or "",
+                        "url": r.get("url"), "state": state,
+                        "created_text": _bn_datetime_display(
+                            entry.get("created_text") or "")}
+    return None
+
+
+def _post_history_delete(entry_ids):
+    """HISTORY_ALL_V1: delete history entries by id (record only —
+    the posted video on the platform is untouched). Returns count."""
+    wanted = {str(x) for x in (entry_ids or []) if str(x)}
+    if not wanted:
+        return 0
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_POST_HISTORY_FILE, "posts")
+        before = len(data["posts"])
+        data["posts"] = [e for e in data["posts"]
+                         if not (isinstance(e, dict)
+                                 and str(e.get("id")) in wanted)]
+        removed = before - len(data["posts"])
+        if removed:
+            _social_pro_save(_POST_HISTORY_FILE, data)
+    return removed
+
+
+def _history_result_stats(entry, result, cache_entries):
+    """Cached views/likes/comments for one result, or (None, reason).
+    Never invents a number: TikTok/Telegram have no such API here."""
+    platform = str(result.get("platform_key") or "")
+    if result.get("state") != "sent":
+        return None, ""
+    if platform == "tiktok":
+        return None, "TikTok draft-এর views API-তে পাওয়া যায় না"
+    if platform not in ("facebook", "youtube", "instagram"):
+        return None, "এই প্ল্যাটফর্মের API থেকে views আনা যায় না"
+    key = str(result.get("account_id") or "") + "|" + str(result.get("url") or "")
+    cached = cache_entries.get(key) or {}
+    stats = cached.get("stats") if isinstance(cached.get("stats"), dict) else None
+    if stats and any(v is not None for v in stats.values()):
+        out = {k: _insights_number(stats.get(k))
+               for k in ("views", "likes", "comments")}
+        return out, (str(cached.get("error") or "")
+                     if out["views"] is None else "")
+    if cached.get("error"):
+        return None, str(cached["error"])
+    return None, "এখনো ফলাফল আনা হয়নি — উপরে ‘ফলাফল আপডেট করুন’ চাপুন"
+
+def _post_history_retry(entry_id, confirm_processing=False):
+    """Explicit retry of a history entry's FAILED accounts only, via
+    the scheduled-send path (claim-before-send, background thread).
+    SCHEDULE_FIXES_V1: sent / skipped-duplicate accounts are never
+    resent, and a processing-unknown account is blocked until donal
+    confirms he checked the platform (blind retry could duplicate).
+    Returns (ok, message)."""
+    entry = next((e for e in _post_history() if str(e.get("id")) == str(entry_id)), None)
+    if not entry:
+        return False, "হিস্ট্রির পোস্টটি পাওয়া যায়নি।"
+    results = entry.get("results") if isinstance(entry.get("results"), list) else []
+    failed_ids = _retry_account_ids(results, confirm_processing)
+    processing_ids = _processing_account_ids(results)
+    if not failed_ids:
+        if processing_ids and not confirm_processing:
+            return False, ("⚠️ এই পোস্টটি প্ল্যাটফর্মে প্রসেস হচ্ছে কিনা নিশ্চিত নয় — "
+                           "আগে প্ল্যাটফর্মে গিয়ে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার "
+                           "পাঠালে দুইবার পোস্ট হয়ে যেতে পারে। প্ল্যাটফর্মে না গিয়ে থাকলে "
+                           "“প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি” টিক দিয়ে আবার পাঠান।")
+        return False, "এই পোস্টে ব্যর্থ কোনো অ্যাকাউন্ট নেই — আবার পাঠানোর দরকার নেই।"
+    video = str(entry.get("video") or "")
+    if not video or not (OUT / video).is_file():
+        return False, "ভিডিও ফাইল পাওয়া যায়নি: " + video
+    caption = str(entry.get("caption") or "")
+    fields = entry.get("fields") if isinstance(entry.get("fields"), dict) else {}
+    fields = dict(fields)
+    if not fields:
+        fields = _social_prefill_fields(caption, "")
+    labels = {}
+    for aid in failed_ids:
+        acct = _social_account(aid)
+        labels[aid] = str(acct.get("label") if acct else aid)
+    thumb_source = str(entry.get("thumb_source") or "frame")
+    if thumb_source not in ("frame", "photo", "upload", "framepick"):
+        thumb_source = "frame"
+    post = _schedule_create(
+        video, failed_ids, caption, fields, thumb_source,
+        _safe_int(entry.get("cover_ms"), 0),
+        str(entry.get("product_photo_url") or ""), time.time(),
+        account_labels=labels, first_comment=entry.get("first_comment"),
+        duplicate_since=_safe_float(entry.get("created_at"), 0.0) or None,
+        history_entry_id=str(entry.get("id") or ""))
+    ok, message = _schedule_send_now(post["id"],
+                                     confirm_processing=confirm_processing)
+    if ok:
+        message = ("শুধু ব্যর্থ অ্যাকাউন্টে আবার পাঠানো শুরু হয়েছে: "
+                   + ", ".join(labels.values())
+                   + " — যেগুলো আগেই পোস্ট হয়েছে সেগুলোতে আবার যাবে না। "
+                   + "ফলাফল এই একই পোস্টের কার্ডেই বদলে যাবে — আলাদা নতুন "
+                   + "এন্ট্রি হবে না। কিছুক্ষণ পর রিফ্রেশ করে দেখুন।")
+        if processing_ids and not confirm_processing:
+            message += (" প্রসেস-অনিশ্চিত অ্যাকাউন্টে পাঠানো হয়নি — আগে প্ল্যাটফর্মে "
+                        "দেখে নিন।")
+    return ok, message
+
+
+def _post_history_fb_verify(entry_id, account_id=""):
+    """FB_PUBLISH_VERIFY_V1 rescue: re-check one Facebook history
+    result against Meta. Ready+unpublished publishes the SAME video
+    in place (no re-upload, no duplicate); the history entry (and
+    its scheduled post, when linked) is updated to the proven state.
+    Also covers older entries marked "sent" before verification
+    existed — exactly donal's stuck post. Returns (ok, message)."""
+    entry = next((e for e in _post_history()
+                  if str(e.get("id")) == str(entry_id)), None)
+    if not entry:
+        return False, "হিস্ট্রির পোস্টটি পাওয়া যায়নি।"
+    results = entry.get("results") if isinstance(entry.get("results"), list) else []
+    target = None
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        key = str(r.get("platform_key") or
+                  str(r.get("account_id") or "").split(":", 1)[0])
+        if key != "facebook":
+            continue
+        if account_id and str(r.get("account_id") or "") != str(account_id):
+            continue
+        if _result_state(r) not in ("sent", "processing_unknown"):
+            continue
+        target = r
+        break
+    if target is None:
+        return False, "এই পোস্টে যাচাই করার মতো Facebook ফলাফল নেই।"
+    acct = _social_account(str(target.get("account_id") or ""))
+    if not acct:
+        return False, ("Facebook অ্যাকাউন্টটি পাওয়া যায়নি — আবার Connect "
+                       "করে তারপর যাচাই করুন।")
+    data = _social_load()
+    token, err = _social_access_token(acct, data)
+    if err:
+        return False, "অবস্থা যাচাই করা যায়নি: " + str(err)
+    remote_id = _social_result_remote_id(
+        "facebook", target.get("url"), target.get("remote_id"))
+    if not remote_id:
+        return False, ("ভিডিওর ID সংরক্ষিত নেই, তাই অবস্থা যাচাই করা "
+                       "যায়নি।")
+    # Shorter bounded wait than a fresh publish: this is a re-check,
+    # and an unpublished video gets its in-place publish attempt
+    # inside the verify loop.
+    state, url, verify_err, verify_note = \
+        _social_facebook_verify_published(token, remote_id, attempts=13)
+    updated = dict(target)
+    updated.update({"ok": state == "sent", "state": state, "url": url,
+                    "remote_id": remote_id,
+                    "error": _social_clean_log(verify_err) if verify_err else None})
+    old_note = str(target.get("note") or "")
+    if state == "sent" and "বানানো" in old_note and not verify_note:
+        # The fallback-link label is stale once a real permalink is in.
+        old_note = " ".join(s for s in old_note.split("। ")
+                            if "বানানো" not in s).strip()
+    notes = [n for n in (old_note, verify_note) if n]
+    updated["note"] = " ".join(notes) or None
+    fc_message = ""
+    if state == "sent":
+        fc_cfg = entry.get("first_comment") \
+            if isinstance(entry.get("first_comment"), dict) else {}
+        fc_state = target.get("first_comment") \
+            if isinstance(target.get("first_comment"), dict) else {}
+        if fc_cfg.get("enabled") and fc_state.get("status") == "deferred":
+            fc_result = _social_first_comment(acct, updated, fc_cfg, data)
+            updated["first_comment"] = fc_result
+            fc_message = str(fc_result.get("message") or "")
+            if fc_message:
+                updated["note"] = ((str(updated["note"]) + " ")
+                                   if updated.get("note") else "") + fc_message
+    # Persist into history (reload under the lock; network work above
+    # stayed outside it).
+    with _SOCIAL_PRO_LOCK:
+        hist = _social_pro_load(_POST_HISTORY_FILE, "posts")
+        for e in hist["posts"]:
+            if not isinstance(e, dict) or str(e.get("id")) != str(entry_id):
+                continue
+            rows = e.get("results") if isinstance(e.get("results"), list) else []
+            for i, r in enumerate(rows):
+                if isinstance(r, dict) and str(r.get("account_id") or "") == \
+                        str(target.get("account_id") or ""):
+                    rows[i] = updated
+                    break
+            e["results"] = rows
+            e["ok_count"] = sum(1 for r in rows if _result_state(r) == "sent")
+            e["fail_count"] = sum(1 for r in rows if _result_state(r) == "failed")
+            e["skipped_count"] = sum(
+                1 for r in rows if _result_state(r) == "skipped_duplicate")
+            e["unknown_count"] = sum(
+                1 for r in rows if _result_state(r) == "processing_unknown")
+            break
+        _social_pro_save(_POST_HISTORY_FILE, hist)
+    # Keep the linked scheduled post in step, when there is one.
+    scheduled_id = str(entry.get("scheduled_post_id") or "")
+    if scheduled_id:
+        try:
+            with _SCHEDULE_LOCK:
+                sched = _schedule_load()
+                for post in sched.get("posts", []):
+                    if not isinstance(post, dict) or \
+                            str(post.get("id") or "") != scheduled_id:
+                        continue
+                    rows = post.get("results") \
+                        if isinstance(post.get("results"), list) else []
+                    for i, r in enumerate(rows):
+                        if isinstance(r, dict) and \
+                                str(r.get("account_id") or "") == \
+                                str(target.get("account_id") or ""):
+                            rows[i] = updated
+                            break
+                    post["results"] = rows
+                    status, final_error = _schedule_status(rows, None)
+                    post["status"] = status
+                    post["error"] = final_error
+                    _schedule_save(sched)
+                    break
+        except Exception:
+            pass
+    label = str(target.get("label") or "Facebook Page")
+    if state == "sent":
+        message = ("✅ যাচাই হয়েছে — “" + label + "”-এর ভিডিওটি এখন "
+                   "Facebook Page-এ প্রকাশিত। আবার আপলোড করা হয়নি।")
+        if fc_message:
+            message += " " + fc_message
+        return True, message
+    if state == "failed":
+        return False, ("✕ যাচাইয়ে দেখা গেছে Facebook ভিডিওটি প্রকাশ করতে "
+                       "পারেনি — হিস্ট্রিতে ব্যর্থ হিসেবে চিহ্নিত করা হয়েছে। "
+                       + str(verify_err or ""))
+    return False, ("⚠️ এখনো নিশ্চিত নয় — " + str(verify_err or
+                   "Facebook এখনো প্রসেস করছে।"))
+
+
+# THUMB_CHANGE_V1 (2026-12-23, donal: "post kora video er thamnel
+# change korar option daw"): change the thumbnail of an ALREADY
+# POSTED Facebook video from History. Source choices mirror the post
+# page: product photo / picked frame / own upload. Sets it via
+# POST /{video-id}/thumbnails (is_preferred=true) and verifies via
+# the thumbnails list — honest wording either way. TikTok and
+# Instagram have no API to change a posted video's cover; the
+# History page says so instead of offering a dead button.
+def _post_history_fb_thumbnail(entry_id, account_id="", source="photo",
+                               cover_ms=0, upload=None, platform="facebook"):
+    """Change one posted video's thumbnail (Facebook or YouTube — the
+    two platforms whose API allows it). Returns (ok, msg)."""
+    entry = next((e for e in _post_history()
+                  if str(e.get("id")) == str(entry_id)), None)
+    if not entry:
+        return False, "হিস্ট্রির পোস্টটি পাওয়া যায়নি।"
+    results = entry.get("results") if isinstance(entry.get("results"), list) else []
+    target = None
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        key = str(r.get("platform_key") or
+                  str(r.get("account_id") or "").split(":", 1)[0])
+        if key != platform:
+            continue
+        if account_id and str(r.get("account_id") or "") != str(account_id):
+            continue
+        if _result_state(r) not in ("sent", "processing_unknown"):
+            continue
+        target = r
+        break
+    if target is None:
+        return False, ("এই পোস্টে থাম্বনেইল বদলানোর মতো প্রকাশিত "
+                       + platform + " ভিডিও নেই।")
+    acct = _social_account(str(target.get("account_id") or ""))
+    if not acct:
+        return False, ("অ্যাকাউন্টটি পাওয়া যায়নি — আবার Connect "
+                       "করে তারপর চেষ্টা করুন।")
+    remote_id = _social_result_remote_id(
+        platform, target.get("url"), target.get("remote_id"))
+    if not remote_id:
+        return False, "ভিডিওর ID সংরক্ষিত নেই, তাই থাম্বনেইল বদলানো যায়নি।"
+    source = str(source or "photo").strip()
+    if source not in ("photo", "framepick", "upload"):
+        return False, "থাম্বনেইলের ধরন বাছুন — প্রোডাক্টের ছবি, ভিডিওর ফ্রেম, বা নিজের ছবি।"
+    thumb_path, delete_after = None, False
+    try:
+        if source == "photo":
+            thumb_path, dl_err = _social_download_product_photo(
+                str(entry.get("product_photo_url") or ""))
+            if thumb_path is None:
+                return False, ("প্রোডাক্টের ছবি আনা যায়নি (" + str(dl_err or "")
+                               + ") — থাম্বনেইল বদলানো হয়নি। অন্য ধরন বেছে চেষ্টা করুন।")
+            delete_after = True
+        elif source == "framepick":
+            video = str(entry.get("video") or "")
+            video_path = OUT / video
+            if not video or Path(video).name != video or not video_path.is_file():
+                return False, ("ভিডিও ফাইল পাওয়া যায়নি (" + video
+                               + ") — ফ্রেম থেকে থাম্বনেইল বানানো যাবে না। "
+                               "প্রোডাক্টের ছবি বা নিজের ছবি বাছুন।")
+            cover_ms = max(0, _safe_int(cover_ms, 0))
+            dur = _social_video_info(video_path).get("duration")
+            if dur:
+                cover_ms = min(cover_ms, max(0, int(dur * 1000) - 100))
+            thumb_path = _social_frame_at(video_path, cover_ms)
+            if thumb_path is None:
+                return False, ("বাছা ফ্রেম আনা যায়নি — থাম্বনেইল বদলানো হয়নি। "
+                               "অন্য সেকেন্ড বেছে চেষ্টা করুন।")
+        else:  # upload
+            thumb_path, up_err = _social_save_thumbnail(upload)
+            if up_err:
+                return False, up_err + " থাম্বনেইল বদলানো হয়নি।"
+            if thumb_path is None:
+                return False, "নিজের ছবি বেছে ফাইলটি দিন — থাম্বনেইল বদলানো হয়নি।"
+            delete_after = True
+        data = _social_load()
+        token, err = _social_access_token(acct, data)
+        if err:
+            return False, "থাম্বনেইল বদলানো যায়নি: " + str(err)
+        if platform == "youtube":
+            ok, terr = _social_youtube_thumbnail(token, remote_id, thumb_path)
+            note = ("থাম্বনেইল বদলানো হয়েছে (YouTube গ্রহণ করেছে)।"
+                    if ok else "থাম্বনেইল বদলানো যায়নি: " + str(terr or ""))
+        else:
+            ok, terr = _social_facebook_thumbnail(token, remote_id, thumb_path)
+            note = _social_facebook_thumbnail_note(token, remote_id, ok, terr)
+    finally:
+        if delete_after and thumb_path is not None:
+            try:
+                Path(thumb_path).unlink()
+            except OSError:
+                pass
+    label = str(target.get("label") or "Facebook Page")
+    # Persist the honest note + chosen source on the history entry.
+    with _SOCIAL_PRO_LOCK:
+        hist = _social_pro_load(_POST_HISTORY_FILE, "posts")
+        for e in hist["posts"]:
+            if not isinstance(e, dict) or str(e.get("id")) != str(entry_id):
+                continue
+            rows = e.get("results") if isinstance(e.get("results"), list) else []
+            for r in rows:
+                if isinstance(r, dict) and str(r.get("account_id") or "") == \
+                        str(target.get("account_id") or ""):
+                    r["note"] = note
+                    break
+            e["thumb_source"] = source
+            if source == "framepick":
+                e["cover_ms"] = cover_ms
+            break
+        _social_pro_save(_POST_HISTORY_FILE, hist)
+    if ok and ("যাচাই করা" in note or platform == "youtube"):
+        return True, ("✅ “" + label + "”-এর পোস্ট করা ভিডিওর থাম্বনেইল "
+                      "বদলানো হয়েছে। দেখতে একটু সময় লাগতে পারে।")
+    if ok:
+        return True, ("থাম্বনেইল পাঠানো হয়েছে “" + label + "”-এর ভিডিওতে, "
+                      "কিন্তু Facebook যাচাইয়ে এখনো দেখা যাচ্ছে না — "
+                      "কিছুক্ষণ পর Page-এ দেখে নিন।")
+    return False, "✕ থাম্বনেইল বদলানো যায়নি: " + str(terr or note)
+
+
+# SOCIAL_ADVANCED_POST_V1 (2026-12-19): advanced post composer.
+# Drafts + insights cache are local user data (chmod 600, gitignored,
+# no tokens). Insights are only ever provider-returned numbers; when a
+# platform/permission cannot supply them the UI says so honestly.
+_POST_DRAFTS_FILE = _ADMIN_ROOT / ".post_drafts.json"
+_POST_INSIGHTS_FILE = _ADMIN_ROOT / ".post_insights_cache.json"
+_POST_DRAFT_MAX = 20
+_POST_DRAFT_FIELDS = ("yt_title", "yt_description", "yt_tags", "tt_title", "tt_mode",
+                      "ig_caption", "fb_description", "tg_caption")
+
+
+def _post_draft_sanitize(payload):
+    payload = payload if isinstance(payload, dict) else {}
+    fields_in = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
+    fields = {key: str(fields_in.get(key) or "")[:6000]
+              for key in _POST_DRAFT_FIELDS}
+    accounts = payload.get("accounts") if isinstance(payload.get("accounts"), list) else []
+    try:
+        cover_ms = max(0, int(payload.get("cover_ms") or 0))
+    except (TypeError, ValueError):
+        cover_ms = 0
+    thumb_source = str(payload.get("thumb_source") or "frame")
+    if thumb_source not in ("frame", "photo", "upload", "framepick"):
+        thumb_source = "frame"
+    post_mode = str(payload.get("post_mode") or "now")
+    if post_mode not in ("now", "schedule"):
+        post_mode = "now"
+    return {
+        "video": str(payload.get("video") or "")[:160],
+        "caption": str(payload.get("caption") or "")[:5000],
+        "accounts": [str(a)[:160] for a in accounts if str(a).strip()][:30],
+        "fields": fields,
+        "thumb_source": thumb_source,
+        "cover_ms": cover_ms,
+        "post_mode": post_mode,
+        "schedule_at": str(payload.get("schedule_at") or "")[:32],
+        "first_comment_enabled": bool(payload.get("first_comment_enabled")),
+        "first_comment_text": str(payload.get("first_comment_text") or "")[:1000],
+    }
+
+
+def _post_drafts():
+    rows = [d for d in _social_pro_load(_POST_DRAFTS_FILE, "drafts")["drafts"]
+            if isinstance(d, dict) and d.get("id")]
+    return sorted(rows, key=lambda d: float(d.get("updated_at") or 0),
+                  reverse=True)
+
+
+def _post_draft_save(payload, draft_id=""):
+    clean = _post_draft_sanitize(payload)
+    if not (clean["video"] or clean["caption"].strip() or clean["accounts"]):
+        return None, "ড্রাফটে সংরক্ষণের মতো কিছু নেই।"
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_POST_DRAFTS_FILE, "drafts")
+        draft = None
+        if draft_id:
+            draft = next((d for d in data["drafts"]
+                          if isinstance(d, dict)
+                          and str(d.get("id")) == str(draft_id)), None)
+        if draft is None:
+            draft = {"id": uuid.uuid4().hex, "created_at": time.time()}
+            data["drafts"].append(draft)
+        draft.update(clean)
+        draft["updated_at"] = time.time()
+        data["drafts"] = sorted(
+            [d for d in data["drafts"] if isinstance(d, dict)],
+            key=lambda d: float(d.get("updated_at") or 0))[-_POST_DRAFT_MAX:]
+        _social_pro_save(_POST_DRAFTS_FILE, data)
+        saved = dict(draft)
+        saved["updated_text"] = _bn_datetime_display(
+            _social_datetime_text(saved.get("updated_at")))
+        saved["updated_display"] = saved["updated_text"]
+        return saved, None
+
+
+def _post_draft_delete(draft_id):
+    with _SOCIAL_PRO_LOCK:
+        data = _social_pro_load(_POST_DRAFTS_FILE, "drafts")
+        before = len(data["drafts"])
+        data["drafts"] = [d for d in data["drafts"]
+                          if not (isinstance(d, dict)
+                                  and str(d.get("id")) == str(draft_id))]
+        if len(data["drafts"]) == before:
+            return False, "ড্রাফটটি পাওয়া যায়নি।"
+        _social_pro_save(_POST_DRAFTS_FILE, data)
+    return True, "ড্রাফট মুছে ফেলা হয়েছে।"
+
+
+def _post_draft(draft_id):
+    return next((d for d in _post_drafts()
+                 if str(d.get("id")) == str(draft_id or "")), None)
+
+
+def _post_draft_display(drafts=None):
+    titles = {v["name"]: str(v.get("title") or "")
+              for v in _social_finished_videos()}
+    public = {a["id"]: a for a in _social_public_accounts()}
+    out = []
+    for draft in (drafts if drafts is not None else _post_drafts()):
+        row = dict(draft)
+        caption = str(row.get("caption") or "").strip()
+        row["title"] = (titles.get(str(row.get("video") or ""))
+                        or (caption.splitlines()[0][:70] if caption else "")
+                        or "নামহীন ড্রাফট")
+        row["updated_display"] = _bn_datetime_display(
+            _social_datetime_text(row.get("updated_at")))
+        row["updated_text"] = row["updated_display"]
+        row["accounts_display"] = [
+            public[aid] for aid in row.get("accounts") or [] if aid in public]
+        row["account_chips"] = [
+            public[aid] for aid in row.get("accounts") or [] if aid in public]
+        out.append(row)
+    return out
+
+
+def _hashtag_suggestions(title="", caption="", templates=None):
+    """Deterministic suggestions from the product's own words, saved
+    hashtag sets and a small shop set. No invented offer claims."""
+    text = " ".join([str(title or ""), str(caption or "")]).lower()
+    out, seen = [], set()
+
+    def add(raw):
+        tag = str(raw or "").strip().lstrip("#")
+        tag = re.sub(r"[^\w\u0980-\u09FF]", "", tag, flags=re.UNICODE)
+        if len(tag) < 2 or len(tag) > 40:
+            return
+        key = tag.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append("#" + tag)
+
+    keyword_tags = (
+        (("chopper", "চপার", "kitchen", "রান্নাঘর", "food", "খাবার"),
+         ("রান্নাঘর", "kitchenhacks", "foodchopper")),
+        (("rechargeable", "রিচার্জেবল", "electric", "ইলেকট্রিক"),
+         ("rechargeable", "gadgetbd")),
+        (("light", "লাইট", "led", "sensor", "সেন্সর"),
+         ("ledlight", "sensorlight", "gadgetbd")),
+        (("bag", "ব্যাগ", "sealer", "সিলার"), ("bagsealer", "kitchenhacks")),
+        (("lunch", "লাঞ্চ", "box", "বক্স"), ("lunchbox", "kitchenhacks")),
+        (("clean", "পরিষ্কার", "wash", "ধোয়া"), ("easyclean", "homehacks")),
+    )
+    for needles, tags in keyword_tags:
+        if any(n in text for n in needles):
+            for tag in tags:
+                add(tag)
+    stop = {"the", "and", "for", "with", "this", "that", "from", "your",
+            "মাত্র", "টাকা", "অর্ডার", "করুন", "দিয়ে", "জন্য", "একটি",
+            "এই", "আর", "খুব", "সহজ", "দেখুন"}
+    for word in re.findall(r"[A-Za-z][A-Za-z0-9]{2,}|\u0980-\u09FF{3,}", text):
+        if word.lower() not in stop:
+            add(word)
+        if len(out) >= 8:
+            break
+    for tpl in (templates if templates is not None else _caption_templates()):
+        for tag in re.findall(r"#([^\s#]+)", str((tpl or {}).get("hashtags") or "")):
+            add(tag)
+    for tag in ("goince", "onlineshoppingbd", "cashondelivery", "ঢাকা",
+                "bangladesh", "ক্যাশঅনডেলিভারি"):
+        add(tag)
+    return out[:12]
+
+
+def _first_comment_clean(enabled, text):
+    return {"enabled": bool(enabled),
+            "text": str(text or "").strip()[:1000]}
+
+
+def _social_result_remote_id(platform, url, remote_id=""):
+    if remote_id:
+        return str(remote_id)
+    text = str(url or "")
+    if platform == "facebook":
+        m = re.search(r"facebook\.com/(?:reel/|watch/?\?v=|video\.php\?v=|[^/?#]+/(?:videos|posts)/)([A-Za-z0-9_-]{5,})", text)
+        return m.group(1) if m else ""
+    if platform == "youtube":
+        m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{6,})", text)
+        return m.group(1) if m else ""
+    if platform == "telegram":
+        m = re.search(r"t\.me/[^/]+/(\d+)", text)
+        return m.group(1) if m else ""
+    return ""
+
+
+def _social_first_comment(acct, result, first_comment, data):
+    """Post the order-link first comment after a successful publish.
+    Facebook + Telegram are supported; other platforms get an honest
+    unsupported note. Returns a status dict; never raises and never
+    changes the publish outcome."""
+    cfg = _first_comment_clean((first_comment or {}).get("enabled"),
+                               (first_comment or {}).get("text"))
+    if not cfg["enabled"]:
+        return {"status": "off", "message": ""}
+    if not cfg["text"]:
+        return {"status": "skipped",
+                "message": "প্রথম কমেন্ট চালু ছিল, কিন্তু লিংক/লেখা দেওয়া হয়নি।"}
+    if _result_state(result or {}) == "processing_unknown":
+        # FB_PUBLISH_VERIFY_V1: never comment on a possibly
+        # unpublished object. The comment is deferred honestly; the
+        # history rescue posts it once publish is confirmed.
+        return {"status": "deferred",
+                "message": "প্রথম কমেন্ট এখনো বসানো হয়নি — পোস্ট প্রকাশ "
+                           "নিশ্চিত হলে হিস্ট্রি থেকে “অবস্থা যাচাই করুন” "
+                           "চাপলেই কমেন্টটি বসবে।"}
+    platform = str((acct or {}).get("platform") or "")
+    remote_id = _social_result_remote_id(
+        platform, (result or {}).get("url"), (result or {}).get("remote_id"))
+    try:
+        if platform == "facebook":
+            if not remote_id:
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি: পোস্টের ID পাওয়া যায়নি।"}
+            token, err = _social_access_token(acct, data)
+            if err:
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি (পোস্ট হয়ে গেছে): " + str(err)}
+            resp = requests.post(
+                _social_graph_base() + "/" + remote_id + "/comments",
+                data={"message": cfg["text"], "access_token": token},
+                timeout=60)
+            body = _social_http_ok(resp)
+            if resp.status_code != 200 or not body.get("id"):
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি (পোস্ট হয়ে গেছে): " +
+                        _social_error_text(body, f"HTTP {resp.status_code}")}
+            comment_id = str(body["id"])
+            pin = requests.post(
+                _social_graph_base() + "/" + comment_id,
+                data={"is_pinned": "true", "access_token": token},
+                timeout=60)
+            pin_body = _social_http_ok(pin)
+            if pin.status_code == 200 and not isinstance(pin_body.get("error"), dict):
+                return {"status": "pinned", "comment_id": comment_id,
+                        "message": "প্রথম কমেন্টে অর্ডার লিংক বসিয়ে পিন করা হয়েছে।"}
+            return {"status": "posted", "comment_id": comment_id,
+                    "message": "প্রথম কমেন্টে অর্ডার লিংক বসানো হয়েছে; পিন করা যায়নি: " +
+                    _social_error_text(pin_body, f"HTTP {pin.status_code}")}
+        if platform == "telegram":
+            bot_token = str(acct.get("bot_token") or acct.get("access_token") or "")
+            chat_id = str((acct.get("extra") or {}).get("chat_id") or "")
+            if not bot_token or not chat_id or not remote_id:
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি: Telegram message ID পাওয়া যায়নি।"}
+            resp = requests.post(
+                "https://api.telegram.org/bot" + bot_token + "/sendMessage",
+                data={"chat_id": chat_id, "text": cfg["text"],
+                      "reply_to_message_id": remote_id}, timeout=60)
+            body = _social_http_ok(resp)
+            result_body = body.get("result") if isinstance(body.get("result"), dict) else {}
+            if resp.status_code != 200 or not result_body.get("message_id"):
+                return {"status": "failed",
+                        "message": "প্রথম কমেন্ট বসানো যায়নি (পোস্ট হয়ে গেছে): " +
+                        _social_error_text(body, f"HTTP {resp.status_code}")}
+            comment_id = str(result_body["message_id"])
+            pin = requests.post(
+                "https://api.telegram.org/bot" + bot_token + "/pinChatMessage",
+                data={"chat_id": chat_id, "message_id": comment_id},
+                timeout=60)
+            if pin.status_code == 200 and _social_http_ok(pin).get("ok"):
+                return {"status": "pinned", "comment_id": comment_id,
+                        "message": "প্রথম কমেন্টে অর্ডার লিংক বসিয়ে পিন করা হয়েছে।"}
+            return {"status": "posted", "comment_id": comment_id,
+                    "message": "প্রথম কমেন্টে অর্ডার লিংক বসানো হয়েছে; পিন করা যায়নি।"}
+    except Exception as exc:
+        return {"status": "failed",
+                "message": "প্রথম কমেন্ট বসানো যায়নি (পোস্ট হয়ে গেছে): " +
+                _social_clean_log(str(exc))[:240]}
+    return {"status": "unsupported",
+            "message": "এই প্ল্যাটফর্মে API দিয়ে প্রথম কমেন্ট বসানো যায় না।"}
+
+
+def _insights_cache():
+    data = _admin_read_json(_POST_INSIGHTS_FILE, {})
+    if not isinstance(data, dict):
+        data = {}
+    if not isinstance(data.get("entries"), dict):
+        data["entries"] = {}
+    return data
+
+
+def _insights_save(data):
+    _social_pro_save(_POST_INSIGHTS_FILE, data)
+
+
+def _insights_number(value):
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _insights_parse_facebook(insights_body, object_body):
+    stats = {"views": None, "likes": None, "comments": None, "shares": None}
+    for row in (insights_body or {}).get("data") or []:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "")
+        values = row.get("values") if isinstance(row.get("values"), list) else []
+        value = values[-1].get("value") if values and isinstance(values[-1], dict) else None
+        if isinstance(value, dict):
+            value = sum(v for v in (_insights_number(x) for x in value.values())
+                        if v is not None)
+        number = _insights_number(value)
+        if number is None:
+            continue
+        if name in ("total_video_views", "post_video_views", "video_views"):
+            stats["views"] = number
+        elif "reaction" in name or "like" in name:
+            stats["likes"] = number
+        elif "comment" in name:
+            stats["comments"] = number
+        elif "share" in name:
+            stats["shares"] = number
+    obj = object_body if isinstance(object_body, dict) else {}
+    for key, field in (("likes", "likes"), ("comments", "comments")):
+        node = obj.get(field) if isinstance(obj.get(field), dict) else {}
+        summary = node.get("summary") if isinstance(node.get("summary"), dict) else {}
+        number = _insights_number(summary.get("total_count"))
+        if number is not None:
+            stats[key] = number
+    shares = obj.get("shares") if isinstance(obj.get("shares"), dict) else {}
+    number = _insights_number(shares.get("count"))
+    if number is not None:
+        stats["shares"] = number
+    return stats
+
+
+def _insights_parse_youtube(body):
+    items = (body or {}).get("items") if isinstance(body, dict) else []
+    stats = ((items[0].get("statistics") or {}) if items and isinstance(items[0], dict)
+             else {})
+    return {"views": _insights_number(stats.get("viewCount")),
+            "likes": _insights_number(stats.get("likeCount")),
+            "comments": _insights_number(stats.get("commentCount")),
+            "shares": None}
+
+
+def _insights_parse_instagram(body):
+    stats = {"views": None, "likes": None, "comments": None, "shares": None}
+    mapping = {"views": "views", "plays": "views", "reach": "views",
+               "likes": "likes", "comments": "comments", "shares": "shares"}
+    for row in (body or {}).get("data") or []:
+        if not isinstance(row, dict):
+            continue
+        key = mapping.get(str(row.get("name") or ""))
+        values = row.get("values") if isinstance(row.get("values"), list) else []
+        value = values[-1].get("value") if values and isinstance(values[-1], dict) else None
+        number = _insights_number(value)
+        if key and number is not None:
+            stats[key] = number
+    return stats
+
+
+def _insights_fetch_one(acct, result, data):
+    platform = str((acct or {}).get("platform") or
+                   (result or {}).get("platform_key") or "")
+    remote_id = _social_result_remote_id(
+        platform, (result or {}).get("url"), (result or {}).get("remote_id"))
+    if platform not in ("facebook", "youtube", "instagram"):
+        return None, "এই প্ল্যাটফর্মের API থেকে ভিউ/লাইক/কমেন্ট আনা যায় না।"
+    if not remote_id:
+        return None, "পোস্টের ID সংরক্ষিত নেই, তাই ফলাফল আনা যায়নি।"
+    token, err = _social_access_token(acct, data)
+    if err:
+        return None, str(err)
+    try:
+        if platform == "facebook":
+            stats = {"views": None, "likes": None, "comments": None, "shares": None}
+            errors = []
+            for metric in ("total_video_views", "post_video_views"):
+                resp = requests.get(_social_graph_base() + "/" + remote_id + "/video_insights", params={"metric": metric, "access_token": token}, timeout=45)
+                body = _social_http_ok(resp)
+                parsed = _insights_parse_facebook(body, {})
+                if parsed["views"] is not None:
+                    stats["views"] = parsed["views"]; break
+                if isinstance(body, dict) and body.get("error"):
+                    errors.append(_social_error_text(body, ""))
+            obj_resp = requests.get(_social_graph_base() + "/" + remote_id, params={"fields": "likes.summary(true),comments.summary(true),shares", "access_token": token}, timeout=45)
+            obj = _social_http_ok(obj_resp)
+            for k, v in _insights_parse_facebook({}, obj).items():
+                if v is not None: stats[k] = v
+            if stats["views"] is None:
+                reason = next((e for e in errors if e), "")
+                msg = ("Facebook views পাওয়া যায়নি" + (": " + reason if reason else " — read_insights অনুমতি লাগতে পারে।"))
+                if all(v is None for v in stats.values()): return None, msg
+                return stats, msg
             return stats, ""
         if platform == "youtube":
             resp = requests.get(
@@ -11113,6 +14084,35 @@ def _insights_fetch_one(acct, result, data):
         return stats, ""
     except Exception as exc:
         return None, "ফলাফল আনতে সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:240]
+
+
+_INSIGHTS_AUTO_LOCK = threading.Lock()
+_INSIGHTS_AUTO_RUNNING = {"on": False}
+
+
+def _insights_maybe_auto_refresh(max_age=6 * 3600):
+    """INSIGHTS_FIX_V1: background refresh when cache missing/stale."""
+    try:
+        updated_at = float(_insights_cache().get("updated_at") or 0)
+    except (TypeError, ValueError):
+        updated_at = 0
+    if updated_at and time.time() - updated_at < max_age:
+        return False
+    with _INSIGHTS_AUTO_LOCK:
+        if _INSIGHTS_AUTO_RUNNING["on"]:
+            return False
+        _INSIGHTS_AUTO_RUNNING["on"] = True
+
+    def _run():
+        try:
+            _insights_refresh()
+        except Exception:
+            pass
+        finally:
+            with _INSIGHTS_AUTO_LOCK:
+                _INSIGHTS_AUTO_RUNNING["on"] = False
+    threading.Thread(target=_run, daemon=True).start()
+    return True
 
 
 def _insights_refresh(limit=30):
@@ -15573,6 +18573,8 @@ def _admin_social_history_page():
     if denied:
         return denied
     message = ""
+    if request.method == "GET":
+        _insights_maybe_auto_refresh()
     if request.method == "GET" and request.args.get("export") == "csv":
         return _history_csv_response()
     if request.method == "POST":
@@ -15712,7 +18714,9 @@ def _admin_social_history_page():
             if _pk:
                 _pt = _plat_totals.setdefault(_pk, {
                     "key": _pk, "label": r.get("platform") or _pk,
-                    "posts": 0, "views": None})
+                    "posts": 0, "views": None, "reason": ""})
+                if _reason and not _pt["reason"]:
+                    _pt["reason"] = _reason
                 if r.get("state") == "sent":
                     _pt["posts"] += 1
                 if _st and _st["views"] is not None:

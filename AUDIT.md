@@ -4359,3 +4359,18 @@ sort, card view, select-all bulk count, expand, caption copy,
 retry button visible — all OK, no JS errors.
 Tests: history_pro+social_logos+social_pro 39 OK mocked.
 Screenshot frame-samples/history-row-v3.
+
+## 80. INSIGHTS_FIX_V1 (2026-12-23)
+Platform totals showed views — for TikTok and Facebook. Causes:
+(1) Facebook reel URL regex captured "reel" as the video ID, so
+video_insights queried a bogus ID; fixed for reel/watch/videos/posts.
+(2) One combined metric call — an invalid metric poisoned views and
+the error was swallowed when likes existed; views metric now fetched
+alone (total_video_views, fallback post_video_views) and a missing
+views value always surfaces its reason. (3) No auto-update: History
+GET now background-refreshes insights when cache is missing or >6h
+old. (4) Platform totals panel now shows the reason under views —
+(TikTok draft API has no views; Facebook permission/error text).
+Note: app.py carries duplicate definitions of insights helpers; fix
+applied to both copies. Tests: test_insights_fix 4 new +
+history_pro 8, OK mocked.
