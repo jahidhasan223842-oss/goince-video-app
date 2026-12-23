@@ -8054,7 +8054,7 @@ def _social_auth_url(platform, client, state, code_verifier=""):
         return ("https://www.facebook.com/" + _SOCIAL_GRAPH_VERSION + "/dialog/oauth?" + urlencode({
             "client_id": client_id, "redirect_uri": redirect_uri,
             "state": state, "response_type": "code",
-            "scope": "pages_show_list,pages_manage_posts,pages_read_engagement,instagram_basic,instagram_content_publish",
+            "scope": "pages_show_list,pages_manage_posts,pages_read_engagement,read_insights,instagram_basic,instagram_content_publish",
         }))
     if platform == "tiktok":
         import hashlib
@@ -8241,7 +8241,11 @@ def _social_facebook_long_lived(client, short_token):
 # the Graph API (/me, /me/permissions, /me/accounts) and a user token
 # is exchanged for a long-lived one with the saved Meta client before
 # its Pages are listed, so the saved Page tokens last.
-_SOCIAL_FB_TOKEN_PERMISSIONS = ("pages_show_list", "pages_read_engagement", "pages_manage_posts")
+# READ_INSIGHTS_GUIDE_V1: read_insights is expected (views in
+# History need it) but NOT blocking — a token without it can
+# still post; paste warns plainly instead of refusing.
+_SOCIAL_FB_TOKEN_PERMISSIONS = ("pages_show_list", "pages_read_engagement",
+                                "pages_manage_posts", "read_insights")
 _SOCIAL_FB_PASTE_TTL = 30 * 60  # pending page-picker lives 30 minutes
 
 
@@ -8344,8 +8348,15 @@ def _social_fb_paste(token):
             _social_error_text(me, "Facebook token যাচাই ব্যর্থ"))[:600]
     # 2. It must be able to post — refuse (naming the gap) otherwise.
     granted, _unused = _social_fb_token_permissions(token, client)
+    insights_note = ""
     if granted is not None:
         missing = [p for p in _SOCIAL_FB_TOKEN_PERMISSIONS if p not in granted]
+        if "read_insights" in missing:
+            insights_note = (
+                " (সতর্কতা: এই token-এ read_insights অনুমতি দেখা যাচ্ছে না"
+                " — পোস্ট হবে, কিন্তু History-তে views সংখ্যা আসবে না।"
+                " Graph API Explorer-এ read_insights-ও টিক দিয়ে নতুন"
+                " token বানিয়ে বসালে views আসবে।)")
         if "pages_manage_posts" in missing:
             return ("error", None,
                     "এই token দিয়ে পোস্ট করা যাবে না — permission নেই: " + ", ".join(missing)
@@ -8444,13 +8455,13 @@ def _social_fb_paste(token):
                 test_note = " Test: " + ("✅ সংযোগ ঠিক আছে।" if ok else "❌ " + tmsg)
             return ("saved", 1,
                     f"Facebook Page যুক্ত হয়েছে: {p0.get('name') or p0['id']}।"
-                    f"{short_lived_note}{app_mismatch_note}{test_note}")
+                    f"{short_lived_note}{app_mismatch_note}{insights_note}{test_note}")
         paste_id = _social_fb_paste_store(
             long_token, pages,
             "long_lived" if long_ok else "short_lived")
         shown = [{"id": str(p["id"]), "name": str(p.get("name") or p["id"])} for p in pages]
         return ("pick", {"paste_id": paste_id, "pages": shown},
-                f"{len(pages)}টি Page পাওয়া গেছে — যেগুলো যুক্ত করতে চান টিক দিন।{short_lived_note}{app_mismatch_note}")
+                f"{len(pages)}টি Page পাওয়া গেছে — যেগুলো যুক্ত করতে চান টিক দিন।{short_lived_note}{app_mismatch_note}{insights_note}")
     # A Page token: /me is the Page itself.
     page_id, page_name = str(me["id"]), str(me.get("name") or me["id"])
     data = _social_load()
@@ -8468,7 +8479,7 @@ def _social_fb_paste(token):
         "access_token": long_token, "expires_at": None,
         "extra": extra}])
     return ("saved", count,
-            f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}{app_mismatch_note}")
+            f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}{app_mismatch_note}{insights_note}")
 
 
 def _social_refresh_token(acct, data):
@@ -11206,7 +11217,11 @@ def _social_facebook_long_lived(client, short_token):
 # the Graph API (/me, /me/permissions, /me/accounts) and a user token
 # is exchanged for a long-lived one with the saved Meta client before
 # its Pages are listed, so the saved Page tokens last.
-_SOCIAL_FB_TOKEN_PERMISSIONS = ("pages_show_list", "pages_read_engagement", "pages_manage_posts")
+# READ_INSIGHTS_GUIDE_V1: read_insights is expected (views in
+# History need it) but NOT blocking — a token without it can
+# still post; paste warns plainly instead of refusing.
+_SOCIAL_FB_TOKEN_PERMISSIONS = ("pages_show_list", "pages_read_engagement",
+                                "pages_manage_posts", "read_insights")
 _SOCIAL_FB_PASTE_TTL = 30 * 60  # pending page-picker lives 30 minutes
 
 
@@ -11309,8 +11324,15 @@ def _social_fb_paste(token):
             _social_error_text(me, "Facebook token যাচাই ব্যর্থ"))[:600]
     # 2. It must be able to post — refuse (naming the gap) otherwise.
     granted, _unused = _social_fb_token_permissions(token, client)
+    insights_note = ""
     if granted is not None:
         missing = [p for p in _SOCIAL_FB_TOKEN_PERMISSIONS if p not in granted]
+        if "read_insights" in missing:
+            insights_note = (
+                " (সতর্কতা: এই token-এ read_insights অনুমতি দেখা যাচ্ছে না"
+                " — পোস্ট হবে, কিন্তু History-তে views সংখ্যা আসবে না।"
+                " Graph API Explorer-এ read_insights-ও টিক দিয়ে নতুন"
+                " token বানিয়ে বসালে views আসবে।)")
         if "pages_manage_posts" in missing:
             return ("error", None,
                     "এই token দিয়ে পোস্ট করা যাবে না — permission নেই: " + ", ".join(missing)
@@ -11409,13 +11431,13 @@ def _social_fb_paste(token):
                 test_note = " Test: " + ("✅ সংযোগ ঠিক আছে।" if ok else "❌ " + tmsg)
             return ("saved", 1,
                     f"Facebook Page যুক্ত হয়েছে: {p0.get('name') or p0['id']}।"
-                    f"{short_lived_note}{app_mismatch_note}{test_note}")
+                    f"{short_lived_note}{app_mismatch_note}{insights_note}{test_note}")
         paste_id = _social_fb_paste_store(
             long_token, pages,
             "long_lived" if long_ok else "short_lived")
         shown = [{"id": str(p["id"]), "name": str(p.get("name") or p["id"])} for p in pages]
         return ("pick", {"paste_id": paste_id, "pages": shown},
-                f"{len(pages)}টি Page পাওয়া গেছে — যেগুলো যুক্ত করতে চান টিক দিন।{short_lived_note}{app_mismatch_note}")
+                f"{len(pages)}টি Page পাওয়া গেছে — যেগুলো যুক্ত করতে চান টিক দিন।{short_lived_note}{app_mismatch_note}{insights_note}")
     # A Page token: /me is the Page itself.
     page_id, page_name = str(me["id"]), str(me.get("name") or me["id"])
     data = _social_load()
@@ -11433,7 +11455,7 @@ def _social_fb_paste(token):
         "access_token": long_token, "expires_at": None,
         "extra": extra}])
     return ("saved", count,
-            f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}{app_mismatch_note}")
+            f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}{app_mismatch_note}{insights_note}")
 
 
 def _social_refresh_token(acct, data):

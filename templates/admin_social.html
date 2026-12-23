@@ -90,7 +90,7 @@ button.sp3-ghost:hover,.btn.sp3-ghost:hover{background:rgba(225,29,72,.14);color
 {% macro guide_body(p) %}
 {% if p.key == 'facebook' %}
 <p>১. <b>Meta for Developers</b> (developers.facebook.com) → My Apps → Create App → “Other” → Business।<br>
-২. App-এ <b>Facebook Login</b> ও <b>Pages API</b> যোগ করুন; Permissions: <code>pages_show_list, pages_manage_posts, pages_read_engagement</code>।<br>
+২. App-এ <b>Facebook Login</b> ও <b>Pages API</b> যোগ করুন; Permissions: <code>pages_show_list, pages_manage_posts, pages_read_engagement, read_insights</code> (<code>read_insights</code> না থাকলে পোস্ট হবে, কিন্তু History-তে views সংখ্যা আসবে না)।<br>
 ৩. App Settings → Basic থেকে <b>App ID</b> (Client ID) ও <b>App Secret</b> নিচে বসান।<br>
 ৪. Facebook Login → Settings → Valid OAuth Redirect URIs-তে ঠিক এই URL-টি বসান:<br><code>{{ p.redirect_uri }}</code><br>
 ৫. “যুক্ত করুন” চাপুন → Facebook-এ লগইন করে Page বাছুন। সব Page-ই যুক্ত হবে; যেটা লাগবে না সেটা মুছে ফেলুন। ভিডিও সীমা: একবারে ১ GB পর্যন্ত (এর বেশি হলে resumable upload লাগে — এখনো নেই)।<br>
@@ -148,7 +148,7 @@ button.sp3-ghost:hover,.btn.sp3-ghost:hover{background:rgba(225,29,72,.14);color
 <h3>Token দিয়ে যুক্ত করুন{% if not p.accounts %} — এটাই কাজের পথ{% endif %}</h3>
 <details class="sp3-fold"><summary>{{ help_icon() }} কীভাবে Token নেবেন — গাইড</summary><div class="sp3-fold-body">
 <p>OAuth-এর <b>“যুক্ত করুন”</b> বোতাম রাখা আছে, কিন্তু Meta-র <b>Facebook Login for Business</b>-এ redirect URL-তে HTTPS বাধ্যতামূলক বলে এই লোকাল অ্যাপের <code>http://127.0.0.1:8787/admin/social/callback/facebook</code> URL-টি Meta-তে বসানো যায় না — তাই ওই বোতাম চাপলে ধাপটি ব্যর্থ হবে। Token দিয়ে যুক্ত করাই এই অ্যাপের কাজের পথ।</p>
-<p>১. <b>Graph API Explorer</b> (developers.facebook.com/tools/explorer) খুলুন → উপরে <b>Meta App: “Goince Video Post”</b> বাছুন → <b>User Token</b> → <b>Add a Permission</b> → <code>pages_show_list, pages_read_engagement, pages_manage_posts</code> টিক দিন → <b>Generate Access Token</b> → Facebook-এ অনুমতি দিন → token-টি কপি করুন।<br>
+<p>১. <b>Graph API Explorer</b> (developers.facebook.com/tools/explorer) খুলুন → উপরে <b>Meta App: “Goince Video Post”</b> বাছুন → <b>User Token</b> → <b>Add a Permission</b> → <code>pages_show_list, pages_read_engagement, pages_manage_posts, read_insights</code> — এই <b>৪টাই</b> টিক দিন (<code>read_insights</code> বাদ গেলে পোস্ট হবে ঠিকই, কিন্তু History-তে views সংখ্যা আসবে না, “—” দেখাবে) → <b>Generate Access Token</b> → Facebook-এ অনুমতি দিন → token-টি কপি করুন।<br>
 ২. Token-টি নিচে বসিয়ে <b>Token যাচাই করুন</b> চাপুন → আপনার Page-গুলো দেখাবে → যেগুলো যুক্ত করতে চান টিক দিয়ে <b>Page যুক্ত করুন</b> চাপুন। Page-এর token সরাসরি বসালেও চলবে — তখন Page-টি সরাসরি যুক্ত হবে।</p>
 <p class="muted">{{ warn_icon() }} এই token শুধু আপনার নিজের Page-এর জন্য — কাউকে দেবেন না, কোথাও পোস্ট করবেন না। Client ID/Secret বসানো থাকলে যাচাইয়ের সময় token-টি দীর্ঘমেয়াদী (~৬০ দিনের) token-এ বদলে নেওয়া হবে; না বসানো থাকলে Explorer-এর token কয়েক ঘণ্টার মধ্যে মেয়াদোত্তীর্ণ হবে।</p>
 </div></details>

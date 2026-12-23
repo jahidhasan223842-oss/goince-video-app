@@ -40,6 +40,51 @@ class InsightsFixTests(unittest.TestCase):
         with patch.object(m,"_social_access_token",return_value=("tok","")), patch.object(m.requests,"get",side_effect=fake_get):
             stats,err=m._insights_fetch_one({"platform":"facebook"},{"platform_key":"facebook","url":"https://facebook.com/reel/123456789/"},{})
         self.assertIsNone(stats["views"]); self.assertIn("views পাওয়া যায়নি",err)
+    def test_read_insights_in_guide_scope_and_permissions(self):
+        # READ_INSIGHTS_GUIDE_V1: token guide must ask for it, or
+        # future tokens keep arriving without views access.
+        guide = (ROOT / "templates" / "admin_social.html").read_text(encoding="utf-8")
+        self.assertGreaterEqual(guide.count("read_insights"), 2)
+        self.assertIn("pages_show_list, pages_read_engagement, pages_manage_posts, read_insights", guide)
+        self.assertIn("read_insights", self.app._SOCIAL_FB_TOKEN_PERMISSIONS)
+        with self.app.app.test_request_context():
+            url = self.app._social_auth_url("facebook", {"client_id": "cid"}, "state1")
+        self.assertIn("read_insights", url)
+    def _paste_with_granted(self, granted):
+        m = self.app
+        def fake_get(url, params=None, timeout=None):
+            r = MagicMock(); r.status_code = 200
+            if url.endswith("/me/accounts"):
+                r.json.return_value = {"data": [{"id": "111", "name": "Goince",
+                                                 "access_token": "PAGE-DUMMY"}]}
+            elif url.endswith("/111"):
+                r.json.return_value = {"id": "111", "name": "Goince"}
+            else:
+                r.json.return_value = {"id": "USER1", "name": "Donal"}
+            return r
+        with patch.object(m, "_social_client", return_value={}), \
+             patch.object(m, "_social_fb_token_permissions", return_value=(set(granted), None)), \
+             patch.object(m, "_social_fb_debug_token", return_value=None), \
+             patch.object(m, "_social_facebook_long_lived",
+                          return_value=("LONG-DUMMY", None, True, "")), \
+             patch.object(m, "_social_fb_page_picture", return_value=""), \
+             patch.object(m, "_social_load", return_value={"accounts": []}), \
+             patch.object(m, "_social_save_accounts", return_value=1), \
+             patch.object(m, "_social_account", return_value=None), \
+             patch.object(m.requests, "get", side_effect=fake_get):
+            return m._social_fb_paste("USER-DUMMY")
+    def test_paste_without_read_insights_warns_but_saves(self):
+        kind, _payload, msg = self._paste_with_granted(
+            ["pages_show_list", "pages_read_engagement", "pages_manage_posts"])
+        self.assertEqual(kind, "saved")  # posting still works, not refused
+        self.assertIn("read_insights অনুমতি দেখা যাচ্ছে না", msg)
+        self.assertIn("views সংখ্যা আসবে না", msg)
+    def test_paste_with_read_insights_no_warning(self):
+        kind, _payload, msg = self._paste_with_granted(
+            ["pages_show_list", "pages_read_engagement",
+             "pages_manage_posts", "read_insights"])
+        self.assertEqual(kind, "saved")
+        self.assertNotIn("read_insights অনুমতি দেখা যাচ্ছে না", msg)
     def test_auto_refresh_stale_only(self):
         m=self.app
         with patch.object(m,"_insights_cache",return_value={"updated_at":9999999999}):

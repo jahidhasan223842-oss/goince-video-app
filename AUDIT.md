@@ -4374,3 +4374,22 @@ old. (4) Platform totals panel now shows the reason under views —
 Note: app.py carries duplicate definitions of insights helpers; fix
 applied to both copies. Tests: test_insights_fix 4 new +
 history_pro 8, OK mocked.
+
+## 81. READ_INSIGHTS_GUIDE_V1 (2026-12-23)
+Facebook views need read_insights, but the token guide never asked
+for it — every future token would arrive without views access and
+History would show views — again. Fix: read_insights added to both
+guide spots in templates/admin_social.html (Meta app permissions +
+Graph API Explorer tick list, now "এই ৪টাই টিক দিন") with a plain
+Bangla note that without it posting works but views do not come;
+added to the Facebook OAuth scope; added to
+_SOCIAL_FB_TOKEN_PERMISSIONS as expected-but-not-blocking — paste
+still saves a token without it (posting must not break) but the
+result message now warns in Bangla that views will not come and
+how to mint a token that has it. Applied to both duplicate copies
+of _social_fb_paste in app.py. Tests: test_insights_fix +3 (guide/
+scope/permissions carry read_insights; paste without it warns but
+saves; paste with it no warning) + fb_token_guard + social_media
+68 OK, history_pro/social_logos/social_pro 39 OK, mocked. Existing
+saved token unchanged — donal must mint a fresh token ticking
+read_insights for views to start working.
