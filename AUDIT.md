@@ -4209,3 +4209,18 @@ Tests: test_fb_token_guard 6 OK + social_test_fix/fb_publish_verify/
 social_pro/social_logos/thumb_change OK mocked.
 Live check after donal pulls: press Test on Facebook card; if
 checkpoint, follow the Bangla steps and paste a new token.
+
+## §71 FB_TOKEN_SESSION_V1 (2026-12-23)
+New token pasted, Test still code 190 session invalidated.
+Audit: paste flow validated user token (/me) and listed Pages,
+but never verified the Page tokens themselves; a dead-session
+user token can list Pages whose tokens are already invalid, and
+those were saved — Test (stored Page token, correct) then failed.
+Also short-lived warning vanished at picker-save step, and a
+token minted for a different Meta app than saved Client ID
+(exchange impossible, same symptom as wrong App Secret) was
+never named. Fix: verify each Page token (GET /{page-id}) before
+staging, refuse all-dead with Bangla fresh-token steps;
+debug_token app_id mismatch warning; picker-save keeps
+short-lived warning and auto-Tests immediately.
+Tests: test_fb_token_guard 8 OK (2 new), test_social_media 53 OK.

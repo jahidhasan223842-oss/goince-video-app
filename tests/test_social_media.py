@@ -782,6 +782,13 @@ class SocialMediaTests(unittest.TestCase):
                                           "expires_in": 5000000})
             if url.endswith("/me"):
                 return FakeResponse(200, {"id": "USER1", "name": "Donal"})
+            if "/debug_token" in url:
+                return FakeResponse(200, {"data": {"is_valid": True,
+                                                   "app_id": "FB-CLIENT-ID",
+                                                   "expires_at": 0}})
+            if url.endswith("/111") or url.endswith("/222"):
+                return FakeResponse(200, {"id": url.rsplit("/", 1)[-1],
+                                          "name": "Page"})
             raise AssertionError("unexpected GET " + url)
 
         with mock.patch.object(self.app.requests, "get", side_effect=fake_get):
@@ -797,9 +804,10 @@ class SocialMediaTests(unittest.TestCase):
         self.assertEqual(saved["accounts"], [])  # nothing saved before picking
 
         csrf = self._admin_csrf()
-        resp = self.client.post("/admin/social", data={
-            "csrf_token": csrf, "action": "save_pasted_pages", "page_ids": ["111"],
-        }, follow_redirects=True)
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get):
+            resp = self.client.post("/admin/social", data={
+                "csrf_token": csrf, "action": "save_pasted_pages", "page_ids": ["111"],
+            }, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         self.assertIn("যুক্ত হয়েছে", html)

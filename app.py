@@ -8348,6 +8348,18 @@ def _social_fb_paste(token):
     # FB_TOKEN_GUARD_V1: exchange + verify; say plainly when the
     # token stayed short-lived and why (missing client vs failed
     # exchange are different fixes).
+    # FB_TOKEN_SESSION_V1: a token minted for a different Meta app
+    # than the saved Client ID can never be exchanged long-lived
+    # (wrong App Secret looks identical). Name it plainly.
+    app_mismatch_note = ""
+    dbg = _social_fb_debug_token(token, client)
+    if isinstance(dbg, dict) and dbg.get("app_id"):
+        saved_app = str(client.get("client_id") or "").strip()
+        if saved_app and str(dbg["app_id"]) != saved_app:
+            app_mismatch_note = (
+                " (সতর্কতা: এই token অন্য Meta app-এর — সেভ করা Client "
+                "ID-র app থেকে token বানান, নাহলে long-lived হবে না "
+                "আর session বদলালেই token মরে যাবে।)")
     long_token, _expires, long_ok, long_err = \
         _social_facebook_long_lived(client, token)
     if long_ok:
@@ -8371,6 +8383,31 @@ def _social_fb_paste(token):
     if resp.status_code == 200 and isinstance(body.get("data"), list):
         pages = [p for p in body["data"]
                  if isinstance(p, dict) and p.get("id") and p.get("access_token")]
+        # FB_TOKEN_SESSION_V1: verify each Page token actually works
+        # before staging it. A session-invalidated (code 190) user
+        # token can still list Pages while the Page tokens are dead;
+        # saving those made Test fail right after a "successful"
+        # paste. Dead Page tokens are dropped, never saved.
+        live_pages = []
+        for p in pages:
+            try:
+                chk = requests.get(
+                    _social_graph_base() + "/" + str(p["id"]),
+                    params={"fields": "id,name",
+                            "access_token": str(p["access_token"])},
+                    timeout=30)
+                chk_body = _social_http_ok(chk)
+                if chk.status_code == 200 and str(chk_body.get("id") or "") == str(p["id"]):
+                    live_pages.append(p)
+            except Exception:
+                pass
+        if pages and not live_pages:
+            return ("error", None,
+                    "Page token কাজ করছে না — Facebook session বাতিল করেছে "
+                    "(code 190)। facebook.com-এ login শেষ করে Graph API "
+                    "Explorer-এ একদম নতুন token বানিয়ে সাথে সাথে এখানে "
+                    "বসান। পুরনো token বসালে এই error-ই আসবে।")
+        pages = live_pages
         if not pages:
             return ("error", None,
                     "এই অ্যাকাউন্টের কোনো Facebook Page পাওয়া যায়নি — যে Facebook অ্যাকাউন্ট "
@@ -8380,7 +8417,7 @@ def _social_fb_paste(token):
             "long_lived" if long_ok else "short_lived")
         shown = [{"id": str(p["id"]), "name": str(p.get("name") or p["id"])} for p in pages]
         return ("pick", {"paste_id": paste_id, "pages": shown},
-                f"{len(pages)}টি Page পাওয়া গেছে — যেগুলো যুক্ত করতে চান টিক দিন।{short_lived_note}")
+                f"{len(pages)}টি Page পাওয়া গেছে — যেগুলো যুক্ত করতে চান টিক দিন।{short_lived_note}{app_mismatch_note}")
     # A Page token: /me is the Page itself.
     page_id, page_name = str(me["id"]), str(me.get("name") or me["id"])
     data = _social_load()
@@ -8398,7 +8435,7 @@ def _social_fb_paste(token):
         "access_token": long_token, "expires_at": None,
         "extra": extra}])
     return ("saved", count,
-            f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}")
+            f"Facebook Page যুক্ত হয়েছে: {page_name}। Test চেপে যাচাই করুন।{short_lived_note}{app_mismatch_note}")
 
 
 def _social_refresh_token(acct, data):
@@ -14430,7 +14467,21 @@ def _admin_social_page():
                     count = _social_save_accounts(data, new_accounts)
                     _social_fb_paste_drop(paste_id)
                     session.pop("_social_fb_paste", None)
-                    message = f"{count}টি Facebook Page যুক্ত হয়েছে। Test চেপে যাচাই করুন।"
+                    # FB_TOKEN_SESSION_V1: the short-lived warning
+                    # used to vanish at this final step, and Test
+                    # then failed on a token the user thought was
+                    # fresh. Keep the warning and auto-Test now.
+                    message = f"{count}টি Facebook Page যুক্ত হয়েছে।"
+                    if str(pending.get("token_kind") or "") == "short_lived":
+                        message += (" সতর্কতা: token long-lived হয়নি "
+                                    "(Client ID/Secret মিলছে কিনা দেখুন) — "
+                                    "Facebook session বদলালেই আবার "
+                                    "code 190 আসতে পারে।")
+                    saved_acct = _social_account(new_accounts[0]["id"])
+                    if saved_acct:
+                        ok, test_msg = _social_test_account(saved_acct, _social_load())
+                        message += (" Test: " + ("✅ সংযোগ ঠিক আছে।" if ok
+                                                  else "❌ " + test_msg))
         elif action == "test_account":
             account_id = request.form.get("account_id", "").strip()
             acct = _social_account(account_id)

@@ -157,5 +157,63 @@ class FbTokenGuardTests(unittest.TestCase):
                       self.app._social_expiry_warning(acct))
 
 
+class FbPasteSessionTests(unittest.TestCase):
+    """FB_TOKEN_SESSION_V1: dead Page tokens never staged/saved."""
+
+    @classmethod
+    def setUpClass(cls):
+        import app as app_module
+        cls.app = app_module
+
+    def setUp(self):
+        self.app._social_save({"accounts": [], "clients": {
+            "facebook": {"client_id": "cid", "client_secret": "csecret"}}})
+
+    def tearDown(self):
+        try:
+            (ROOT / ".social_accounts.json").unlink()
+        except OSError:
+            pass
+
+    def _paste_with_page_check(self, page_check_status):
+        def fake_get(url, **kw):
+            if url.endswith("/me"):
+                return FakeResponse(200, {"id": "999", "name": "Jahid"})
+            if url.endswith("/me/permissions"):
+                return FakeResponse(200, {"data": [
+                    {"permission": p, "status": "granted"} for p in
+                    ("pages_show_list", "pages_read_engagement",
+                     "pages_manage_posts")]})
+            if url.endswith("/debug_token"):
+                return FakeResponse(200, {"data": {
+                    "is_valid": True, "app_id": "cid",
+                    "expires_at": 0, "scopes": []}})
+            if url.endswith("/oauth/access_token"):
+                return FakeResponse(200, {"access_token": "LONG",
+                                          "expires_in": 5184000})
+            if url.endswith("/me/accounts"):
+                return FakeResponse(200, {"data": [{
+                    "id": "111", "name": "Goince",
+                    "access_token": "PAGE-TOKEN"}]})
+            if url.endswith("/111"):
+                if page_check_status == 200:
+                    return FakeResponse(200, {"id": "111", "name": "Goince"})
+                return FakeResponse(400, {"error": {
+                    "message": "session invalidated", "code": 190}})
+            return FakeResponse(404, {})
+        with mock.patch.object(self.app.requests, "get", side_effect=fake_get):
+            return self.app._social_fb_paste("USER-TOKEN")
+
+    def test_dead_page_token_refused(self):
+        kind, payload, msg = self._paste_with_page_check(400)
+        self.assertEqual(kind, "error")
+        self.assertIn("code 190", msg)
+
+    def test_live_page_token_staged(self):
+        kind, payload, msg = self._paste_with_page_check(200)
+        self.assertEqual(kind, "pick")
+        self.assertEqual(payload["pages"][0]["id"], "111")
+
+
 if __name__ == "__main__":
     unittest.main()
