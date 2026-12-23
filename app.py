@@ -7669,11 +7669,22 @@ def _social_expiry_warning(acct, now=None):
     """Warn before a known token expiry (<=7 days) or when a token has
     never / not recently been tested. '' when nothing to warn about."""
     now = float(now if now is not None else time.time())
+    # FB_TOKEN_GUARD_V1: a failed Test/preflight (e.g. checkpoint)
+    # warns on the card until a Test passes again — posting blindly
+    # into a dead token is the recurring failure donal hit.
+    if acct.get("last_test_ok") is False:
+        return ("শেষ যাচাই ব্যর্থ হয়েছিল — পোস্টের আগে টেস্ট চাপুন; "
+                "ব্যর্থ হলে facebook.com-এ login করে নির্দেশ শেষ করে "
+                "নতুন token বসান।")
     expires_at = acct.get("expires_at")
     try:
         expires_at = float(expires_at) if expires_at else None
     except (TypeError, ValueError):
         expires_at = None
+    extra = acct.get("extra") if isinstance(acct.get("extra"), dict) else {}
+    if extra.get("token_kind") == "short_lived":
+        return ("এই token short-lived (long-lived করা যায়নি) — মেয়াদ "
+                "শেষ হওয়ার আগেই Client ID/Secret বসিয়ে আবার যুক্ত করুন।")
     if expires_at:
         if expires_at <= now:
             return "Token-এর মেয়াদ শেষ — আবার যুক্ত করুন।"
@@ -7838,6 +7849,55 @@ def _social_public_accounts(platform=None):
     return out
 
 
+# FB_TOKEN_GUARD_V1 (2026-12-23): a Facebook checkpoint killed the
+# stored Page token mid-post (Graph code 190: "You cannot access the
+# app till you log in to www.facebook.com and follow the instructions
+# given") and the UI only showed the raw English error. Donal asked
+# that the same issue not keep recurring blindly. Prevention: check
+# the token BEFORE uploading (preflight), translate code 190 /
+# checkpoint into plain Bangla steps everywhere it can surface, stamp
+# the account health so the card warns, and verify the long-lived
+# exchange really happened instead of silently keeping a short token.
+_FB_CHECKPOINT_BN = (
+    "Facebook আপনার অ্যাকাউন্টে যাচাই (checkpoint) চাইছে — আগে "
+    "facebook.com-এ login করে Facebook যা যা করতে বলে তা শেষ করুন, "
+    "তারপর এই অ্যাপে Facebook কার্ডে ‘আবার যুক্ত করুন’ দিয়ে নতুন token "
+    "বসান। পুরনো token দিয়ে পোস্ট হবে না।")
+_FB_TOKEN_DEAD_BN = (
+    "Facebook token আর কাজ করছে না — facebook.com-এ login করে কোনো "
+    "নির্দেশ থাকলে শেষ করুন, তারপর এই অ্যাপে Facebook কার্ডে ‘আবার "
+    "যুক্ত করুন’ দিয়ে নতুন token বসান।")
+
+
+def _social_fb_auth_error_bn(raw):
+    """Bangla instruction for a Meta auth/checkpoint error, '' if the
+    error is not one. Matches Graph code 190 (and its subcodes) and
+    the checkpoint wording, in raw text or '(code 190)' form."""
+    text = str(raw or "")
+    low = text.lower()
+    if any(k in low for k in (
+            "log in to www.facebook.com", "follow the instructions",
+            "checkpoint", "confirm your identity",
+            "unusual activity", "account is locked",
+            "temporarily locked")):
+        return _FB_CHECKPOINT_BN
+    if (re.search(r"\(code 190\)", low) or '"code": 190' in low
+            or "error validating access token" in low
+            or "session has expired" in low
+            or "invalid oauth access token" in low
+            or "access token has expired" in low):
+        return _FB_TOKEN_DEAD_BN
+    return ""
+
+
+def _social_fb_wrap_error(raw):
+    """Prefix a Meta auth error with the Bangla steps; raw text stays."""
+    bn = _social_fb_auth_error_bn(raw)
+    if bn and bn not in str(raw or ""):
+        return bn + " (আসল error: " + str(raw)[:300] + ")"
+    return raw
+
+
 def _social_friendly_error(raw):
     """Raw provider error -> one plain Bangla sentence for the UI.
     The raw text stays available in an expandable detail; nothing is
@@ -7846,6 +7906,11 @@ def _social_friendly_error(raw):
     if not text:
         return ""
     low = text.lower()
+    # FB_TOKEN_GUARD_V1: checkpoint/code 190 gets the exact steps,
+    # never the generic token sentence.
+    auth_bn = _social_fb_auth_error_bn(text)
+    if auth_bn:
+        return auth_bn
     if any(k in low for k in ("expired", "invalid oauth", "invalid access token",
                               "token", "unauthorized", "401", "মেয়াদ শেষ")):
         return "সংযোগের মেয়াদ শেষ বা token সঠিক নয় — সোশ্যাল মিডিয়া পেজ থেকে আবার যুক্ত করে টেস্ট করুন।"
@@ -8087,21 +8152,72 @@ def _social_exchange_code(platform, client, code, code_verifier=""):
     return None, "এই প্ল্যাটফর্মের OAuth সমর্থিত নয়।"
 
 
+def _social_fb_debug_token(token, client):
+    """debug_token for a Meta token (needs the saved app id/secret).
+    Returns the data dict {is_valid, expires_at, scopes, ...} or None
+    when it cannot be determined. expires_at 0 = never expires."""
+    client_id = str(client.get("client_id") or "").strip()
+    client_secret = str(client.get("client_secret") or "").strip()
+    if not (client_id and client_secret and token):
+        return None
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/debug_token",
+            params={"input_token": token,
+                    "access_token": client_id + "|" + client_secret},
+            timeout=30)
+        body = _social_http_ok(resp)
+        data = body.get("data") if isinstance(body, dict) else None
+        if resp.status_code == 200 and isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return None
+
+
 def _social_facebook_long_lived(client, short_token):
-    """Exchange a short-lived Meta user token for a ~60-day one."""
+    """Exchange a short-lived Meta user token for a ~60-day one.
+    FB_TOKEN_GUARD_V1: verify the exchange really produced a
+    long-lived token (expires_in / debug_token) instead of silently
+    keeping the short one — a silent short token is why posting
+    broke again days later. Returns
+    (token, expires_in, verified_long_lived, error_text)."""
+    client_id = str(client.get("client_id") or "").strip()
+    client_secret = str(client.get("client_secret") or "").strip()
+    if not (client_id and client_secret):
+        return short_token, None, False, "Client ID/Secret বসানো নেই"
     try:
         resp = requests.get(
             "https://graph.facebook.com/" + _SOCIAL_GRAPH_VERSION + "/oauth/access_token",
             params={"grant_type": "fb_exchange_token",
-                    "client_id": str(client.get("client_id") or "").strip(),
-                    "client_secret": str(client.get("client_secret") or "").strip(),
+                    "client_id": client_id,
+                    "client_secret": client_secret,
                     "fb_exchange_token": short_token}, timeout=30)
         body = _social_http_ok(resp)
         if resp.status_code == 200 and body.get("access_token"):
-            return body["access_token"], body.get("expires_in")
-    except Exception:
-        pass
-    return short_token, None
+            token = body["access_token"]
+            expires_in = body.get("expires_in")
+            try:
+                long_enough = int(expires_in or 0) >= 7 * 86400
+            except (TypeError, ValueError):
+                long_enough = False
+            if not long_enough:
+                dbg = _social_fb_debug_token(token, client)
+                if dbg is not None:
+                    exp = dbg.get("expires_at")
+                    long_enough = bool(dbg.get("is_valid")) and (
+                        not exp or float(exp) - time.time() >= 7 * 86400)
+                    if dbg.get("is_valid") is False:
+                        return token, expires_in, False, _FB_CHECKPOINT_BN
+            return token, expires_in, long_enough, (
+                "" if long_enough else
+                "long-lived যাচাই করা যায়নি — token short-lived হতে পারে")
+        return short_token, None, False, _social_fb_wrap_error(
+            _social_error_text(body, f"long-lived exchange ব্যর্থ (HTTP {resp.status_code})"))
+    except Exception as exc:
+        return short_token, None, False, (
+            "long-lived exchange-এ সংযোগ ব্যর্থ: "
+            + _social_clean_log(str(exc))[:200])
 
 
 # FACEBOOK_TOKEN_PASTE_V1 — Page-token paste for Facebook.
@@ -8157,14 +8273,15 @@ def _social_fb_token_permissions(token, client):
     return None, None
 
 
-def _social_fb_paste_store(token, pages):
+def _social_fb_paste_store(token, pages, token_kind=""):
     """Stage a validated user token + its Pages for the picker.
     Server-side temp file (chmod 600), 30-minute life; only a random
     id goes in the session cookie — the token never leaves the server."""
     paste_id = _admin_secrets.token_urlsafe(16)
     path = Path(_admin_tempfile.gettempdir()) / ("goince-social-paste-" + paste_id + ".json")
     path.write_text(_admin_json.dumps(
-        {"token": token, "pages": pages, "created": time.time()},
+        {"token": token, "pages": pages, "created": time.time(),
+         "token_kind": token_kind},
         ensure_ascii=False), encoding="utf-8")
     _admin_os.chmod(path, 0o600)
     return paste_id
@@ -8216,7 +8333,8 @@ def _social_fb_paste(token):
     except Exception as exc:
         return "error", None, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:200]
     if resp.status_code != 200 or not me.get("id"):
-        return "error", None, "Token সঠিক নয়: " + _social_error_text(me, "Facebook token যাচাই ব্যর্থ")[:300]
+        return "error", None, "Token সঠিক নয়: " + _social_fb_wrap_error(
+            _social_error_text(me, "Facebook token যাচাই ব্যর্থ"))[:600]
     # 2. It must be able to post — refuse (naming the gap) otherwise.
     granted, _unused = _social_fb_token_permissions(token, client)
     if granted is not None:
@@ -8227,11 +8345,21 @@ def _social_fb_paste(token):
                     + "। Graph API Explorer-এ token বানানোর সময় এই permission-গুলো টিক দিন, তারপর আবার বসান।")
     # 3. Long-lived first (needs the saved Meta client; otherwise the
     #    token is used as-is and the UI warns it is short-lived).
-    long_token = token
-    if str(client.get("client_id") or "").strip() and str(client.get("client_secret") or "").strip():
-        long_token, _expires = _social_facebook_long_lived(client, token)
-    short_lived_note = "" if long_token != token else (
-        " (Client ID/Secret উপরে বসানো নেই বলে এই token short-lived — মেয়াদ শেষ হলে আবার বসাতে হবে।)")
+    # FB_TOKEN_GUARD_V1: exchange + verify; say plainly when the
+    # token stayed short-lived and why (missing client vs failed
+    # exchange are different fixes).
+    long_token, _expires, long_ok, long_err = \
+        _social_facebook_long_lived(client, token)
+    if long_ok:
+        short_lived_note = " (long-lived token যাচাই হয়েছে।)"
+    elif long_err == "Client ID/Secret বসানো নেই":
+        short_lived_note = (
+            " (Client ID/Secret উপরে বসানো নেই বলে এই token short-lived"
+            " — মেয়াদ শেষ হলে আবার বসাতে হবে।)")
+    else:
+        short_lived_note = (
+            " (সতর্কতা: token long-lived করা যায়নি — " + long_err
+            + "। মেয়াদ শেষ হলে আবার বসাতে হবে।)")
     # 4. User token (has Pages) or Page token (is a Page)?
     try:
         resp = requests.get(_social_graph_base() + "/me/accounts",
@@ -8247,7 +8375,9 @@ def _social_fb_paste(token):
             return ("error", None,
                     "এই অ্যাকাউন্টের কোনো Facebook Page পাওয়া যায়নি — যে Facebook অ্যাকাউন্ট "
                     "Page-এর Admin, সেই অ্যাকাউন্টের token দিন।")
-        paste_id = _social_fb_paste_store(long_token, pages)
+        paste_id = _social_fb_paste_store(
+            long_token, pages,
+            "long_lived" if long_ok else "short_lived")
         shown = [{"id": str(p["id"]), "name": str(p.get("name") or p["id"])} for p in pages]
         return ("pick", {"paste_id": paste_id, "pages": shown},
                 f"{len(pages)}টি Page পাওয়া গেছে — যেগুলো যুক্ত করতে চান টিক দিন।{short_lived_note}")
@@ -8257,7 +8387,8 @@ def _social_fb_paste(token):
     # SOCIAL_FIXES_V1: store the Page picture at connect time (Test
     # re-fetches it later). A failed fetch leaves it empty — the UI
     # shows the Page's initial letter instead.
-    extra = {"page_name": page_name, "auth_method": "token"}
+    extra = {"page_name": page_name, "auth_method": "token",
+             "token_kind": "long_lived" if long_ok else "short_lived"}
     pic = _social_fb_page_picture(long_token, page_id)
     if pic:
         extra["picture_url"] = pic
@@ -9191,12 +9322,61 @@ def _social_facebook_thumbnail(token, video_id, thumb_path):
         return False, "Facebook-এ সংযোগ ব্যর্থ: " + _social_clean_log(str(exc))[:300]
 
 
+def _social_stamp_test(acct, ok):
+    """Stamp last_test_at/ok on the stored account (health warning).
+    Best-effort: a storage hiccup never changes the outcome."""
+    account_id = str((acct or {}).get("id") or "")
+    if not account_id:
+        return
+    try:
+        fresh = _social_load()
+        _social_update_account(fresh, account_id, {
+            "last_test_at": time.time(), "last_test_ok": bool(ok)})
+    except Exception:
+        pass
+
+
+def _social_meta_preflight(acct, token):
+    """FB_TOKEN_GUARD_V1: verify the Meta token BEFORE uploading a
+    video, so a checkpoint/dead token fails in one second with Bangla
+    steps instead of after a long upload with raw English. Returns an
+    error string to stop the post, or None to proceed. A network
+    failure does not block — the upload itself will surface it."""
+    platform = str((acct or {}).get("platform") or "")
+    fields = "id,name" if platform == "facebook" else "id,username"
+    try:
+        resp = requests.get(
+            _social_graph_base() + "/" + str(acct.get("remote_id") or ""),
+            params={"fields": fields, "access_token": token}, timeout=30)
+        body = _social_http_ok(resp)
+    except Exception:
+        return None
+    if resp.status_code == 200 and not (
+            isinstance(body, dict) and isinstance(body.get("error"), dict)):
+        _social_stamp_test(acct, True)
+        return None
+    raw = _social_error_text(
+        body, f"Token যাচাই ব্যর্থ (HTTP {resp.status_code})")
+    # Only a definite auth/permission refusal stops the post early;
+    # other Graph errors also stop it (upload would fail the same
+    # way), but with the friendly Bangla sentence first.
+    _social_stamp_test(acct, False)
+    wrapped = _social_fb_wrap_error(raw)
+    if wrapped != raw:
+        return wrapped
+    return _social_friendly_error(raw) + " (আসল error: " + raw[:300] + ")"
+
+
 def _social_publish_facebook(acct, video_path, caption, data, meta=None):
     token, err = _social_access_token(acct, data)
     if err:
         return False, None, err, None
     if video_path.stat().st_size > 1024 * 1024 * 1024:
         return False, None, "ভিডিও ১ GB-এর বেশি — Facebook resumable upload এখনো এই অ্যাপে নেই। ছোট ভিডিও বানান।", None
+    # FB_TOKEN_GUARD_V1: token check before the long upload.
+    preflight_err = _social_meta_preflight(acct, token)
+    if preflight_err:
+        return False, None, preflight_err, None
     # SOCIAL_FB_THUMB_V1: the videos endpoint takes a custom thumbnail
     # as the `thumb` file part. If Meta rejects it, the video is
     # uploaded without it and the thumbnail is set right after via
@@ -9229,9 +9409,13 @@ def _social_publish_facebook(acct, video_path, caption, data, meta=None):
                 tok, terr = _social_facebook_thumbnail(token, video_id, thumb_path)
                 thumb_sent, thumb_error = tok, terr
             else:
-                return False, None, err, None
+                return False, None, _social_fb_wrap_error(err), None
         else:
-            return False, None, err, None
+            # Checkpoint can also hit mid-upload: same Bangla steps,
+            # and stamp the card so it warns before the next post.
+            if _social_fb_auth_error_bn(err):
+                _social_stamp_test(acct, False)
+            return False, None, _social_fb_wrap_error(err), None
     # FB_PUBLISH_VERIFY_V1: upload accept is not publish. Poll the
     # video status; only ready+published is success (post-now,
     # scheduled, bulk and history retry all share this path).
@@ -9274,6 +9458,10 @@ def _social_publish_instagram(acct, video_path, caption, data, meta=None):
     if text and len(text) > 2200:
         return False, None, "Instagram caption ২২০০ অক্ষরের বেশি হতে পারবে না — ছোট করুন।", None
     ig_id = str(acct["remote_id"])
+    # FB_TOKEN_GUARD_V1: same Meta token — check before uploading.
+    preflight_err = _social_meta_preflight(acct, token)
+    if preflight_err:
+        return False, None, preflight_err, None
     try:
         # 1. Resumable container — Meta returns {id, uri} (rupload host).
         resp = requests.post(
@@ -9670,7 +9858,8 @@ def _social_test_account_inner(acct, data):
                                 params={"fields": fields, "access_token": token}, timeout=30)
             body = _social_http_ok(resp)
             if resp.status_code != 200 or not body.get("id"):
-                return False, _social_error_text(body, f"Test ব্যর্থ (HTTP {resp.status_code}) — token-এর মেয়াদ শেষ হতে পারে, আবার Connect করুন।")
+                return False, _social_fb_wrap_error(_social_error_text(
+                    body, f"Test ব্যর্থ (HTTP {resp.status_code}) — token-এর মেয়াদ শেষ হতে পারে, আবার Connect করুন।"))
             # Refresh the profile picture on every Test (CDN URLs are
             # display-only and can change). A failed picture fetch
             # never fails the Test itself.
@@ -9739,14 +9928,7 @@ def _social_test_account(acct, data):
     last_test_ok on the stored account (health display). The stamp is
     best-effort — a storage hiccup never changes the test result."""
     ok, message = _social_test_account_inner(acct, data)
-    account_id = str((acct or {}).get("id") or "")
-    if account_id:
-        try:
-            fresh = _social_load()
-            _social_update_account(fresh, account_id, {
-                "last_test_at": time.time(), "last_test_ok": bool(ok)})
-        except Exception:
-            pass
+    _social_stamp_test(acct, ok)
     return ok, message
 
 
@@ -10106,7 +10288,7 @@ def _post_history_fb_verify(entry_id, account_id=""):
             continue
         key = str(r.get("platform_key") or
                   str(r.get("account_id") or "").split(":", 1)[0])
-        if key != platform:
+        if key != "facebook":
             continue
         if account_id and str(r.get("account_id") or "") != str(account_id):
             continue
@@ -10125,7 +10307,7 @@ def _post_history_fb_verify(entry_id, account_id=""):
     if err:
         return False, "অবস্থা যাচাই করা যায়নি: " + str(err)
     remote_id = _social_result_remote_id(
-        platform, target.get("url"), target.get("remote_id"))
+        "facebook", target.get("url"), target.get("remote_id"))
     if not remote_id:
         return False, ("ভিডিওর ID সংরক্ষিত নেই, তাই অবস্থা যাচাই করা "
                        "যায়নি।")
@@ -14235,7 +14417,8 @@ def _admin_social_page():
                     new_accounts = []
                     for p in pages:
                         page_id = str(p["id"])
-                        extra = {"page_name": str(p.get("name") or ""), "auth_method": "token"}
+                        extra = {"page_name": str(p.get("name") or ""), "auth_method": "token",
+                                 "token_kind": str(pending.get("token_kind") or "")}
                         pic = _social_fb_page_picture(str(p["access_token"]), page_id)
                         if pic:
                             extra["picture_url"] = pic
@@ -14359,7 +14542,8 @@ def _social_callback(platform):
     try:
         if platform in ("facebook", "instagram"):
             user_token = str(tokens["access_token"])
-            long_token, expires_in = _social_facebook_long_lived(client, user_token)
+            long_token, expires_in, long_ok, _long_err = \
+                _social_facebook_long_lived(client, user_token)
             resp = requests.get(_social_graph_base() + "/me/accounts",
                                 params={"fields": "id,name,access_token", "access_token": long_token},
                                 timeout=30)
@@ -14378,7 +14562,8 @@ def _social_callback(platform):
                     # time (Test re-fetches it later). A failed fetch
                     # leaves picture_url empty — the UI shows the
                     # Page's initial letter instead.
-                    extra = {"page_name": str(page.get("name") or "")}
+                    extra = {"page_name": str(page.get("name") or ""),
+                             "token_kind": "long_lived" if long_ok else "short_lived"}
                     pic = _social_fb_page_picture(page_token, str(page["id"]))
                     if pic:
                         extra["picture_url"] = pic

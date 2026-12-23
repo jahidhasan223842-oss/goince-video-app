@@ -4186,3 +4186,26 @@ submit button; async-handled submits (defaultPrevented) untouched.
 Tests: test_upload_feedback 3 OK + test_supplier_clip 19 OK.
 Live check after donal pulls: upload a clip (watch %), post a video
 (watch banner + locked button).
+
+## 70. FB_TOKEN_GUARD_V1 — checkpoint/code 190 prevention (2026-12-23)
+
+Donal: Facebook post failed code 190 checkpoint ("log in to
+www.facebook.com and follow the instructions"), raw English only;
+"bar bar jeno ekoi issue na hoye". Fix: _social_meta_preflight
+checks the Meta token (GET page/IG node) BEFORE uploading — a
+checkpoint/dead token now fails in ~1s with Bangla steps
+(facebook.com login, finish instructions, reconnect with new
+token) instead of after a long upload; network failure does not
+block. _social_fb_auth_error_bn translates code 190/checkpoint
+everywhere (friendly error, upload error, Test, token paste).
+Failed preflight/Test stamps last_test_ok=False so the account
+card warns until a Test passes. Long-lived exchange is verified
+(expires_in/debug_token): _social_facebook_long_lived returns
+verified flag + reason; paste/OAuth store extra.token_kind and
+the card warns while short-lived; missing client vs failed
+exchange are named separately. Also fixed a pre-existing NameError
+(platform undefined) in _post_history_fb_verify rescue.
+Tests: test_fb_token_guard 6 OK + social_test_fix/fb_publish_verify/
+social_pro/social_logos/thumb_change OK mocked.
+Live check after donal pulls: press Test on Facebook card; if
+checkpoint, follow the Bangla steps and paste a new token.

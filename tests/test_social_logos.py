@@ -305,7 +305,8 @@ class SocialLogosTests(unittest.TestCase):
         self.assertNotRegex(label, r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
     def test_friendly_error_bangla(self):
-        self.assertIn("মেয়াদ শেষ", self.app._social_friendly_error(
+        # FB_TOKEN_GUARD_V1: code 190 gets the exact Bangla steps.
+        self.assertIn("নতুন token বসান", self.app._social_friendly_error(
             "Invalid OAuth access token. (code 190)"))
         self.assertIn("অনুমতি", self.app._social_friendly_error(
             "permission denied"))
