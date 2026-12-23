@@ -177,6 +177,12 @@ class ThumbChangeTests(unittest.TestCase):
         self.assertIn("থাম্বনেইল বদলান", tpl)
         self.assertIn("fb_thumbnail", tpl)
         self.assertIn("cover বদলানোর কোনো API TikTok দেয় না", tpl)
+        # THUMB_VISIBLE_V1: row button, unfolded card, preview, styled upload
+        for needle in ("hist-thumb-open", "data-thumb-card", "বর্তমান থাম্বনেইল",
+                       "thumb-upload", "ছবি বাছুন বা এখানে টেনে ছাড়ুন",
+                       "thumb-new-preview"):
+            self.assertIn(needle, tpl)
+        self.assertNotIn('class="thumb-change"', tpl)
 
 
 if __name__ == "__main__":

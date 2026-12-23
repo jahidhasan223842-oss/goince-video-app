@@ -4429,3 +4429,22 @@ Re-add hint/anchor and remove message point at the token field.
 Tests: test_instagram_token_paste 5 new + fb_token_guard +
 social_saas_ui 19 OK; social_media/social_pro/social_logos 84 OK,
 mocked. Real connect still needs donal's pull/restart + token paste.
+
+## 84. THUMB_VISIBLE_V1 (2026-12-24)
+Thumbnail change was buried two folds deep (row ⋯ -> "থাম্বনেইল
+বদলানো ও আরও তথ্য" details -> "থাম্বনেইল বদলান" details), with a
+bare native Choose File that clipped and no preview — donal kept
+reporting it missing. Fix (template only): every Facebook/YouTube
+sent/processing row now shows a visible "🖼 থাম্বনেইল বদলান"
+button in the row itself; clicking opens the row detail and
+scrolls to the thumbnail card. Both folds removed — the card is
+open inside the detail with current-thumbnail preview (frame
+route), three option cards (own upload / product photo / video
+frame seconds), a styled drag-drop upload box (full filename,
+never clipped), live preview of the chosen new image before
+submit, and a primary submit button. Backend fb_thumbnail
+unchanged. Click-test (Playwright, dummy post): row button
+visible, click opens card, current preview + upload box visible,
+choosing a file shows filename + new preview, mobile card
+visible with 0px overflow. Tests: test_thumb_change (assertions
+added) + history_pro + social_pro OK, mocked.

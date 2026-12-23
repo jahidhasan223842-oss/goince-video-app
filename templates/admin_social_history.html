@@ -138,6 +138,25 @@ details.hist-more{margin-top:8px;padding-top:7px}
 .hist-more-toggle{width:36px;height:36px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:18px;cursor:pointer;flex:none;box-shadow:none}
 .hist-more-toggle:hover{background:var(--inner);color:var(--text)}
 .hist-acts .btn{white-space:nowrap}
+
+.thumb-btn{white-space:nowrap}
+.thumb-card{border:1px solid var(--line);border-radius:13px;padding:14px;margin:10px 0;background:rgba(139,92,246,.06)}
+.thumb-card h4{margin:0 0 10px;font-size:15px}
+.thumb-grid{display:grid;grid-template-columns:150px 1fr;gap:16px;align-items:start}
+.thumb-preview{width:150px;aspect-ratio:9/16;object-fit:cover;border-radius:11px;border:1px solid var(--line);background:#000;display:block}
+.thumb-preview-lbl{color:var(--muted);font-size:12px;text-align:center;margin-top:6px}
+.thumb-opts{display:grid;gap:9px}
+.thumb-opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:11px;padding:11px 13px;cursor:pointer;background:var(--inner)}
+.thumb-opt:has(input:checked){border-color:#8b5cf6;box-shadow:0 0 0 1px #8b5cf6}
+.thumb-opt input[type=radio]{margin-top:3px;flex:none}
+.thumb-opt .t{font-weight:700}.thumb-opt .d{color:var(--muted);font-size:12.5px}
+.thumb-upload{display:block;border:1.5px dashed rgba(139,92,246,.65);border-radius:11px;padding:16px;text-align:center;cursor:pointer;margin-top:8px}
+.thumb-upload:hover{background:rgba(139,92,246,.09)}
+.thumb-upload input[type=file]{position:absolute;opacity:0;width:1px;height:1px;overflow:hidden}
+.thumb-upload .fn{display:block;color:var(--muted);font-size:12.5px;margin-top:5px;overflow-wrap:anywhere}
+.thumb-new-preview{max-width:150px;max-height:220px;border-radius:10px;margin:10px auto 0;display:none}
+.thumb-submit{margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+@media(max-width:760px){.thumb-grid{grid-template-columns:1fr}.thumb-preview{width:120px;margin:0 auto}}
 </style>
 <div class="card">
 <p class="actions"><a class="btn primary" href="/admin/social/post">ভিডিও পোস্ট করুন</a>
@@ -226,6 +245,9 @@ details.hist-more{margin-top:8px;padding-top:7px}
 {% if e.processing_labels %}<label class="switch-row"><input type="checkbox" name="confirm_processing" value="1"> প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি — তবুও আবার পাঠান</label>{% endif %}
 <button type="submit" class="btn primary" title="{% if e.retry_count %}আবার পাঠান (শুধু ব্যর্থ {{ e.retry_count|bn }}টি: {{ e.retry_labels|join(", ") }}){% endif %}">আবার পাঠান</button></form>
 {% endif %}
+{% for r in e.results_display or [] %}{% if r.platform_key in ("facebook","youtube") and r.state in ("sent","processing_unknown") %}
+<button type="button" class="btn secondary thumb-btn hist-thumb-open" title="থাম্বনেইল বদলান ({{ r.label }})">🖼 থাম্বনেইল বদলান</button>
+{% endif %}{% endfor %}
 </div>
 <button type="button" class="hist-more-toggle" aria-label="বিস্তারিত" title="বিস্তারিত">⋯</button>
 <div class="hist-expand" hidden>
@@ -272,20 +294,28 @@ details.hist-more{margin-top:8px;padding-top:7px}
 {% elif r.platform_key in ("facebook", "youtube", "tiktok", "instagram", "telegram") and r.state in ("sent", "processing_unknown") %}{% set _ = cover_notes.append("note:" ~ r.account_id) %}{% endif %}
 {% endfor %}
 {% if cover_notes %}
-<details class="hist-more"><summary>থাম্বনেইল বদলানো ও আরও তথ্য</summary>
-<div class="hist-more-body">
+<div class="thumb-section"><h4 style="margin:14px 0 4px">থাম্বনেইল বদলানো ও আরও তথ্য</h4><div class="hist-more-body">
 {% for r in e.results_display or [] %}{% if r.platform_key in ("facebook", "youtube") and r.state in ("sent", "processing_unknown") and r.has_video_id %}
-<details class="thumb-change"><summary>থাম্বনেইল বদলান ({{ r.label }})</summary>
+<div class="thumb-card" data-thumb-card>
+<h4>থাম্বনেইল বদলান ({{ r.label }})</h4>
 <form method="post" action="/admin/social/history" enctype="multipart/form-data">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <input type="hidden" name="action" value="fb_thumbnail">
 <input type="hidden" name="entry_id" value="{{ e.id }}">
 <input type="hidden" name="account_id" value="{{ r.account_id }}">
-<label class="switch-row"><input type="radio" name="thumb_source" value="photo"{% if not e.product_photo_url %} disabled{% endif %}> প্রোডাক্টের ছবি{% if not e.product_photo_url %} (এই পোস্টে ছবির লিংক নেই){% endif %}</label>
-<label class="switch-row"><input type="radio" name="thumb_source" value="framepick"> ভিডিওর ফ্রেম — কত সেকেন্ডে: <input type="number" name="cover_seconds" value="1" min="0" step="0.5" style="width:80px"></label>
-<label class="switch-row"><input type="radio" name="thumb_source" value="upload" checked> নিজের ছবি আপলোড (JPG/PNG, সর্বোচ্চ ২ MB): <input type="file" name="thumb_file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
-<button type="submit" class="secondary">থাম্বনেইল বদলান</button>
-<span class="muted">পোস্ট করা ভিডিওতেই নতুন থাম্বনেইল বসবে, আবার পোস্ট হবে না।</span></form></details>
+<div class="thumb-grid">
+<div><img class="thumb-preview" src="/admin/social/frame/{{ e.video }}" alt="বর্তমান থাম্বনেইল" loading="lazy" onerror="this.style.display='none'">
+<div class="thumb-preview-lbl">বর্তমান থাম্বনেইল</div>
+<img class="thumb-new-preview" alt="নতুন থাম্বনেইলের preview">
+<div class="thumb-preview-lbl thumb-new-lbl" style="display:none">নতুনটা এমন দেখাবে</div></div>
+<div class="thumb-opts">
+<div class="thumb-opt"><input type="radio" name="thumb_source" value="upload" checked><span><span class="t">নিজের ছবি আপলোড</span><br><span class="d">JPG/PNG, সর্বোচ্চ ২ MB</span>
+<label class="thumb-upload" for="thumbfile-{{ e.id }}-{{ r.account_id }}"><b>ছবি বাছুন বা এখানে টেনে ছাড়ুন</b><span class="fn">এখনো কোনো ছবি বাছা হয়নি</span></label><input type="file" id="thumbfile-{{ e.id }}-{{ r.account_id }}" name="thumb_file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" style="position:absolute;opacity:0;width:1px;height:1px;overflow:hidden"></span></div>
+<label class="thumb-opt"><input type="radio" name="thumb_source" value="photo"{% if not e.product_photo_url %} disabled{% endif %}><span><span class="t">প্রোডাক্টের ছবি</span><br><span class="d">{% if e.product_photo_url %}পণ্যের আসল ছবিটাই থাম্বনেইল হবে{% else %}এই পোস্টে ছবির লিংক নেই{% endif %}</span></span></label>
+<label class="thumb-opt"><input type="radio" name="thumb_source" value="framepick"><span><span class="t">ভিডিওর ফ্রেম</span><br><span class="d">কত সেকেন্ডের ছবি: </span><input type="number" name="cover_seconds" value="1" min="0" step="0.5" style="width:80px"></span></label>
+<div class="thumb-submit"><button type="submit" class="btn primary">থাম্বনেইল বদলান</button>
+<span class="muted">পোস্ট করা ভিডিওতেই নতুন থাম্বনেইল বসবে, আবার পোস্ট হবে না।</span></div>
+</div></div></form></div>
 {% elif r.platform_key in ("facebook", "youtube") and r.state in ("sent", "processing_unknown") %}
 <p class="muted">{{ r.label }}: এই পোস্টের ভিডিওর ID সংরক্ষিত নেই, তাই এখান থেকে থাম্বনেইল বদলানো যাবে না — আগে উপরের "অবস্থা যাচাই করুন" চাপুন, অথবা অ্যাপে পোস্ট খুলে বদলান।</p>
 {% endif %}{% if r.platform_key == "tiktok" and r.state in ("sent", "processing_unknown") %}
@@ -298,7 +328,7 @@ details.hist-more{margin-top:8px;padding-top:7px}
 {% for r in e.results_display or [] %}{% if r.platform_key == "facebook" and r.state in ("sent", "processing_unknown") %}
 <p class="muted">অবস্থা যাচাই: Facebook-এ ভিডিওটি আসলেই প্রকাশিত কিনা যাচাই হবে; unpublished থাকলে একই ভিডিও publish হবে — আবার আপলোড হবে না।</p>
 {% endif %}{% endfor %}
-</div></details>
+</div></div>
 {% endif %}
 </div></div>
 </div>
@@ -331,6 +361,17 @@ details.hist-more{margin-top:8px;padding-top:7px}
 </div>
 <script>
 document.querySelectorAll(".hist-more-toggle").forEach(function(b){b.addEventListener("click",function(){var d=b.parentElement.querySelector(".hist-expand");if(d)d.hidden=!d.hidden;});});
+
+document.querySelectorAll(".hist-thumb-open").forEach(function(b){b.addEventListener("click",function(){var row=b.closest("[data-hist-entry]");var d=row.querySelector(".hist-expand");if(d)d.hidden=false;var c=row.querySelector("[data-thumb-card]")||row.querySelector(".thumb-section");if(c)c.scrollIntoView({behavior:"smooth",block:"center"});});});
+document.querySelectorAll("[data-thumb-card]").forEach(function(card){
+var file=card.querySelector('input[type=file]'),fn=card.querySelector(".thumb-upload .fn"),
+prev=card.querySelector(".thumb-new-preview"),lbl=card.querySelector(".thumb-new-lbl"),up=card.querySelector(".thumb-upload");
+function show(f){if(!f)return;fn.textContent=f.name;var r=new FileReader();r.onload=function(){prev.src=r.result;prev.style.display="block";lbl.style.display="block";};r.readAsDataURL(f);
+var radio=card.querySelector('input[value=upload]');if(radio)radio.checked=true;}
+if(file)file.addEventListener("change",function(){show(file.files[0]);});
+if(up){["dragover","dragenter"].forEach(function(ev){up.addEventListener(ev,function(e){e.preventDefault();});});
+up.addEventListener("drop",function(e){e.preventDefault();var f=e.dataTransfer.files[0];if(f){try{file.files=e.dataTransfer.files;}catch(err){}show(f);}});}
+});
 document.querySelectorAll(".hist-cap-btn").forEach(function(b){b.addEventListener("click",function(){var c=b.previousElementSibling;c.classList.toggle("open");b.textContent=c.classList.contains("open")?"ক্যাপশন ছোট করুন":"পুরো ক্যাপশন দেখুন";});});
 document.querySelectorAll(".tt-copy,.cap-copy").forEach(function(b){b.addEventListener("click",function(){var done=b.parentElement.querySelector(".tt-copy-done,.cap-copy-done");function ok(){if(done)done.textContent="কপি হয়েছে ✓";}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(b.getAttribute("data-copy")||"").then(ok).catch(ok);}else{ok();}});});
 (function(){
