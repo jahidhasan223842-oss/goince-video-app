@@ -4300,3 +4300,28 @@ filter 4→2, views sort best first, today filter, card view, select-all
 count, 0 JS errors; screenshots history-combined/real_desktop.png +
 real_mobile.png. Tests: history_pro 8 (2 new) + social_pro/advanced/
 thumb_change/fb_publish_verify = 51 OK mocked.
+
+## §77 RETRY_MERGE_V1 (2026-12-23)
+Donal: some platforms posted, some failed; retry option exists, but
+when the retry uploads, no separate new notification/entry is
+needed — where "failed" showed, "posted" must show; the same entry
+updates. Fault: _post_history_retry created a new scheduled post
+and _schedule_send_post always recorded a NEW history entry with
+only the retry attempt's results (original entry stayed "failed"
+forever, plus a second entry appeared); scheduled-post retries did
+the same. Fix: scheduled posts carry history_entry_id (set by
+history retry; a first send records its entry and stores the id
+back; pre-fix posts fall back to lookup by scheduled_post_id).
+_schedule_send_post and stuck-send recovery merge the attempt into
+that SAME entry via _post_history_merge (per-account row replaced,
+order kept, counts recomputed, created_at unchanged = same card in
+the same place, attempts/updated_at stamped, error cleared when
+all sent). Entry deleted meanwhile -> fresh record, outcome never
+lost. Per-result updated_at added so duplicate-skip still sees a
+merged retry success at its real send time. Result-page retry
+already re-showed the original entry, so the same card now flips
+failed -> posted on refresh; message wording says so. Tests:
+social_pro 20 (history retry + result-card retry now assert ONE
+entry updated in place; new scheduled retry fail-again-then-succeed
+stays one entry) + schedule_faults/social_schedule/
+fb_publish_verify/history_pro 57 — all OK mocked.

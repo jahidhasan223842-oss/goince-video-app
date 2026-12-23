@@ -247,9 +247,14 @@ class SocialProTests(unittest.TestCase):
                     break
                 time.sleep(0.05)
         self.assertEqual(self.app._schedule_load()["posts"][-1]["status"], "sent")
-        # The scheduled retry also lands in history.
-        self.assertTrue(any(e["source"] == "scheduled" and e["ok_count"] == 1
-                            for e in self.app._post_history()))
+        # RETRY_MERGE_V1: no second entry — the SAME entry that showed
+        # failed now shows posted.
+        hist = self.app._post_history()
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0]["id"], entry["id"])
+        self.assertEqual(hist[0]["ok_count"], 1)
+        self.assertEqual(hist[0]["fail_count"], 0)
+        self.assertEqual(hist[0]["results"][0]["state"], "sent")
 
     def test_result_card_retry_failed_only(self):
         # RESULT_RETRY_V1: retry button on the post result card itself.
@@ -290,6 +295,86 @@ class SocialProTests(unittest.TestCase):
         self.assertEqual(sent, ["telegram:999"])
         self.assertIn("শুধু ব্যর্থ অ্যাকাউন্টে আবার পাঠানো শুরু হয়েছে",
                       resp.get_data(as_text=True))
+        # RETRY_MERGE_V1: result card entry updated in place — still
+        # ONE entry, telegram failed -> sent, facebook untouched.
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            hist = self.app._post_history()
+            if hist and hist[0]["fail_count"] == 0:
+                break
+            time.sleep(0.05)
+        hist = self.app._post_history()
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0]["id"], entry_id)
+        self.assertEqual(hist[0]["ok_count"], 2)
+        by_id = {r["account_id"]: r for r in hist[0]["results"]}
+        self.assertEqual(by_id["telegram:999"]["state"], "sent")
+        self.assertEqual(by_id["telegram:999"]["url"], "https://t.me/1")
+        self.assertEqual(by_id["facebook:111"]["url"], "https://facebook.com/1")
+        # The same card on the post page now shows both posted.
+        page = self.client.get(
+            "/admin/social/post?retry_entry=" + entry_id).get_data(as_text=True)
+        self.assertNotIn("আবার পাঠান (শুধু ব্যর্থ", page)
+
+    def test_retry_merge_scheduled_and_refail_stays_one_entry(self):
+        # RETRY_MERGE_V1: scheduled send -> entry; retry of the same
+        # scheduled post merges into it; failing again still one entry.
+        self._login()
+        tg = {"id": "telegram:999", "platform": "telegram", "label": "Goince TG",
+              "remote_id": "999", "access_token": "BOT-DUMMY", "expires_at": None,
+              "extra": {}}
+        self._seed([self._fb(), tg])
+        fields = self.app._social_prefill_fields("ক্যাপশন", "Test")
+        post = self.app._schedule_create(
+            VIDEO_NAME, ["facebook:111", "telegram:999"], "ক্যাপশন", fields,
+            "frame", 0, "", time.time(),
+            account_labels={"facebook:111": "Goince", "telegram:999": "Goince TG"})
+        def fail_tg(acct, video_path, caption, data, meta):
+            if acct["platform"] == "telegram":
+                return False, None, "boom", None, "failed"
+            return True, "https://facebook.com/1", None, None, "sent"
+        with mock.patch.object(self.app, "_social_publish_one", fail_tg):
+            ok, _ = self.app._schedule_send_now(post["id"])
+            self.assertTrue(ok)
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                if self.app._schedule_load()["posts"][-1]["status"] == "partial":
+                    break
+                time.sleep(0.05)
+        hist = self.app._post_history()
+        self.assertEqual(len(hist), 1)
+        self.assertEqual((hist[0]["ok_count"], hist[0]["fail_count"]), (1, 1))
+        entry_id = hist[0]["id"]
+        # Retry fails again: still one entry, error refreshed.
+        with mock.patch.object(self.app, "_social_publish_one", fail_tg):
+            ok, _ = self.app._schedule_send_now(post["id"])
+            self.assertTrue(ok)
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                e = self.app._post_history()[0]
+                if e.get("attempts", 1) >= 2:
+                    break
+                time.sleep(0.05)
+        hist = self.app._post_history()
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0]["id"], entry_id)
+        self.assertEqual((hist[0]["ok_count"], hist[0]["fail_count"]), (1, 1))
+        # Retry succeeds: same entry, failed -> posted, no new entry.
+        def ok_all(acct, video_path, caption, data, meta):
+            return True, "https://t.me/2", None, None, "sent"
+        with mock.patch.object(self.app, "_social_publish_one", ok_all):
+            ok, _ = self.app._schedule_send_now(post["id"])
+            self.assertTrue(ok)
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                if self.app._post_history()[0]["fail_count"] == 0:
+                    break
+                time.sleep(0.05)
+        hist = self.app._post_history()
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0]["id"], entry_id)
+        self.assertEqual(hist[0]["ok_count"], 2)
+        self.assertEqual(hist[0]["error"], "")
 
     # -- bulk schedule -------------------------------------------------------
     def test_bulk_schedule_creates_daily_posts_with_template(self):

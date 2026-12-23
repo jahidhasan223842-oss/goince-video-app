@@ -10159,6 +10159,101 @@ def _safe_float(value, default=0.0):
         return default
 
 
+def _post_history_clean_results(results):
+    """Sanitised per-account results for storage (ids/labels/links
+    only — never a token). Each carries updated_at so a result merged
+    in by a later retry still counts at its real send time for the
+    duplicate-skip check, even though the entry keeps its original
+    created_at (same card, same place — RETRY_MERGE_V1)."""
+    clean = []
+    for r in results or []:
+        if not isinstance(r, dict):
+            continue
+        state = _result_state(r)
+        clean.append({
+            "account_id": str(r.get("account_id") or ""),
+            "platform": str(r.get("platform") or ""),
+            "platform_key": str(r.get("platform_key") or ""),
+            "label": str(r.get("label") or ""),
+            "ok": state == "sent",
+            "state": state,
+            "url": r.get("url") or None,
+            "remote_id": str(r.get("remote_id") or
+                             _social_result_remote_id(
+                                 str(r.get("platform_key") or ""),
+                                 r.get("url"))),
+            "first_comment": (r.get("first_comment")
+                              if isinstance(r.get("first_comment"), dict)
+                              else None),
+            "note": str(r.get("note") or "") or None,
+            "error": _social_clean_log(r.get("error")) if r.get("error") else None,
+            "updated_at": _safe_float(r.get("updated_at"), 0.0) or time.time(),
+        })
+    return clean
+
+
+def _post_history_counts(clean):
+    return {
+        "ok_count": sum(1 for r in clean if r["state"] == "sent"),
+        "fail_count": sum(1 for r in clean if r["state"] == "failed"),
+        "skipped_count": sum(1 for r in clean
+                             if r["state"] == "skipped_duplicate"),
+        "unknown_count": sum(1 for r in clean
+                             if r["state"] == "processing_unknown"),
+    }
+
+
+def _post_history_merge(entry_id, results, error="", note="",
+                        scheduled_post_id=""):
+    """RETRY_MERGE_V1 (2026-12-23): a retry outcome updates the SAME
+    history entry in place — where "failed" showed, "posted" now
+    shows; no second entry/notification is created. Per-account
+    results replace the old row for that account (order kept, new
+    accounts appended), counts recomputed, created_at unchanged.
+    Returns the updated entry, or None when the entry is gone (the
+    caller then records a fresh entry so nothing is lost)."""
+    if not entry_id:
+        return None
+    try:
+        clean = _post_history_clean_results(results)
+        with _SOCIAL_PRO_LOCK:
+            data = _social_pro_load(_POST_HISTORY_FILE, "posts")
+            entry = next((e for e in data["posts"]
+                          if isinstance(e, dict)
+                          and str(e.get("id")) == str(entry_id)), None)
+            if entry is None:
+                return None
+            merged = [r for r in (entry.get("results") or [])
+                      if isinstance(r, dict)]
+            pos = {str(r.get("account_id") or ""): i
+                   for i, r in enumerate(merged)}
+            for r in clean:
+                aid = str(r.get("account_id") or "")
+                if aid and aid in pos:
+                    merged[pos[aid]] = r
+                else:
+                    if aid:
+                        pos[aid] = len(merged)
+                    merged.append(r)
+            entry["results"] = merged
+            entry.update(_post_history_counts(merged))
+            entry["attempts"] = _safe_int(entry.get("attempts"), 1) + 1
+            entry["updated_at"] = time.time()
+            if scheduled_post_id and not entry.get("scheduled_post_id"):
+                entry["scheduled_post_id"] = str(scheduled_post_id)
+            if entry["fail_count"] or entry["unknown_count"]:
+                if error:
+                    entry["error"] = _social_clean_log(error)
+            else:
+                entry["error"] = ""
+            if note:
+                entry["note"] = str(note)
+            _social_pro_save(_POST_HISTORY_FILE, data)
+            return entry
+    except Exception:
+        return None
+
+
 def _post_history_record(video, caption, results, source="now", fields=None,
                          thumb_source="frame", cover_ms=0, product_photo_url="",
                          scheduled_post_id="", error="", first_comment=None,
@@ -10169,29 +10264,7 @@ def _post_history_record(video, caption, results, source="now", fields=None,
     scheduled-send outcome (validation failure and crash included)
     lands here — see _schedule_send_post."""
     try:
-        clean = []
-        for r in results or []:
-            if not isinstance(r, dict):
-                continue
-            state = _result_state(r)
-            clean.append({
-                "account_id": str(r.get("account_id") or ""),
-                "platform": str(r.get("platform") or ""),
-                "platform_key": str(r.get("platform_key") or ""),
-                "label": str(r.get("label") or ""),
-                "ok": state == "sent",
-                "state": state,
-                "url": r.get("url") or None,
-                "remote_id": str(r.get("remote_id") or
-                                 _social_result_remote_id(
-                                     str(r.get("platform_key") or ""),
-                                     r.get("url"))),
-                "first_comment": (r.get("first_comment")
-                                  if isinstance(r.get("first_comment"), dict)
-                                  else None),
-                "note": str(r.get("note") or "") or None,
-                "error": _social_clean_log(r.get("error")) if r.get("error") else None,
-            })
+        clean = _post_history_clean_results(results)
         fc = first_comment if isinstance(first_comment, dict) else {}
         stamp = _safe_float(created_at, 0.0) or time.time()
         entry = {
@@ -10210,12 +10283,8 @@ def _post_history_record(video, caption, results, source="now", fields=None,
                 fc.get("enabled"), fc.get("text")),
             "error": _social_clean_log(error) if error else "",
             "note": str(note or ""),
-            "ok_count": sum(1 for r in clean if r["state"] == "sent"),
-            "fail_count": sum(1 for r in clean if r["state"] == "failed"),
-            "skipped_count": sum(1 for r in clean
-                                 if r["state"] == "skipped_duplicate"),
-            "unknown_count": sum(1 for r in clean
-                                 if r["state"] == "processing_unknown"),
+            "attempts": 1,
+            **_post_history_counts(clean),
         }
         with _SOCIAL_PRO_LOCK:
             data = _social_pro_load(_POST_HISTORY_FILE, "posts")
@@ -10269,12 +10338,16 @@ def _schedule_duplicate_skip(video, account_id, since_epoch):
     for entry in _post_history():
         if entry.get("video") != video:
             continue
-        if _safe_float(entry.get("created_at"), 0.0) <= since:
-            continue
         for r in entry.get("results") or []:
             if not isinstance(r, dict):
                 continue
             if str(r.get("account_id") or "") != str(account_id):
+                continue
+            # RETRY_MERGE_V1: a retry success merged into an old entry
+            # counts at its real send time, not the entry's birth.
+            _when = max(_safe_float(entry.get("created_at"), 0.0),
+                        _safe_float(r.get("updated_at"), 0.0))
+            if _when <= since:
                 continue
             state = _result_state(r)
             if state in ("sent", "processing_unknown"):
@@ -10364,14 +10437,16 @@ def _post_history_retry(entry_id, confirm_processing=False):
         _safe_int(entry.get("cover_ms"), 0),
         str(entry.get("product_photo_url") or ""), time.time(),
         account_labels=labels, first_comment=entry.get("first_comment"),
-        duplicate_since=_safe_float(entry.get("created_at"), 0.0) or None)
+        duplicate_since=_safe_float(entry.get("created_at"), 0.0) or None,
+        history_entry_id=str(entry.get("id") or ""))
     ok, message = _schedule_send_now(post["id"],
                                      confirm_processing=confirm_processing)
     if ok:
         message = ("শুধু ব্যর্থ অ্যাকাউন্টে আবার পাঠানো শুরু হয়েছে: "
                    + ", ".join(labels.values())
                    + " — যেগুলো আগেই পোস্ট হয়েছে সেগুলোতে আবার যাবে না। "
-                   + "কিছুক্ষণ পর হিস্ট্রি রিফ্রেশ করে ফলাফল দেখুন।")
+                   + "ফলাফল এই একই পোস্টের কার্ডেই বদলে যাবে — আলাদা নতুন "
+                   + "এন্ট্রি হবে না। কিছুক্ষণ পর রিফ্রেশ করে দেখুন।")
         if processing_ids and not confirm_processing:
             message += (" প্রসেস-অনিশ্চিত অ্যাকাউন্টে পাঠানো হয়নি — আগে প্ল্যাটফর্মে "
                         "দেখে নিন।")
@@ -11460,7 +11535,8 @@ def _schedule_dhaka_text(epoch):
 
 def _schedule_create(video, account_ids, caption, fields, thumb_source, cover_ms,
                      product_photo_url, scheduled_at, thumb_file_path=None, post_id=None,
-                     account_labels=None, first_comment=None, duplicate_since=None):
+                     account_labels=None, first_comment=None, duplicate_since=None,
+                     history_entry_id=""):
     """Store a new scheduled post. NEVER stores a token — account ids
     only. The accounts' display labels are stored too, so a post still
     names its accounts even if one is removed before send time.
@@ -11493,6 +11569,11 @@ def _schedule_create(video, account_ids, caption, fields, thumb_source, cover_ms
         "attempt": 0,
         "created_at": now,
         "duplicate_since": (_safe_float(duplicate_since, 0.0) or now),
+        # RETRY_MERGE_V1: the history entry this send belongs to.
+        # Empty on a first send (its entry is created then and the id
+        # stored back); set on a retry so the outcome merges into
+        # that same entry instead of creating a second one.
+        "history_entry_id": str(history_entry_id or ""),
         "retry_only_ids": [],
         "uncertain": False,
         "confirm_processing": False,
@@ -11694,8 +11775,9 @@ def _schedule_send_post(post):
     final status + per-account results. A retry (retry_only_ids)
     resends ONLY to the failed accounts and merges the earlier
     successes back in. Never raises, and EVERY outcome — success,
-    failure, validation error, crash — writes a history record
-    (SCHEDULE_FIXES_V1). Returns the updated post dict."""
+    failure, validation error, crash — lands in history: a first
+    send records its entry, a retry merges into that SAME entry
+    (RETRY_MERGE_V1, no second entry). Returns the updated post."""
     post = post if isinstance(post, dict) else {}
     post_id = str(post.get("id") or "")
     video = str(post.get("video") or "")
@@ -11831,18 +11913,42 @@ def _schedule_send_post(post):
                "retry_only_ids": [], "uncertain": False,
                "confirm_processing": False}
     updated = _schedule_update(post_id, changes)
-    _post_history_record(
-        video, caption, attempt_results,
-        source="scheduled",
-        fields=fields if fields else (
-            post.get("fields") if isinstance(post.get("fields"), dict) else {}),
-        thumb_source=str(post.get("thumb_source") or "frame"),
-        cover_ms=_safe_int(post.get("cover_ms"), 0),
-        product_photo_url=str(post.get("product_photo_url") or ""),
-        scheduled_post_id=post_id,
-        error=final_error if error else "",
-        first_comment=post.get("first_comment"),
-        note=history_note)
+    # RETRY_MERGE_V1: a retry (history_entry_id set) merges into the
+    # SAME entry — failed becomes posted in place, no new entry. A
+    # first send records its entry and stores the id back on the
+    # scheduled post, so its own later retry merges too. If the
+    # entry was deleted meanwhile, fall back to a fresh record so
+    # the outcome is never lost.
+    _entry_id = str(post.get("history_entry_id") or "")
+    if not _entry_id and post_id and previous:
+        # Older scheduled posts (before RETRY_MERGE_V1) carry no entry
+        # id — find the entry their first send recorded, by the
+        # scheduled_post_id stamped on it, and merge there.
+        _found = next((e for e in _post_history()
+                       if str(e.get("scheduled_post_id") or "") == post_id),
+                      None)
+        if _found:
+            _entry_id = str(_found.get("id") or "")
+    _merged_entry = _post_history_merge(
+        _entry_id, attempt_results,
+        error=final_error if error else "", note=history_note,
+        scheduled_post_id=post_id) if _entry_id else None
+    if _merged_entry is None:
+        _entry = _post_history_record(
+            video, caption, attempt_results,
+            source="scheduled",
+            fields=fields if fields else (
+                post.get("fields") if isinstance(post.get("fields"), dict) else {}),
+            thumb_source=str(post.get("thumb_source") or "frame"),
+            cover_ms=_safe_int(post.get("cover_ms"), 0),
+            product_photo_url=str(post.get("product_photo_url") or ""),
+            scheduled_post_id=post_id,
+            error=final_error if error else "",
+            first_comment=post.get("first_comment"),
+            note=history_note)
+        if _entry and post_id:
+            _schedule_update(post_id,
+                             {"history_entry_id": str(_entry.get("id") or "")})
     return updated or {**post, **changes}
 
 
@@ -11882,17 +11988,27 @@ def _schedule_tick(now=None):
         if changed:
             _schedule_save(data)
     for post in recovered:
-        _post_history_record(
-            str(post.get("video") or ""), str(post.get("caption") or ""),
-            post.get("results") if isinstance(post.get("results"), list) else [],
-            source="scheduled",
-            fields=post.get("fields") if isinstance(post.get("fields"), dict) else {},
-            thumb_source=str(post.get("thumb_source") or "frame"),
-            cover_ms=_safe_int(post.get("cover_ms"), 0),
-            product_photo_url=str(post.get("product_photo_url") or ""),
-            scheduled_post_id=str(post.get("id") or ""),
-            error=str(post.get("error") or ""),
-            first_comment=post.get("first_comment"))
+        # RETRY_MERGE_V1: same rule — merge into the entry this post
+        # already belongs to; only record fresh when there is none.
+        _eid = str(post.get("history_entry_id") or "")
+        _res = post.get("results") if isinstance(post.get("results"), list) else []
+        if not (_eid and _post_history_merge(
+                _eid, _res, error=str(post.get("error") or ""),
+                scheduled_post_id=str(post.get("id") or ""))):
+            _entry = _post_history_record(
+                str(post.get("video") or ""), str(post.get("caption") or ""),
+                _res,
+                source="scheduled",
+                fields=post.get("fields") if isinstance(post.get("fields"), dict) else {},
+                thumb_source=str(post.get("thumb_source") or "frame"),
+                cover_ms=_safe_int(post.get("cover_ms"), 0),
+                product_photo_url=str(post.get("product_photo_url") or ""),
+                scheduled_post_id=str(post.get("id") or ""),
+                error=str(post.get("error") or ""),
+                first_comment=post.get("first_comment"))
+            if _entry and post.get("id"):
+                _schedule_update(str(post["id"]),
+                                 {"history_entry_id": str(_entry.get("id") or "")})
     # 2. Claim due posts (status flip under the lock, BEFORE any upload
     #    starts — this is what makes double-send impossible), spacing
     #    an overdue burst instead of firing everything back-to-back.
