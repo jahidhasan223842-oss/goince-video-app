@@ -4342,3 +4342,20 @@ Scheduled bulk account picker. Tests: social_logos +1 (chip, names,
 brand colours on History/Scheduled), same-name chip assertions
 updated; social_logos+history_pro+social_pro 39 OK mocked.
 Screenshot verified desktop+mobile (frame-samples/platform-identity).
+
+## 79. HISTORY_ROW_V3 (2026-12-23)
+Donal picked Demo 3 clean-list row: status dot, small thumbnail,
+title, meta line "Facebook ✓ · TikTok ✕ ব্যর্থ · date", views on
+the right, "আবার পাঠান" primary button when failed, ⋯ expands the
+rest (platform chips, caption, stats, result rows, verify/copy/
+repost/delete, thumbnail change). All other features unchanged
+(KPIs, attention, filters/search/platform/date/sort, table+card
+view, bulk, CSV, chart, platform totals, best 3, retry merge).
+Click-test found and fixed during build: retry button was inside
+the folded area (invisible in the row) and ⋯ dropped below the
+row; retry now sits in the row, ⋯ toggles the expand inline.
+Full click-test: status/platform/date filters, search, views
+sort, card view, select-all bulk count, expand, caption copy,
+retry button visible — all OK, no JS errors.
+Tests: history_pro+social_logos+social_pro 39 OK mocked.
+Screenshot frame-samples/history-row-v3.
