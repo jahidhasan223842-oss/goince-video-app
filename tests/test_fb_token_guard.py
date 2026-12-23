@@ -210,9 +210,11 @@ class FbPasteSessionTests(unittest.TestCase):
         self.assertIn("code 190", msg)
 
     def test_live_page_token_staged(self):
+        # FB_TOKEN_AUTOSAVE_V1: one Page = saved immediately, no pick
+        # step where Test still hits the old dead token.
         kind, payload, msg = self._paste_with_page_check(200)
-        self.assertEqual(kind, "pick")
-        self.assertEqual(payload["pages"][0]["id"], "111")
+        self.assertEqual(kind, "saved")
+        self.assertIn("Goince", msg)
 
 
 if __name__ == "__main__":

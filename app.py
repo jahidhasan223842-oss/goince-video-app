@@ -8412,6 +8412,32 @@ def _social_fb_paste(token):
             return ("error", None,
                     "এই অ্যাকাউন্টের কোনো Facebook Page পাওয়া যায়নি — যে Facebook অ্যাকাউন্ট "
                     "Page-এর Admin, সেই অ্যাকাউন্টের token দিন।")
+        # FB_TOKEN_AUTOSAVE_V1: with exactly one Page there is nothing
+        # to pick — save it immediately. The pick step was the trap:
+        # pasting a fresh token then pressing Test on the still-old
+        # account kept showing code 190 from the dead stored token.
+        if len(pages) == 1:
+            p0 = pages[0]
+            extra = {"page_name": str(p0.get("name") or ""),
+                     "auth_method": "token",
+                     "token_kind": "long_lived" if long_ok else "short_lived"}
+            pic = _social_fb_page_picture(str(p0["access_token"]), str(p0["id"]))
+            if pic:
+                extra["picture_url"] = pic
+            _social_save_accounts(_social_load(), [{
+                "id": "facebook:" + str(p0["id"]), "platform": "facebook",
+                "label": str(p0.get("name") or p0["id"]),
+                "remote_id": str(p0["id"]),
+                "access_token": str(p0["access_token"]),
+                "expires_at": None, "extra": extra}])
+            saved = _social_account("facebook:" + str(p0["id"]))
+            test_note = ""
+            if saved:
+                ok, tmsg = _social_test_account(saved, _social_load())
+                test_note = " Test: " + ("✅ সংযোগ ঠিক আছে।" if ok else "❌ " + tmsg)
+            return ("saved", 1,
+                    f"Facebook Page যুক্ত হয়েছে: {p0.get('name') or p0['id']}।"
+                    f"{short_lived_note}{app_mismatch_note}{test_note}")
         paste_id = _social_fb_paste_store(
             long_token, pages,
             "long_lived" if long_ok else "short_lived")

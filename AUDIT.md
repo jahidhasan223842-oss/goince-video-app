@@ -4224,3 +4224,12 @@ staging, refuse all-dead with Bangla fresh-token steps;
 debug_token app_id mismatch warning; picker-save keeps
 short-lived warning and auto-Tests immediately.
 Tests: test_fb_token_guard 8 OK (2 new), test_social_media 53 OK.
+
+## §72 FB_TOKEN_AUTOSAVE_V1 (2026-12-23)
+Verified-valid Explorer token still showed code 190 on Test.
+Deep audit: no maxlength truncation (4096 cap only), save replaces
+same-id account, Test uses stored Page token, exchange fallback
+warns. Real trap: paste only staged Pages for picking; pressing
+Test before tick+save tested the OLD dead stored token. Fix:
+exactly one Page auto-saves immediately with auto-Test; pasted
+token whitespace/newlines stripped. Tests: guard 8, social 53 OK.
