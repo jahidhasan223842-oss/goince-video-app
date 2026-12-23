@@ -153,6 +153,17 @@ details.section summary{display:flex;align-items:center;gap:10px}
 {% if results %}
 <div class="card"><h2>ফলাফল</h2>
 {{ result_rows(results) }}
+{% if result_entry_id and (retry_labels or processing_labels) %}
+{% if processing_labels %}<p class="muted">⚠️ প্রসেস হচ্ছে কিনা নিশ্চিত নয়: {{ processing_labels|join(", ") }} — আগে প্ল্যাটফর্মে দেখুন পোস্টটি গেছে কিনা। না দেখে আবার পাঠালে দুইবার পোস্ট হয়ে যেতে পারে।</p>{% endif %}
+<form method="post" action="/admin/social/history">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="action" value="retry">
+<input type="hidden" name="entry_id" value="{{ result_entry_id }}">
+<input type="hidden" name="return_to" value="post">
+{% if processing_labels %}<label class="switch-row"><input type="checkbox" name="confirm_processing" value="1"> প্ল্যাটফর্মে দেখেছি, পোস্ট যায়নি — তবুও আবার পাঠান</label>{% endif %}
+<button type="submit" class="primary">{% if retry_labels %}আবার পাঠান (শুধু ব্যর্থ {{ retry_labels|length|bn }}টি: {{ retry_labels|join(", ") }}){% else %}আবার পাঠান{% endif %}</button></form>
+{% if retry_labels %}<p class="muted">শুধু ব্যর্থ platform-এই আবার যাবে — যেগুলো পোস্ট হয়েছে সেগুলোতে ডবল যাবে না। History খুঁজতে হবে না, এখান থেকেই পাঠানো যাবে।</p>{% endif %}
+{% endif %}
 <p class="muted">ব্যর্থ হলে উপরের সমস্যার বার্তাটি দেখে ঠিক করুন (যেমন token-এর মেয়াদ শেষ হলে <a href="/admin/social">সোশ্যাল মিডিয়া</a> পেজ থেকে আবার যুক্ত করুন)।</p>
 </div>
 {% endif %}

@@ -4233,3 +4233,15 @@ warns. Real trap: paste only staged Pages for picking; pressing
 Test before tick+save tested the OLD dead stored token. Fix:
 exactly one Page auto-saves immediately with auto-Test; pasted
 token whitespace/newlines stripped. Tests: guard 8, social 53 OK.
+
+## §73 RESULT_RETRY_V1 (2026-12-23)
+Donal: some platforms fail, some succeed — retry the failed ones
+without hunting History. Post-now result card now carries the retry
+button itself ("আবার পাঠান (শুধু ব্যর্থ Nটি: labels)"), wired to the
+existing _post_history_retry (failed only; sent/skipped never resent;
+processing-unknown needs the checked-platform tick, shown on the
+card too). return_to=post redirects back to the post page showing
+the same results + outcome message. Tests: new
+test_result_card_retry_failed_only (FB ok + Telegram fail -> button
+names only Telegram; retry resends only telegram:999) + social_pro
+suite OK mocked.

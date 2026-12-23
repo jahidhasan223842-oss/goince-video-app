@@ -14815,6 +14815,9 @@ def _admin_social_post_page():
     first_comment = {"enabled": True, "text": ""}
     current_draft_id = ""
     draft_fields = None
+    result_entry_id = ""
+    retry_labels = []
+    processing_labels = []
     try:
         if request.method == "GET":
             selected_job_id = request.args.get("job_id", "").strip()
@@ -14847,6 +14850,22 @@ def _admin_social_post_page():
                 schedule_at_raw = schedule_date + "T21:00"
             if request.args.get("insights"):
                 message = session.pop("_admin_flash_message", "")
+            _retry_entry = request.args.get("retry_entry", "").strip()
+            if _retry_entry:
+                # RESULT_RETRY_V1: back from a result-card retry — show
+                # the same results + outcome, no History hunt.
+                message = session.pop("_admin_flash_message", "") or message
+                _entry = next((e for e in _post_history()
+                               if str(e.get("id")) == _retry_entry), None)
+                if _entry:
+                    result_entry_id = _retry_entry
+                    selected_name = str(_entry.get("video") or selected_name)
+                    caption = str(_entry.get("caption") or caption)
+                    results = _entry.get("results") or []
+                    _lbl = {str(r.get("account_id") or ""): str(r.get("label") or r.get("platform") or "")
+                            for r in results if isinstance(r, dict)}
+                    retry_labels = [_lbl.get(a, a) for a in _retry_account_ids(results)]
+                    processing_labels = [_lbl.get(a, a) for a in _processing_account_ids(results)]
             if selected_name:
                 match = next((v for v in videos if v["name"] == selected_name), None)
                 if match and match.get("caption") and not draft:
@@ -15032,11 +15051,17 @@ def _admin_social_post_page():
                             if fc.get("message"):
                                 result["note"] = ((str(note) + " ") if note else "") + fc["message"]
                         results.append(result)
-                    _post_history_record(
+                    _entry = _post_history_record(
                         selected_name, caption, results, source="now",
                         fields=fields, thumb_source=thumb_source,
                         cover_ms=cover_ms, product_photo_url=product_photo_url,
                         first_comment=first_comment, note=thumb_note)
+                    if _entry:
+                        result_entry_id = str(_entry.get("id") or "")
+                        _lbl = {str(r.get("account_id") or ""): str(r.get("label") or r.get("platform") or "")
+                                for r in results if isinstance(r, dict)}
+                        retry_labels = [_lbl.get(a, a) for a in _retry_account_ids(results)]
+                        processing_labels = [_lbl.get(a, a) for a in _processing_account_ids(results)]
                     if current_draft_id and any(r.get("ok") for r in results):
                         _post_draft_delete(current_draft_id)
                         current_draft_id = ""
@@ -15074,6 +15099,8 @@ def _admin_social_post_page():
             caption=caption, fields=fields, thumb_url=thumb_url,
             video_info=video_info, warnings=warnings,
             results=_social_enrich_results(results) if results else results,
+            result_entry_id=result_entry_id, retry_labels=retry_labels,
+            processing_labels=processing_labels,
             thumb_source=thumb_source, product_photo_url=product_photo_url,
             product_photo_available=product_photo_available,
             selected_size=selected_size, cover_ms=cover_ms,
@@ -15359,6 +15386,10 @@ def _admin_social_history_page():
             _ok, message = _post_history_retry(
                 request.form.get("entry_id", ""),
                 confirm_processing=request.form.get("confirm_processing") == "1")
+            if request.form.get("return_to") == "post":
+                session["_admin_flash_message"] = message
+                return redirect(url_for("_admin_social_post_page",
+                                        retry_entry=request.form.get("entry_id", "")))
         elif request.form.get("action") == "fb_thumbnail":
             # THUMB_CHANGE_V1: change a posted FB video's thumbnail.
             try:

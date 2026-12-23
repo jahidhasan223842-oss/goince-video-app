@@ -251,6 +251,46 @@ class SocialProTests(unittest.TestCase):
         self.assertTrue(any(e["source"] == "scheduled" and e["ok_count"] == 1
                             for e in self.app._post_history()))
 
+    def test_result_card_retry_failed_only(self):
+        # RESULT_RETRY_V1: retry button on the post result card itself.
+        self._login()
+        tg = {"id": "telegram:999", "platform": "telegram", "label": "Goince TG",
+              "remote_id": "999", "access_token": "BOT-DUMMY", "expires_at": None,
+              "extra": {}}
+        self._seed([self._fb(), tg])
+        sent = []
+        def fake_publish(acct, video_path, caption, data, meta):
+            sent.append(acct["id"])
+            if acct["platform"] == "telegram":
+                return False, None, "boom", None, "failed"
+            return True, "https://facebook.com/1", None, None, "sent"
+        csrf = self._csrf()
+        with mock.patch.object(self.app, "_social_publish_one", fake_publish):
+            resp = self.client.post("/admin/social/post", data={
+                "csrf_token": csrf, "video": VIDEO_NAME, "caption": "হ্যালো",
+                "accounts": ["facebook:111", "telegram:999"], "post_mode": "now"})
+        html = resp.get_data(as_text=True)
+        self.assertIn("আবার পাঠান (শুধু ব্যর্থ", html)
+        self.assertIn("Goince TG", html)
+        self.assertIn('name="return_to" value="post"', html)
+        entry_id = re.search(r'name="entry_id" value="([^"]+)"', html).group(1)
+        # Retry from result card: only telegram resent, back to post page.
+        sent.clear()
+        def fake_publish2(acct, video_path, caption, data, meta):
+            sent.append(acct["id"])
+            return True, "https://t.me/1", None, None, "sent"
+        csrf = self._csrf()
+        with mock.patch.object(self.app, "_social_publish_one", fake_publish2):
+            resp = self.client.post("/admin/social/history", data={
+                "csrf_token": csrf, "action": "retry", "entry_id": entry_id,
+                "return_to": "post"}, follow_redirects=True)
+            deadline = time.time() + 5
+            while time.time() < deadline and not sent:
+                time.sleep(0.05)
+        self.assertEqual(sent, ["telegram:999"])
+        self.assertIn("শুধু ব্যর্থ অ্যাকাউন্টে আবার পাঠানো শুরু হয়েছে",
+                      resp.get_data(as_text=True))
+
     # -- bulk schedule -------------------------------------------------------
     def test_bulk_schedule_creates_daily_posts_with_template(self):
         self._seed([self._fb()])
