@@ -4393,3 +4393,17 @@ saves; paste with it no warning) + fb_token_guard + social_media
 68 OK, history_pro/social_logos/social_pro 39 OK, mocked. Existing
 saved token unchanged — donal must mint a fresh token ticking
 read_insights for views to start working.
+
+## 82. FB_VIEWS_FIX_V2 (2026-12-23)
+After read_insights was granted, Facebook views still failed with
+code 1 "unknown error" — total_video_views alone is not reliable for
+reels, and post_video_views is a post-level metric, not a
+video_insights metric. Fix: try each path alone in order —
+video_insights total_video_views (period=lifetime),
+blue_reels_play_count, fb_reels_total_plays, bare video_insights
+totals, then post insights post_video_views and post_media_view.
+Parser accepts the reel/post metric names. If all fail, the reason
+shows every attempt's real error labelled by metric. Applied to
+both duplicate copies. Tests: test_insights_fix +2 (code1 then reel
+metric succeeds; all-fail lists each error), 9 OK mocked. Real
+views still need donal's pull/restart + refresh to confirm.

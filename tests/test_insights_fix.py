@@ -90,3 +90,27 @@ class InsightsFixTests(unittest.TestCase):
         with patch.object(m,"_insights_cache",return_value={"updated_at":9999999999}):
             self.assertFalse(m._insights_maybe_auto_refresh())
 if __name__=="__main__": unittest.main()
+
+class FbViewsFallbackTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app as m; cls.app=m
+    def _run(self, responder):
+        m=self.app
+        def fake_get(url,params=None,headers=None,timeout=None):
+            r=MagicMock(); r.status_code=200; r.json.return_value=responder(url,params or {})
+            return r
+        with patch.object(m,"_social_access_token",return_value=("tok","")), patch.object(m.requests,"get",side_effect=fake_get):
+            return m._insights_fetch_one({"platform":"facebook"},{"platform_key":"facebook","url":"https://facebook.com/reel/123456789/"},{})
+    def test_code1_then_reel_metric(self):
+        def resp(url,p):
+            if p.get("metric")=="total_video_views": return {"error":{"message":"An unknown error occurred","code":1}}
+            if p.get("metric")=="blue_reels_play_count": return {"data":[{"name":"blue_reels_play_count","values":[{"value":321}]}]}
+            return {"likes":{"summary":{"total_count":1}}}
+        stats,err=self._run(resp); self.assertEqual(stats["views"],321); self.assertEqual(err,"")
+    def test_all_fail_shows_each_error(self):
+        def resp(url,p):
+            if "insights" in url: return {"error":{"message":"boom "+str(p.get("metric")),"code":1}}
+            return {"likes":{"summary":{"total_count":1}}}
+        stats,err=self._run(resp); self.assertIsNone(stats["views"])
+        self.assertIn("total_video_views",err); self.assertIn("post_media_view",err)

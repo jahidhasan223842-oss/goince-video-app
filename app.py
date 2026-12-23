@@ -11025,7 +11025,7 @@ def _insights_parse_facebook(insights_body, object_body):
         number = _insights_number(value)
         if number is None:
             continue
-        if name in ("total_video_views", "post_video_views", "video_views"):
+        if name in ("total_video_views", "post_video_views", "video_views", "blue_reels_play_count", "fb_reels_total_plays", "post_media_view"):
             stats["views"] = number
         elif "reaction" in name or "like" in name:
             stats["likes"] = number
@@ -11088,21 +11088,29 @@ def _insights_fetch_one(acct, result, data):
     try:
         if platform == "facebook":
             # INSIGHTS_FIX_V1: views metric alone first.
-            stats = {"views": None, "likes": None, "comments": None,
-                     "shares": None}
+            stats = {"views": None, "likes": None, "comments": None, "shares": None}
             errors = []
-            for metric in ("total_video_views", "post_video_views"):
-                resp = requests.get(
-                    _social_graph_base() + "/" + remote_id + "/video_insights",
-                    params={"metric": metric, "access_token": token},
-                    timeout=45)
+            # FB_VIEWS_FIX_V2: code 1 on total_video_views for reels.
+            # Try each path alone: reel play metrics, bare
+            # video_insights totals, then post-level insights.
+            attempts = [
+                ("/video_insights", {"metric": "total_video_views", "period": "lifetime"}),
+                ("/video_insights", {"metric": "blue_reels_play_count", "period": "lifetime"}),
+                ("/video_insights", {"metric": "fb_reels_total_plays", "period": "lifetime"}),
+                ("/video_insights", {}),
+                ("/insights", {"metric": "post_video_views"}),
+                ("/insights", {"metric": "post_media_view"}),
+            ]
+            for suffix, extra in attempts:
+                params = dict(extra); params["access_token"] = token
+                resp = requests.get(_social_graph_base() + "/" + remote_id + suffix, params=params, timeout=45)
                 body = _social_http_ok(resp)
                 parsed = _insights_parse_facebook(body, {})
                 if parsed["views"] is not None:
-                    stats["views"] = parsed["views"]
-                    break
+                    stats["views"] = parsed["views"]; break
                 if isinstance(body, dict) and body.get("error"):
-                    errors.append(_social_error_text(body, ""))
+                    label = extra.get("metric") or "video_insights"
+                    errors.append(label + ": " + _social_error_text(body, ""))
             obj_resp = requests.get(
                 _social_graph_base() + "/" + remote_id,
                 params={"fields": "likes.summary(true),comments.summary(true),shares",
@@ -11112,7 +11120,7 @@ def _insights_fetch_one(acct, result, data):
                 if v is not None:
                     stats[k] = v
             if stats["views"] is None:
-                reason = next((e for e in errors if e), "")
+                reason = " | ".join(e for e in errors if e)[:400]
                 msg = ("Facebook views পাওয়া যায়নি"
                        + (": " + reason if reason else
                           " — read_insights অনুমতি লাগতে পারে।"))
@@ -14001,7 +14009,7 @@ def _insights_parse_facebook(insights_body, object_body):
         number = _insights_number(value)
         if number is None:
             continue
-        if name in ("total_video_views", "post_video_views", "video_views"):
+        if name in ("total_video_views", "post_video_views", "video_views", "blue_reels_play_count", "fb_reels_total_plays", "post_media_view"):
             stats["views"] = number
         elif "reaction" in name or "like" in name:
             stats["likes"] = number
@@ -14065,20 +14073,33 @@ def _insights_fetch_one(acct, result, data):
         if platform == "facebook":
             stats = {"views": None, "likes": None, "comments": None, "shares": None}
             errors = []
-            for metric in ("total_video_views", "post_video_views"):
-                resp = requests.get(_social_graph_base() + "/" + remote_id + "/video_insights", params={"metric": metric, "access_token": token}, timeout=45)
+            # FB_VIEWS_FIX_V2: code 1 on total_video_views for reels.
+            # Try each path alone: reel play metrics, bare
+            # video_insights totals, then post-level insights.
+            attempts = [
+                ("/video_insights", {"metric": "total_video_views", "period": "lifetime"}),
+                ("/video_insights", {"metric": "blue_reels_play_count", "period": "lifetime"}),
+                ("/video_insights", {"metric": "fb_reels_total_plays", "period": "lifetime"}),
+                ("/video_insights", {}),
+                ("/insights", {"metric": "post_video_views"}),
+                ("/insights", {"metric": "post_media_view"}),
+            ]
+            for suffix, extra in attempts:
+                params = dict(extra); params["access_token"] = token
+                resp = requests.get(_social_graph_base() + "/" + remote_id + suffix, params=params, timeout=45)
                 body = _social_http_ok(resp)
                 parsed = _insights_parse_facebook(body, {})
                 if parsed["views"] is not None:
                     stats["views"] = parsed["views"]; break
                 if isinstance(body, dict) and body.get("error"):
-                    errors.append(_social_error_text(body, ""))
+                    label = extra.get("metric") or "video_insights"
+                    errors.append(label + ": " + _social_error_text(body, ""))
             obj_resp = requests.get(_social_graph_base() + "/" + remote_id, params={"fields": "likes.summary(true),comments.summary(true),shares", "access_token": token}, timeout=45)
             obj = _social_http_ok(obj_resp)
             for k, v in _insights_parse_facebook({}, obj).items():
                 if v is not None: stats[k] = v
             if stats["views"] is None:
-                reason = next((e for e in errors if e), "")
+                reason = " | ".join(e for e in errors if e)[:400]
                 msg = ("Facebook views পাওয়া যায়নি" + (": " + reason if reason else " — read_insights অনুমতি লাগতে পারে।"))
                 if all(v is None for v in stats.values()): return None, msg
                 return stats, msg
