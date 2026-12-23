@@ -4164,3 +4164,25 @@ Batch poll 700ms, integer display, fill transition already smooth.
 Tests: test_realtime_progress 3 OK (time parse, float/monotonic/cap,
 real 3s encode climbs monotonically inside its window) +
 test_progress_duration 12 OK. Live check after donal pulls.
+
+## 69. UPLOAD_FEEDBACK_V1 — no more blind loading (2026-12-23)
+
+Donal: "video upload e only loading" — during upload/post the page
+showed only the browser loading indicator. Audit of every upload
+path found: (1) social post submit is synchronous (platform upload
+takes minutes) with NO page feedback and the button stayed live
+(double-post risk); (2) supplier-clip upload used fetch() with no
+progress — a big clip sat on "আপলোড হচ্ছে…" with no %, no timeout;
+(3) over-size uploads died as bare HTML 413 the page could not
+explain; (4) BGM/logo/thumbnail file forms likewise silent.
+Fix: shared goinceUploadWithProgress (XHR) in _admin_ui_script —
+supplier clip (generate+batch) shows real % + MB, then "যাচাই
+হচ্ছে", 10-min timeout, Bangla reason on error (413/session/
+network), client-side 200MB pre-check naming actual size. Every
+real submit of postForm or a form with a chosen file shows a fixed
+banner "…হচ্ছে… N সেকেন্ড — পেজ বন্ধ/রিলোড করবেন না" and locks the
+submit button; async-handled submits (defaultPrevented) untouched.
+413 handler returns Bangla JSON for /api/*.
+Tests: test_upload_feedback 3 OK + test_supplier_clip 19 OK.
+Live check after donal pulls: upload a clip (watch %), post a video
+(watch banner + locked button).

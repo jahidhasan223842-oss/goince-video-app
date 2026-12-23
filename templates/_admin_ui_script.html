@@ -36,3 +36,70 @@
   });
 })();
 </script>
+<script>
+/* UPLOAD_FEEDBACK_V1: donal saw only browser "loading" during video
+   upload/post with no idea what was happening. Supplier-clip upload
+   now reports real % via XHR; every real form submit that uploads a
+   file or posts a video shows a clear status banner with elapsed
+   seconds and locks the submit button (no double post). */
+window.goinceUploadWithProgress=function(url,fd,onProgress){
+  return new Promise(function(resolve,reject){
+    var xhr=new XMLHttpRequest();
+    xhr.open('POST',url,true);
+    xhr.timeout=10*60*1000;
+    xhr.upload.onprogress=function(e){
+      if(e.lengthComputable&&onProgress)onProgress(e.loaded,e.total);
+    };
+    xhr.onload=function(){
+      var d=null;
+      try{d=JSON.parse(xhr.responseText||'{}');}catch(_e){}
+      if(xhr.status>=200&&xhr.status<300&&d&&!d.error){resolve(d);return;}
+      var msg=(d&&d.error)||'';
+      if(!msg){
+        if(xhr.status===413)msg='ফাইলটা বেশি বড় — ছোট ফাইল দিন।';
+        else if(xhr.status===400||xhr.status===403)msg='সেশন মেয়াদ শেষ হতে পারে — পেজ রিলোড করে আবার চেষ্টা করুন।';
+        else msg='আপলোড করা যায়নি (সার্ভার উত্তর: '+xhr.status+') — আবার চেষ্টা করুন।';
+      }
+      reject(new Error(msg));
+    };
+    xhr.onerror=function(){reject(new Error('আপলোড মাঝপথে থেমে গেছে — অ্যাপ চালু আছে কিনা দেখে আবার চেষ্টা করুন।'));};
+    xhr.ontimeout=function(){reject(new Error('আপলোডে অনেক সময় লাগছে বলে থামানো হয়েছে — ছোট ফাইল দিয়ে আবার চেষ্টা করুন।'));};
+    xhr.send(fd);
+  });
+};
+(function(){
+  function banner(){
+    var el=document.getElementById('goince-upload-banner');
+    if(el)return el;
+    el=document.createElement('div');
+    el.id='goince-upload-banner';
+    el.setAttribute('role','status');
+    el.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:9999;background:rgba(10,14,36,.96);color:#e8ecff;border:1px solid rgba(103,232,249,.55);border-radius:14px;padding:13px 18px;font-weight:700;box-shadow:0 18px 42px rgba(0,0,0,.55);max-width:min(92vw,560px);text-align:center';
+    document.body.appendChild(el);
+    return el;
+  }
+  document.querySelectorAll('form').forEach(function(form){
+    form.addEventListener('submit',function(e){
+      var isPost=form.id==='postForm';
+      var hasFile=false;
+      form.querySelectorAll('input[type="file"]').forEach(function(inp){
+        if(inp.files&&inp.files.length&&inp.id!=='supplier-clip-file')hasFile=true;
+      });
+      if(!isPost&&!hasFile)return;
+      setTimeout(function(){
+        if(e.defaultPrevented)return;
+        var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+        var modeNow=form.querySelector('#postModeNow');
+        var what=isPost?(modeNow&&modeNow.checked?'ভিডিও প্ল্যাটফর্মে আপলোড/পোস্ট হচ্ছে':'শিডিউল সংরক্ষণ হচ্ছে'):'ফাইল আপলোড হচ্ছে';
+        if(btn){btn.disabled=true;btn.dataset.oldText=btn.textContent;btn.textContent=what+'…';}
+        var el=banner(),start=Date.now();
+        function tick(){
+          var s=Math.round((Date.now()-start)/1000);
+          el.textContent=what+'… '+s+' সেকেন্ড — পেজ বন্ধ বা রিলোড করবেন না, শেষ হলে ফলাফল এখানেই দেখাবে।';
+        }
+        tick();setInterval(tick,1000);
+      },0);
+    });
+  });
+})();
+</script>

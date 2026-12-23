@@ -6779,6 +6779,16 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 # upload keeps its own smaller cap (thumbnail 2 MB, etc.).
 app.config["MAX_CONTENT_LENGTH"] = 210 * 1024 * 1024
 
+# UPLOAD_FEEDBACK_V1: an over-size upload used to die as a bare HTML
+# 413 the page could not explain ("only loading"). API uploads now
+# get a Bangla JSON reason the page shows as-is.
+@app.errorhandler(413)
+def _upload_too_large(_error):
+    if request.path.startswith("/api/"):
+        return _ad_video_json(
+            {"error": "ফাইলটা বেশি বড় — ছোট ফাইল দিন।"}, 413)
+    return ("ফাইলটা বেশি বড় — ছোট ফাইল দিয়ে আবার চেষ্টা করুন।", 413)
+
 def _admin_csrf():
     token = session.get("_admin_csrf")
     if not token:

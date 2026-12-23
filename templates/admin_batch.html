@@ -325,25 +325,29 @@
       if(preview){ preview.src = URL.createObjectURL(file); }
       if(wrap) wrap.hidden = false;
       if(info) info.textContent = file.name;
-      if(status) status.textContent = 'ক্লিপ আপলোড হচ্ছে…';
+      if(file.size > 200*1024*1024){
+        if(status) status.textContent = 'ক্লিপ ২০০ MB-এর বেশি হতে পারবে না (এটা '+(file.size/1048576).toFixed(0)+' MB) — ছোট ক্লিপ দিন।';
+        fileEl.value=''; return;
+      }
+      if(status) status.textContent = 'ক্লিপ আপলোড হচ্ছে… ০%';
       var fd = new FormData();
       fd.append('csrf_token', csrf());
       fd.append('supplier_clip_file', file);
-      fetch('/api/supplier-clip', {method:'POST', body:fd, cache:'no-store'})
-        .then(function(r){ return r.json().then(function(d){ return {ok:r.ok, d:d}; }); })
-        .then(function(res){
-          if(!res.ok || res.d.error){
-            if(status) status.textContent = (res.d && res.d.error) || 'ক্লিপ আপলোড করা যায়নি।';
-            if(idEl) idEl.value = '';
-            return;
-          }
-          if(idEl) idEl.value = res.d.id;
-          if(preview && res.d.preview_url) preview.src = res.d.preview_url;
-          if(info) info.textContent = res.d.name + ' • ' + res.d.duration + ' সেকেন্ড';
+      // UPLOAD_FEEDBACK_V1: real % while uploading, then server
+      // verifies the clip; errors say the actual reason.
+      window.goinceUploadWithProgress('/api/supplier-clip', fd, function(loaded,total){
+        var pct=total?Math.round(loaded*100/total):0;
+        if(status) status.textContent = pct>=100
+          ? 'আপলোড শেষ — ক্লিপ যাচাই হচ্ছে…'
+          : 'ক্লিপ আপলোড হচ্ছে… '+pct+'% ('+(loaded/1048576).toFixed(1)+' / '+(total/1048576).toFixed(1)+' MB)';
+      }).then(function(d){
+          if(idEl) idEl.value = d.id;
+          if(preview && d.preview_url) preview.src = d.preview_url;
+          if(info) info.textContent = d.name + ' • ' + d.duration + ' সেকেন্ড';
           if(status) status.textContent = 'ক্লিপ যোগ হয়েছে — ভিডিওতে বসবে (ক্লিপের শব্দ বন্ধ থাকবে)।';
-        })
-        .catch(function(){
-          if(status) status.textContent = 'ক্লিপ আপলোড করা যায়নি — আবার চেষ্টা করুন।';
+        }).catch(function(err){
+          if(idEl) idEl.value = '';
+          if(status) status.textContent = (err && err.message) || 'ক্লিপ আপলোড করা যায়নি — আবার চেষ্টা করুন।';
         });
     });
     if(removeBtn) removeBtn.addEventListener('click', function(){
